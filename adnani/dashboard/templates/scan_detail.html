@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}{% set d = scan.details %}<h1>Scan #{{ scan.id }} – {{ scan.symbol }} {{ scan.timeframe }}</h1>
+<div class="cards"><div class="card"><div class="k">Decision</div><div class="v"><span class="badge b-{{ scan.decision }}">{{ scan.decision }}</span></div></div>
+<div class="card"><div class="k">Setup score</div><div class="v">{{ scan.score }}</div></div><div class="card"><div class="k">Bar</div><div class="v" style="font-size:14px">{{ ts_utc(scan.bar_time) }}</div></div>
+<div class="card"><div class="k">Net RR</div><div class="v">{{ d.net_rr if d.net_rr is not none else '–' }}</div></div></div>
+{% if d.rejections %}<div class="panel"><b>Rejections</b><ul>{% for x in d.rejections %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
+{% if d.reasons %}<div class="panel"><b>Reasons</b><ul>{% for x in d.reasons %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="panel"><table><tr><th>Filter</th><th>Status</th><th>Vote</th><th>Strength</th><th>Weight</th><th>Contribution</th><th>Blocks</th><th>Reason</th></tr>
+{% for f in d.results or [] %}<tr><td>{{ f.name }}</td><td><span class="badge b-{{ f.status }}">{{ f.status }}</span></td><td>{{ f.vote }}</td><td>{{ '%.2f'|format(f.strength) }}</td><td>{{ f.weight }}</td>
+<td class="{{ 'pos' if f.contribution > 0 else ('neg' if f.contribution < 0 else '') }}">{{ '%+.2f'|format(f.contribution) }}</td><td>{{ f.blocks|join(',') }}</td><td class="muted">{{ f.reason }}</td></tr>{% endfor %}</table></div>
+{% if d.data_errors %}<div class="panel"><b>Data errors</b><pre>{{ d.data_errors|tojson_pretty }}</pre></div>{% endif %}{% endblock %}

@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% from "macros.html" import sig_table %}{% block body %}<h1>{{ title }}</h1><div class="panel">{{ sig_table(rows) }}</div>
+{% if page is defined %}<div class="row">{% if page > 0 %}<a href="?page={{ page-1 }}">← newer</a>{% endif %}{% if rows|length == 50 %}<a href="?page={{ page+1 }}">older →</a>{% endif %}</div>{% endif %}{% endblock %}

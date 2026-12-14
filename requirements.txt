@@ -1,0 +1,3 @@
+# Runtime (pure-Python, installs cleanly on Android/Termux)
+requests>=2.31
+Flask>=3.0

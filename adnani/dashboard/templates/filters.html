@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block body %}<h1>Filter Management <span class="muted" style="font-size:13px">مرکز کنترل فیلترها</span></h1>
+<div class="row" style="margin-bottom:12px"><form method="get" class="row">Last evaluation from:
+<select name="scan">{% for x in scans %}<option value="{{ x.id }}" {{ 'selected' if pick and pick.id == x.id }}>{{ x.symbol }} {{ x.timeframe }} – {{ x.decision }}</option>{% endfor %}</select><button class="sec">Show</button></form>
+<form method="post" action="{{ url_for('filters_reset_all') }}" class="inline" onsubmit="return confirm('Reset ALL filters and engine/risk settings to defaults?')">{{ csrf() }}<button class="danger">Reset all to defaults</button></form></div>
+<div class="fgrid">{% for fid, f in filters.items() %}{% set ev = last.get(fid) %}{% set sch = specs[fid].full_schema() %}
+<div class="filter" id="f-{{ fid }}"><header><h3>{{ f.name }}<small>{{ f.name_fa }} · {{ f.category }} · {{ 'directional' if f.directional else 'gate' }} · v{{ f.version }}</small></h3>
+<form method="post" action="{{ url_for('filter_toggle', fid=fid) }}" class="inline">{{ csrf() }}<input type="hidden" name="version" value="{{ f.version }}"><button class="toggle {{ 'on' if f.enabled else 'off' }}" title="{{ 'Disable' if f.enabled else 'Enable' }}" aria-label="toggle {{ fid }}"></button></form></header>
+<form method="post" action="{{ url_for('filter_params', fid=fid) }}">{{ csrf() }}<input type="hidden" name="version" value="{{ f.version }}"><div class="params">
+{% for k, p in sch.items() %}<label title="{{ p.help or '' }}">{{ k }}{% if p.type == 'bool' %}<input type="checkbox" name="{{ k }}" {{ 'checked' if f.params[k] }}>
+{% elif p.type == 'choice' %}<select name="{{ k }}">{% for c in p.choices %}<option {{ 'selected' if f.params[k] == c }}>{{ c }}</option>{% endfor %}</select>
+{% else %}<input name="{{ k }}" value="{{ f.params[k] }}" inputmode="decimal" {% if p.min is defined %}title="{{ p.min }} – {{ p.max }}"{% endif %}>{% endif %}</label>{% endfor %}</div>
+<button>Save</button></form>
+<form method="post" action="{{ url_for('filter_reset', fid=fid) }}" style="margin-top:6px">{{ csrf() }}<button class="sec">Reset to defaults</button></form>
+<div class="eval">{% if not f.enabled %}<span class="badge b-DISABLED">DISABLED</span> excluded from scoring
+{% elif ev %}<span class="badge b-{{ ev.status }}">{{ ev.status }}</span> vote {{ '%+d'|format(ev.vote) }} · strength {{ '%.2f'|format(ev.strength) }} · contribution <b class="{{ 'pos' if ev.contribution > 0 else ('neg' if ev.contribution < 0 else '') }}">{{ '%+.2f'|format(ev.contribution) }}</b>
+{% if ev.blocks %} · <span class="neg">blocks {{ ev.blocks|join(',') }}</span>{% endif %}<br>{{ ev.reason }}{% else %}<span class="muted">No evaluation yet</span>{% endif %}</div></div>{% endfor %}</div>{% endblock %}

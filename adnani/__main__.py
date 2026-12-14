@@ -1,0 +1,97 @@
+"""Command line interface:  python -m adnani <command>"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .config import Config
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="adnani", description="ADNANI FUTURES AI – research signal engine (KuCoin USDT-M)")
+    ap.add_argument("--home", help="project directory (default: ADNANI_HOME or cwd)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="create directories, run migrations, seed default settings")
+    r = sub.add_parser("run", help="run scanner + telegram bot + dashboard")
+    r.add_argument("--no-bot", action="store_true"); r.add_argument("--no-dashboard", action="store_true"); r.add_argument("--no-scanner", action="store_true")
+    sub.add_parser("scan-once", help="run a single scan cycle and print decisions")
+    b = sub.add_parser("backtest", help="historical backtest / walk-forward on real KuCoin data")
+    b.add_argument("symbol"); b.add_argument("timeframe"); b.add_argument("--days", type=int, default=180)
+    b.add_argument("--walkforward", action="store_true"); b.add_argument("--folds", type=int, default=4)
+    sub.add_parser("backup", help="online database backup")
+    sub.add_parser("status", help="database & configuration status")
+    f = sub.add_parser("filters", help="list / enable / disable / set / reset filters")
+    f.add_argument("action", choices=["list", "enable", "disable", "set", "reset"]); f.add_argument("args", nargs="*")
+    s = sub.add_parser("settings", help="get / set global settings")
+    s.add_argument("action", choices=["list", "set"]); s.add_argument("args", nargs="*")
+    a = ap.parse_args(argv)
+
+    cfg = Config.load(a.home)
+    from .app import bootstrap, run_all
+    bootstrap(cfg)
+    from .settings_store import GLOBAL_SCHEMA, SettingsStore
+    store = SettingsStore(cfg.db_path)
+
+    if a.cmd == "init":
+        print(f"initialised {cfg.db_path}")
+        for p in cfg.problems():
+            print("WARNING:", p)
+    elif a.cmd == "run":
+        run_all(cfg, not a.no_bot, not a.no_dashboard, not a.no_scanner)
+    elif a.cmd == "scan-once":
+        from .scanner import Scanner
+        print(json.dumps(Scanner(cfg.db_path).run_once(), indent=2, default=str))
+    elif a.cmd == "backtest":
+        from .backtest.runner import run_and_store
+        from .exchange.kucoin import KuCoinFuturesClient
+        rep = run_and_store(cfg.db_path, KuCoinFuturesClient(), a.symbol.upper(), a.timeframe, a.days,
+                            "walkforward" if a.walkforward else "backtest", a.folds,
+                            progress=lambda i, n: print(f"  {i}/{n} bars", file=sys.stderr))
+        out = {"run_id": rep["run_id"], "metrics": rep["metrics"]}
+        if a.walkforward:
+            out["folds"], out["overfitting"] = rep["folds"], rep["overfitting"]
+        print(json.dumps(out, indent=2, default=str))
+    elif a.cmd == "backup":
+        from . import db
+        print(db.backup(cfg.db_path, cfg.backup_dir))
+    elif a.cmd == "status":
+        from . import db
+        print(json.dumps(db.status(cfg.db_path), indent=2))
+        for p in cfg.problems():
+            print("WARNING:", p)
+    elif a.cmd == "filters":
+        actor = "cli"
+        if a.action == "list":
+            for fid, x in store.filters().items():
+                print(f"{'ON ' if x['enabled'] else 'OFF'} {fid:20} {json.dumps(x['params'])}")
+        elif a.action in ("enable", "disable"):
+            for fid in a.args:
+                store.update_filter(fid, actor, enabled=a.action == "enable")
+                print(a.action + "d", fid)
+        elif a.action == "set":
+            if len(a.args) != 3:
+                ap.error("filters set FILTER_ID PARAM VALUE")
+            print(store.update_filter(a.args[0], actor, params={a.args[1]: a.args[2]})["params"])
+        elif a.action == "reset":
+            if a.args == ["all"]:
+                store.reset_all(actor)
+            for fid in a.args:
+                if fid != "all":
+                    store.reset_filter(fid, actor)
+            print("reset", " ".join(a.args))
+    elif a.cmd == "settings":
+        if a.action == "list":
+            for k, v in store.all().items():
+                print(f"{k:24} {json.dumps(v)}")
+        else:
+            if len(a.args) < 2:
+                ap.error("settings set KEY VALUE")
+            k = a.args[0]
+            v = a.args[1:] if GLOBAL_SCHEMA.get(k, {}).get("type") == "list" else a.args[1]
+            print(k, "=", store.set(k, v, "cli"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

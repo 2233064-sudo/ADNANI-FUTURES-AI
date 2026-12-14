@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "macros.html" import r %}{% block body %}{% set s = sig %}
+<h1>{{ '🟢 LONG ⬆' if s.direction == 'LONG' else '🔴 SHORT ⬇' }} {{ s.symbol }} {{ s.timeframe|upper }}</h1><p class="muted">{{ s.id }} · issued {{ s.created_at }} · bar {{ ts_utc(s.bar_time) }}</p>
+<div class="cards">{% for k, v in [('Entry', s.entry), ('Stop Loss', s.stop_loss), ('Take Profit 1', s.tp1), ('Take Profit 2', s.tp2)] %}<div class="card"><div class="k">{{ k }}</div><div class="v">{{ fmt_price(v) }}</div></div>{% endfor %}
+<div class="card"><div class="k">Risk/Reward (TP1)</div><div class="v">1:{{ '%.2f'|format(s.rr) }}</div></div><div class="card"><div class="k">Setup score</div><div class="v">{{ s.setup_score }}</div></div>
+<div class="card"><div class="k">Quality</div><div class="v">{{ s.quality }}</div></div><div class="card"><div class="k">Status</div><div class="v" style="font-size:15px">{{ s.status }} {{ r(s.result_r) }}</div></div></div>
+<div class="panel"><b>Confidence (empirical):</b> {{ s.confidence.label }}</div>
+<div class="panel"><b>Reasons</b><ul>{% for x in s.reasons %}<li>{{ x }}</li>{% endfor %}</ul></div>
+<div class="panel"><b>Risk plan (hypothetical equity)</b><pre>{{ s.risk|tojson_pretty }}</pre></div>
+<div class="panel"><table><tr><th>Filter</th><th>Status</th><th>Vote</th><th>Contribution</th><th>Reason</th></tr>{% for f in s.filters %}<tr><td>{{ f.name }}</td><td><span class="badge b-{{ f.status }}">{{ f.status }}</span></td><td>{{ f.vote }}</td><td>{{ '%+.2f'|format(f.contribution) }}</td><td class="muted">{{ f.reason }}</td></tr>{% endfor %}</table></div>
+<p class="muted">Signal levels are immutable (database trigger). Corrections are issued as a new signal.</p>{% endblock %}

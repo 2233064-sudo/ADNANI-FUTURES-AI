@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% from "macros.html" import csrf, r %}{% block body %}<h1>{{ title }}</h1>
+{% if port %}<div class="cards"><div class="card"><div class="k">Active</div><div class="v">{{ port.active }}</div></div><div class="card"><div class="k">Today</div><div class="v">{{ r(port.today_r) }}</div></div>
+<div class="card"><div class="k">Drawdown</div><div class="v">{{ '%.2f'|format(port.drawdown_r) }}R</div></div><div class="card"><div class="k">Cumulative</div><div class="v">{{ r(port.equity_r) }}</div></div></div>
+<div class="notice">Risk per trade is hard-capped at 1% of hypothetical equity. No signal is issued without a valid stop loss. Fees, slippage and funding are included.</div>{% endif %}
+<form method="post" action="{{ action }}" class="panel">{{ csrf() }}<table>{% for k in keys %}{% set p = schema[k] %}<tr><th>{{ k }}</th><td>
+{% if p.type == 'bool' %}<input type="checkbox" name="{{ k }}" {{ 'checked' if s[k] }}>{% elif p.type == 'list' %}<input name="{{ k }}" value="{{ s[k]|join(' ') }}" size="50">
+{% else %}<input name="{{ k }}" value="{{ s[k] }}" inputmode="decimal">{% endif %}</td><td class="muted">{{ p.help or '' }}{% if p.min is defined %} [{{ p.min }} – {{ p.max }}]{% endif %}{% if k == 'timeframes' %} allowed: {{ tfs }}{% endif %}</td></tr>{% endfor %}</table>
+<button style="margin-top:10px">Save</button></form>{% endblock %}

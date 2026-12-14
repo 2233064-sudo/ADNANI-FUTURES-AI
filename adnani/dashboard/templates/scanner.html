@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block body %}<h1>Live Market Scanner <span class="muted" style="font-size:13px">اسکنر زنده</span></h1>
+<p class="muted">Symbols: {{ s.symbols|join(', ') }} · Timeframes: {{ s.timeframes|join(', ') }} · Interval {{ s.scan_interval_sec }}s {% if cycle.duration %}· last cycle {{ cycle.duration }}s{% endif %}</p>
+<div class="panel"><table><tr><th>Symbol</th><th>TF</th><th>Bar (UTC)</th><th>Decision</th><th>Setup score</th><th>Bias</th><th>Agree/Oppose</th><th>Valid filters</th><th>Rejections</th><th></th></tr>
+{% for x in scans %}{% set d = x.details %}<tr><td>{{ x.symbol }}</td><td>{{ x.timeframe }}</td><td>{{ ts_utc(x.bar_time) }}</td><td><span class="badge b-{{ x.decision }}">{{ x.decision }}</span></td>
+<td>{{ x.score if x.score is not none else '–' }}</td><td>{% if d.raw_score %}{{ '⬆ bull' if d.raw_score > 0 else '⬇ bear' }}{% endif %}</td><td>{{ d.agree }}/{{ d.oppose }}</td><td>{{ d.active_directional }}</td>
+<td class="muted" style="max-width:420px">{{ (d.rejections or [])|join(' · ') }}{{ d.error or '' }}</td><td><a href="{{ url_for('scan_detail', scan_id=x.id) }}">details</a> · <a href="{{ url_for('filters', scan=x.id) }}">filters</a></td></tr>
+{% else %}<tr><td colspan="10" class="muted">No scans yet.</td></tr>{% endfor %}</table></div>{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}<h1>Telegram Management</h1>
+<div class="cards"><div class="card"><div class="k">Bot token</div><div class="v"><span class="badge b-{{ 'ok' if configured else 'error' }}">{{ 'configured' if configured else 'missing' }}</span></div></div>
+<div class="card"><div class="k">Env admins</div><div class="v">{{ admins|length }}</div></div><div class="card"><div class="k">Broadcast chats</div><div class="v">{{ broadcast|length or 'admins' }}</div></div></div>
+{% for h in hbs if h.component == 'telegram' %}<p>Polling heartbeat: <span class="badge b-{{ h.status }}">{{ h.status }}</span> {{ h.updated_at[:19] }}</p>{% endfor %}
+<div class="panel">The token is read only from <code>.env</code> (TELEGRAM_BOT_TOKEN) and is never displayed. The bot uses long polling, so no public webhook is exposed.
+Manage authorised users on <a href="{{ url_for('users') }}">Users &amp; Permissions</a> or with /adduser in Telegram.</div>
+<div class="panel"><b>Commands</b><pre>/start /help /status /signals /active /signal ID /performance /backtest SYMBOL TF DAYS [wf]
+/settings [set key value] /filters /filter ID /enable ID /disable ID /set ID param value /reset ID|all
+/symbols [add|remove|set ...] /timeframes [set ...] /pause /resume /errors /users /adduser ID [role] /removeuser ID
+Persian: وضعیت، سیگنال‌ها، فعال، عملکرد، فیلترها، تنظیمات، توقف، ادامه، راهنما</pre></div>{% endblock %}

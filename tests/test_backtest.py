@@ -1,0 +1,110 @@
+import pytest
+
+from adnani.backtest.engine import backtest, precompute, simulate_run, walk_forward
+from adnani.backtest.metrics import metrics
+from adnani.backtest.sim import simulate
+from adnani.exchange.kucoin import Candle
+
+from .conftest import default_snapshot
+
+H = 3_600_000
+
+
+def C(i, o, h, l, c):
+    return Candle(i * H, o, h, l, c, 1, 0)
+
+
+def test_stop_first_when_both_touched():
+    r = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 100, 103, 97, 101)], 10, 0, 0)
+    assert r.status == "SL" and r.result_r == pytest.approx(-1.0)
+
+
+def test_tp1_then_breakeven():
+    r = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 100, 102.5, 99.5, 102), C(2, 102, 102, 99, 99.5)], 10, 0, 0)
+    assert r.status == "TP1_BE" and r.result_r == pytest.approx(0.5)
+
+
+def test_tp1_tp2():
+    r = simulate("SHORT", 100, 102, 98, 96, 0, [C(1, 100, 100.5, 97.5, 98), C(2, 98, 98, 95, 95.5)], 10, 0, 0)
+    assert r.status == "TP1_TP2" and r.result_r == pytest.approx(0.5 + 1.0 * 0.5 * 4 / 2)
+
+
+def test_expiry_and_open():
+    fut = [C(i, 100, 100.5, 99.5, 100.2) for i in range(1, 6)]
+    assert simulate("LONG", 100, 98, 102, 104, 0, fut, 10, 0, 0).status == "OPEN"
+    r = simulate("LONG", 100, 98, 102, 104, 0, fut, 5, 0, 0)
+    assert r.status == "EXPIRED" and r.result_r == pytest.approx(0.1)
+
+
+def test_fees_and_funding_reduce_result():
+    fut = [C(1, 100, 104.5, 99.5, 104), C(2, 104, 104.5, 103, 104)]
+    clean = simulate("LONG", 100, 98, 102, 104, 0, fut, 10, 0, 0).result_r
+    costly = simulate("LONG", 100, 98, 102, 104, 0, fut, 10, 0.0006, 5, funding=[(H // 2, 0.001)]).result_r
+    assert costly < clean
+    short_paid = simulate("SHORT", 100, 102, 98, 96, 0, [C(1, 100, 100, 99, 99.5), C(2, 99.5, 99.6, 95, 95.5)], 10, 0, 0,
+                          funding=[(H // 2, 0.001)]).result_r
+    short_free = simulate("SHORT", 100, 102, 98, 96, 0, [C(1, 100, 100, 99, 99.5), C(2, 99.5, 99.6, 95, 95.5)], 10, 0, 0).result_r
+    assert short_paid > short_free  # shorts receive positive funding
+
+
+def test_metrics():
+    tr = [{"result_r": x, "direction": d} for x, d in [(2, "LONG"), (-1, "LONG"), (-1, "SHORT"), (1.5, "SHORT")]]
+    m = metrics(tr, 10_000, 1.0)
+    assert m["total_trades"] == 4 and m["winning_trades"] == 2 and m["win_rate"] == 0.5
+    assert m["profit_factor"] == pytest.approx(3.5 / 2)
+    assert m["net_r"] == 1.5 and m["net_profit_usdt"] == 150
+    assert m["max_drawdown_r"] == 2 and m["expectancy_r"] == pytest.approx(0.375)
+    assert m["long"]["trades"] == 2 and m["short"]["net_r"] == 0.5
+    assert metrics([])["total_trades"] == 0
+
+
+def test_no_lookahead_truncation_invariance(real):
+    """Filter results at bar i must be identical whether or not later candles exist."""
+    snap = default_snapshot()
+    cs, h = real["1h"], {"4h": real["4h"]}
+    full = precompute("XBTUSDTM", "1h", cs, h, [], snap["filters"], start=300, end=320)
+    trunc = precompute("XBTUSDTM", "1h", cs[:330], h, [], snap["filters"], start=300, end=320)
+    for a, b in zip(full, trunc):
+        assert [r.to_dict() for r in a.results] == [r.to_dict() for r in b.results]
+
+
+def test_backtest_runs_on_real_data(real):
+    snap = default_snapshot()
+    snap["settings"].update(min_score=15, min_agree=2)
+    rep = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap)
+    m = rep["metrics"]
+    assert m["bars_evaluated"] > 400
+    for t in rep["trades"]:
+        assert t["entry_ts"] < t["exit_ts"]
+        assert (t["stop_loss"] < t["entry"]) if t["direction"] == "LONG" else (t["stop_loss"] > t["entry"])
+    # trades never overlap
+    for a, b in zip(rep["trades"], rep["trades"][1:]):
+        assert b["entry_ts"] > a["exit_ts"]
+
+
+def test_walk_forward_flags(real):
+    snap = default_snapshot()
+    rep = walk_forward("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, folds=2,
+                       grid={"min_score": [15.0, 25.0], "min_agree": [2]})
+    assert len(rep["folds"]) == 2
+    assert all(t["oos"] for t in rep["trades"])
+    assert "flags" in rep["overfitting"]
+    if rep["metrics"]["total_trades"] < 30:
+        assert any("LOW SAMPLE" in f for f in rep["overfitting"]["flags"])
+
+
+def test_simulate_run_respects_daily_loss(real):
+    snap = default_snapshot()
+    bars = precompute("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap["filters"])
+    s = dict(snap["settings"], min_score=5, min_agree=1, max_daily_loss_r=0.5, cooldown_bars=0)
+    trades = simulate_run(real["1h"], bars, s, [], "1h")
+    by_day = {}
+    for t in trades:
+        import datetime as dt
+        d = dt.datetime.fromtimestamp(t["entry_ts"] / 1000, dt.timezone.utc).date()
+        by_day.setdefault(d, []).append(t)
+    for d, ts in by_day.items():
+        running = 0
+        for t in ts[:-1]:
+            running += t["result_r"]
+        assert running > -0.5 - 1e-9 or len(ts) == 1

@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% from "macros.html" import csrf, r, pct, sig_table %}{% block body %}
+<h1>Dashboard <span class="muted" style="font-size:13px">داشبورد</span></h1>
+<div class="notice">Research-only system: signals are hypotheses for study, not financial advice. No orders, no withdrawals, no exchange keys.</div>
+{% for p in problems %}<div class="flash error">Config: {{ p }}</div>{% endfor %}
+<div class="cards">
+<div class="card"><div class="k">Scanner</div><div class="v"><span class="badge b-{{ 'paused' if s.paused else 'ok' }}">{{ 'PAUSED' if s.paused else 'RUNNING' }}</span></div>
+<form method="post" action="{{ url_for('pause') }}" style="margin-top:6px">{{ csrf() }}<button class="sec">{{ 'Resume' if s.paused else 'Pause' }}</button></form></div>
+<div class="card"><div class="k">Active signals</div><div class="v">{{ port.active }} / {{ s.max_concurrent }}</div></div>
+<div class="card"><div class="k">Today (closed)</div><div class="v">{{ r(port.today_r) }}</div></div>
+<div class="card"><div class="k">Current drawdown</div><div class="v">{{ '%.2f'|format(port.drawdown_r) }}R</div></div>
+<div class="card"><div class="k">Forward test trades</div><div class="v">{{ fw.total_trades }}</div></div>
+<div class="card"><div class="k">Forward win rate</div><div class="v">{{ pct(fw.win_rate) }}</div></div>
+<div class="card"><div class="k">Filters enabled</div><div class="v">{{ filters.values()|selectattr('enabled')|list|length }} / {{ filters|length }}</div></div>
+<div class="card"><div class="k">Symbols × TFs</div><div class="v">{{ s.symbols|length }} × {{ s.timeframes|length }}</div></div>
+</div>
+<h2>Active signals</h2><div class="panel">{{ sig_table(active) }}</div>
+<h2>Latest scan per market</h2><div class="panel"><table><tr><th>Symbol</th><th>TF</th><th>Bar</th><th>Decision</th><th>Score</th><th>Main rejection</th><th>At</th></tr>
+{% for x in scans %}<tr><td>{{ x.symbol }}</td><td>{{ x.timeframe }}</td><td>{{ ts_utc(x.bar_time) }}</td><td><span class="badge b-{{ x.decision }}">{{ x.decision }}</span></td><td>{{ x.score if x.score is not none else '–' }}</td>
+<td class="muted">{{ (x.details.rejections or [x.details.error or ''])[0] if x.details.rejections or x.details.error else '' }}</td><td class="muted">{{ x.created_at[:19] }}</td></tr>{% else %}<tr><td colspan="7" class="muted">No scans yet – start the scanner.</td></tr>{% endfor %}</table></div>
+<h2>Components</h2><div class="panel"><table><tr><th>Component</th><th>Status</th><th>Detail</th><th>Updated</th></tr>{% for h in hbs %}<tr><td>{{ h.component }}</td><td><span class="badge b-{{ h.status }}">{{ h.status }}</span></td><td>{{ h.detail }}</td><td class="muted">{{ h.updated_at[:19] }}</td></tr>{% endfor %}</table></div>
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block body %}<h1>Database Status</h1>
+<div class="cards"><div class="card"><div class="k">Integrity</div><div class="v"><span class="badge b-{{ 'ok' if info.integrity == 'ok' else 'error' }}">{{ info.integrity }}</span></div></div><div class="card"><div class="k">Size</div><div class="v">{{ '%.2f'|format((info.size_bytes or 0)/1048576) }} MB</div></div>
+<div class="card"><div class="k">Migrations</div><div class="v">{{ info.migrations|length }}</div></div></div>
+<div class="panel"><table><tr><th>Table</th><th>Rows</th></tr>{% for k, v in info.row_counts.items() %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table></div>
+<div class="panel"><table><tr><th>Version</th><th>Migration</th><th>Applied</th></tr>{% for m in info.migrations %}<tr><td>{{ m.version }}</td><td>{{ m.name }}</td><td>{{ m.applied_at }}</td></tr>{% endfor %}</table></div>
+<form method="post" class="panel">{{ csrf() }}<button>Create backup now</button> <span class="muted">Online SQLite backup to instance/backups (last 30 kept).</span></form>
+<div class="panel"><table><tr><th>Backup</th><th>Size</th></tr>{% for n, sz in backups %}<tr><td>{{ n }}</td><td>{{ '%.2f'|format(sz/1048576) }} MB</td></tr>{% else %}<tr><td colspan="2" class="muted">No backups yet.</td></tr>{% endfor %}</table></div>{% endblock %}

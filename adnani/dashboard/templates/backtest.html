@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "macros.html" import csrf, r, pct %}{% block body %}<h1>Backtesting <span class="muted" style="font-size:13px">بک‌تست</span></h1>
+<div class="notice">Uses real KuCoin historical candles and funding. Results are historical simulations, not live performance. Order-flow filters (trade tape, OI) have no public history and report NO_DATA in backtests.</div>
+<form method="post" class="panel row">{{ csrf() }}<select name="symbol">{% for x in s.symbols %}<option>{{ x }}</option>{% endfor %}</select>
+<select name="timeframe">{% for t in tfs %}<option {{ 'selected' if t == '1h' }}>{{ t }}</option>{% endfor %}</select>
+<input name="days" value="180" size="5"> days <select name="kind"><option value="backtest">Historical backtest</option><option value="walkforward">Walk-forward (OOS)</option></select>
+<button {{ 'disabled' if state.running }}>Run</button><span class="muted">{{ state.msg }} {{ state.progress }}</span></form>
+<div class="panel"><table><tr><th>#</th><th>Kind</th><th>Symbol</th><th>TF</th><th>Period</th><th>Trades</th><th>Win rate</th><th>PF</th><th>Net</th><th>Max DD</th><th>Expectancy</th><th>Created</th></tr>
+{% for x in runs %}{% set m = x.metrics %}<tr><td><a href="{{ url_for('backtest_detail', run_id=x.id) }}">{{ x.id }}</a></td><td>{{ x.kind }}</td><td>{{ x.symbol }}</td><td>{{ x.timeframe }}</td><td class="muted">{{ ts_utc(x.start_ts)[:10] }} → {{ ts_utc(x.end_ts)[:10] }}</td>
+<td>{{ m.total_trades }}</td><td>{{ pct(m.win_rate) }}</td><td>{{ m.profit_factor if m.profit_factor is not none else '–' }}</td><td>{{ r(m.net_r) }}</td><td>{{ m.max_drawdown_r }}R</td><td>{{ r(m.expectancy_r) }}</td><td class="muted">{{ x.created_at[:16] }}</td></tr>
+{% else %}<tr><td colspan="12" class="muted">No runs yet.</td></tr>{% endfor %}</table></div>{% endblock %}

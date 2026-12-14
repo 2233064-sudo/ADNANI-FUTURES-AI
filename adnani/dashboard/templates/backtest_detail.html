@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "macros.html" import r, metrics_table %}{% block body %}{% set m = run.metrics %}
+<h1>Run #{{ run.id }} – {{ run.kind }} {{ run.symbol }} {{ run.timeframe }}</h1><p class="muted">{{ ts_utc(run.start_ts) }} → {{ ts_utc(run.end_ts) }} · {{ m.candles }} candles · {{ m.bars_evaluated }} bars evaluated · {{ m.data_source }} · {{ m.assumption }}</p>
+<div class="panel">{{ metrics_table(m) }}</div>
+{% if run.params.overfitting %}<div class="panel"><b>Overfitting check</b> – mean IS expectancy {{ run.params.overfitting.mean_is_expectancy }} · mean OOS expectancy {{ run.params.overfitting.mean_oos_expectancy }}
+<ul>{% for f in run.params.overfitting.flags %}<li class="warn">{{ f }}</li>{% else %}<li class="pos">No overfitting flags</li>{% endfor %}</ul>
+<table><tr><th>Fold</th><th>Best params (IS)</th><th>IS trades</th><th>IS exp</th><th>OOS trades</th><th>OOS win</th><th>OOS exp</th><th>OOS PF</th></tr>{% for f in run.params.folds_report %}
+<tr><td>{{ f.fold }}</td><td>{{ f.best_params }}</td><td>{{ f.is.total_trades }}</td><td>{{ r(f.is.expectancy_r) }}</td><td>{{ f.oos.total_trades }}</td><td>{{ f.oos.win_rate }}</td><td>{{ r(f.oos.expectancy_r) }}</td><td>{{ f.oos.profit_factor }}</td></tr>{% endfor %}</table></div>{% endif %}
+<div class="panel"><b>Trades ({{ run.trades|length }})</b><table><tr><th>Entry time</th><th>Dir</th><th>Entry</th><th>SL</th><th>TP1</th><th>TP2</th><th>Exit</th><th>Bars</th><th>Score</th><th>Q</th><th>Result</th></tr>
+{% for t in run.trades[-300:]|reverse %}<tr><td>{{ ts_utc(t.entry_ts) }}</td><td><span class="badge b-{{ t.direction }}">{{ t.direction }}</span></td><td>{{ fmt_price(t.entry) }}</td><td>{{ fmt_price(t.stop_loss) }}</td><td>{{ fmt_price(t.tp1) }}</td><td>{{ fmt_price(t.tp2) }}</td><td>{{ t.status }}</td><td>{{ t.bars }}</td><td>{{ t.score }}</td><td>{{ t.quality }}</td><td>{{ r(t.result_r) }}</td></tr>{% endfor %}</table></div>
+<details class="panel"><summary>Settings used</summary><pre>{{ run.params.settings|tojson_pretty }}</pre></details>{% endblock %}
