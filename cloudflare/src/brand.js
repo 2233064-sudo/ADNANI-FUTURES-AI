@@ -2,7 +2,7 @@
 // Images are embedded at build time (brand.gen.js) and uploaded once; the banner file_id is cached in af_kv.
 import { BANNER_JPG, PROFILE_JPG } from "./brand.gen.js";
 
-export const BRAND_VERSION = "1";
+export const BRAND_VERSION = "2";
 const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 async function call(env, method, body) {
@@ -58,14 +58,16 @@ const SHORT_EN = "Research signals for KuCoin USDT-M futures · live monitoring 
 
 const USER_CMDS_FA = [
   ["start", "🏠 شروع و معرفی"], ["help", "🆘 راهنمای استفاده"], ["active", "📌 سیگنال‌های فعال و رصد لحظه‌ای"],
-  ["signals", "📊 آخرین سیگنال‌ها"], ["plans", "💎 طرح‌های اشتراک"], ["mysub", "👤 اشتراک من"],
+  ["signals", "📊 آخرین سیگنال‌ها"], ["market", "🌐 نمای بازار"], ["coin", "🔬 تحلیل ارز"],
+  ["alerts", "🔔 هشدارهای قیمت"], ["size", "🧮 محاسبه حجم پوزیشن"], ["plans", "💎 طرح‌های اشتراک"], ["mysub", "👤 اشتراک من"],
 ];
 const USER_CMDS_EN = [
   ["start", "Start / intro"], ["help", "How to use the bot"], ["active", "Active signals & live monitor"],
-  ["signals", "Recent signals"], ["plans", "Subscription plans"], ["mysub", "My subscription"],
+  ["signals", "Recent signals"], ["market", "Market overview"], ["coin", "Coin analysis"],
+  ["alerts", "Price alerts"], ["size", "Position size calculator"], ["plans", "Subscription plans"], ["mysub", "My subscription"],
 ];
 const ADMIN_EXTRA = [
-  ["status", "🧭 وضعیت ارزها و موتور"], ["scan", "🔎 اسکن اکنون"], ["watchlist", "🎯 فهرست پایش"],
+  ["report", "🗓 گزارش روزانه"], ["status", "🧭 وضعیت ارزها و موتور"], ["scan", "🔎 اسکن اکنون"], ["watchlist", "🎯 فهرست پایش"],
   ["performance", "📈 عملکرد ثبت‌شده"], ["filters", "🧪 فیلترها"], ["settings", "⚙️ تنظیمات"],
   ["symbols", "🪙 مدیریت ارزها"], ["dashboard", "🖥 داشبورد وب"], ["errors", "🧯 خطاهای اخیر"],
 ];
@@ -74,10 +76,12 @@ const cmds = (a) => a.map(([command, description]) => ({ command, description })
 /** One-time (per BRAND_VERSION) branding of the bot account. Returns a per-step report. */
 export async function applyBranding(env, adminIds = []) {
   const db = env.DB;
-  if ((await kvGet(db, "brand:version")) === BRAND_VERSION) return null;
+  const prev = await kvGet(db, "brand:version");
+  if (prev === BRAND_VERSION) return null;
   await kvSet(db, "brand:version", BRAND_VERSION); // set first: never retry-loop on a failing step every minute
   const steps = [
-    ["name", () => call(env, "setMyName", { name: "ADNANI FUTURES AI" })],
+    // name and profile photo only on first branding: re-uploading would stack duplicate photos in the bot's profile
+    ...(prev ? [] : [["name", () => call(env, "setMyName", { name: "ADNANI FUTURES AI" })]]),
     ["description_fa", () => call(env, "setMyDescription", { description: DESC_FA, language_code: "fa" })],
     ["description", () => call(env, "setMyDescription", { description: DESC_EN })],
     ["short_fa", () => call(env, "setMyShortDescription", { short_description: SHORT_FA, language_code: "fa" })],
@@ -85,11 +89,11 @@ export async function applyBranding(env, adminIds = []) {
     ["commands_fa", () => call(env, "setMyCommands", { commands: cmds(USER_CMDS_FA), language_code: "fa" })],
     ["commands", () => call(env, "setMyCommands", { commands: cmds(USER_CMDS_EN) })],
     ...adminIds.map((id) => [`commands_admin_${id}`, () => call(env, "setMyCommands", { commands: cmds([...USER_CMDS_FA, ...ADMIN_EXTRA]), scope: { type: "chat", chat_id: Number(id) } })]),
-    ["profile_photo", () => { const fd = new FormData(); fd.append("photo", JSON.stringify({ type: "static", photo: "attach://avatar" })); fd.append("avatar", new Blob([bytes(PROFILE_JPG)], { type: "image/jpeg" }), "avatar.jpg"); return call(env, "setMyProfilePhoto", fd); }],
+    ...(prev ? [] : [["profile_photo", () => { const fd = new FormData(); fd.append("photo", JSON.stringify({ type: "static", photo: "attach://avatar" })); fd.append("avatar", new Blob([bytes(PROFILE_JPG)], { type: "image/jpeg" }), "avatar.jpg"); return call(env, "setMyProfilePhoto", fd); }]]),
   ];
   const report = {};
   for (const [k, f] of steps) { try { await f(); report[k] = "ok"; } catch (e) { report[k] = e.message; } }
-  for (const id of adminIds) report[`preview_${id}`] = (await sendBanner(env, id, BANNER_CAPTION + "\n\n✨ <b>ظاهر جدید ربات فعال شد</b>: عکس پروفایل، بنر خوش‌آمد، توضیحات ربات و منوی دستورات (دکمه «Menu» کنار کادر پیام).")) ? "ok" : "failed";
+  if (!prev) for (const id of adminIds) report[`preview_${id}`] = (await sendBanner(env, id, BANNER_CAPTION + "\n\n✨ <b>ظاهر جدید ربات فعال شد</b>: عکس پروفایل، بنر خوش‌آمد، توضیحات ربات و منوی دستورات (دکمه «Menu» کنار کادر پیام).")) ? "ok" : "failed";
   return report;
 }
 export const _brandText = { DESC_FA, DESC_EN, SHORT_FA, SHORT_EN, USER_CMDS_FA, ADMIN_EXTRA };

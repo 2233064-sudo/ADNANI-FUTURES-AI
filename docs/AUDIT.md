@@ -47,3 +47,9 @@ See README and docs/VALIDATION.md. Most important: with default settings the bac
 - `src/brand.js`: one-time (`brand:version`) setMyName, setMyDescription / setMyShortDescription (fa + en), setMyCommands (fa, en, admin chat scope) and setMyProfilePhoto (Bot API 9.4+). Images are embedded at build time (`brand.gen.js`, git-ignored) and the banner `file_id` is cached in `af_kv`.
 - `/start` now sends the banner plus a structured HTML welcome (`src/welcome.js`). Outdated claims (15-minute timeframe, WATCH output, 24h volume ranking) were removed so the text matches what the engine actually does.
 - Production verified: all 10 branding steps returned ok (af_logs id 11). Tests: 21/21 node, 236 passed / 1 skipped pytest.
+
+## 2026-12-14 — Trader tools (research only, no order execution)
+- `cloudflare/src/market.js` (new): 🌐 market overview (price, 24h %, turnover, OI, funding; official `/api/v1/contracts/{symbol}` per symbol, cached 60 s), 🔬 per-coin analysis built from the latest real `af_scan_log` row (filter contributions, setup score, blockers), 🧮 position sizing for active signals (risk ≤ 1 %, lot rounding by contract multiplier, approximate isolated-margin safe leverage capped at exchange max; fees/slippage excluded), 🔔 price alerts (`af_alerts`, max 10/user, checked each cron minute with `/api/v1/ticker`, ≤ 6 symbols/minute rotating), 🗓 daily admin report at 21:00 Tehran.
+- Keyboards (KB_VERSION 4), help, bot command menu (BRAND_VERSION 2; name/photo not re-uploaded), `/market /coin /alert /alerts /size /report`, 🧮 button under live view.
+- `migrations/0002_alerts.sql`. Tests: `test/market.test.js` (sizing math, caps, keyboard mapping) — node 25/25, pytest 236 passed / 1 skipped. Live E2E against real KuCoin data with mocked Telegram passed (incl. alert trigger, unknown symbol).
+- Deployment status: NOT yet deployed (Cloudflare connector budget exhausted at commit time).

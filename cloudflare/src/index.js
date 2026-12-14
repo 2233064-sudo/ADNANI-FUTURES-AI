@@ -1,7 +1,8 @@
 // ADNANI FUTURES AI – Cloudflare Worker entry (Free plan). Research signals only: no orders, no withdrawals, no trading keys.
 import { handleTelegramUpdate, notifySignalSubscribers } from "./legacy/telegram-ui.mjs";
-import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade, adminEnv } from "./telegram.js";
+import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade, adminEnv, adminChats } from "./telegram.js";
 import { applyBranding } from "./brand.js";
+import { checkAlerts, maybeDailyReport } from "./market.js";
 import { handleApi } from "./api.js";
 import { consumeLogin, logout, session, baseUrl } from "./auth.js";
 import { isAdmin } from "./telegram.js";
@@ -128,6 +129,8 @@ export default {
         if (new Date(event.scheduledTime).getUTCMinutes() === 7) await ensureWebhook(env).catch((e) => store.log(env.DB, "WARN", "telegram", `webhook check: ${e.message}`));
         await tick(env, { notify: (k, s) => deliver(env, k, s) });
         await applyBranding(env, [...adminEnv(env)]).then((r) => r && store.log(env.DB, Object.values(r).every((v) => v === "ok") ? "INFO" : "WARN", "brand", JSON.stringify(r))).catch((e) => store.log(env.DB, "WARN", "brand", e.message));
+        await checkAlerts(env, (chat, html, markup) => send(env, chat, html, markup, { parse_mode: "HTML" })).catch((e) => store.log(env.DB, "WARN", "alerts", e.message));
+        await maybeDailyReport(env, async (html) => { for (const id of await adminChats(env)) await send(env, id, html, undefined, { parse_mode: "HTML" }).catch((e) => store.log(env.DB, "WARN", "report", e.message)); }).catch((e) => store.log(env.DB, "WARN", "report", e.message));
         await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
       } catch (e) { await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {}); }
     })());

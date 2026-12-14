@@ -150,7 +150,7 @@ export function liveCard(v) {
   return L.join("\n");
 }
 const TF_MS = { "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "2h": 72e5, "4h": 144e5, "8h": 288e5, "12h": 432e5, "1d": 864e5 };
-export const liveMarkup = (a, closed) => ({ inline_keyboard: closed ? [[{ text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] : [[{ text: "🔄 به‌روزرسانی لحظه‌ای", callback_data: `af:r:${a.id}` }], [{ text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] });
+export const liveMarkup = (a, closed) => ({ inline_keyboard: closed ? [[{ text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] : [[{ text: "🔄 به‌روزرسانی لحظه‌ای", callback_data: `af:r:${a.id}` }], [{ text: "🧮 حجم پوزیشن", callback_data: `af:z:${a.id}` }, { text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] });
 
 // Persian rendering of the engine's NO-TRADE reasons (display only; the stored audit text stays unchanged).
 const NAME_FA = {};

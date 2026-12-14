@@ -13,16 +13,18 @@ registerFilterNames(REGISTRY);
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
 import { createLoginLink } from "./auth.js";
+import { marketView, coinView, coinPicker, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 
 export const FA_ALIASES = {
   "شروع": "start", "راهنما": "help", "کمک": "help", "وضعیت": "status", "سیگنال": "signals", "سیگنال‌ها": "signals", "سیگنالها": "signals",
   "فعال": "active", "عملکرد": "performance", "بکتست": "backtest", "بک‌تست": "backtest", "تنظیمات": "settings", "فیلترها": "filters",
   "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
   "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan",
+  "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
-const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser"]);
-export const OWN_CMDS = new Set(["help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", ...ADMIN_CMDS]);
+const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
+const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report"]);
+export const OWN_CMDS = new Set(["help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
 ⚠️ فقط سیگنال پژوهشی؛ هیچ سفارش واقعی ارسال نمی‌شود. Research signals only - no orders are ever placed.
@@ -313,6 +315,36 @@ export async function handleUpdate(update, env, ctx) {
       } else await send(env, chatId, html, mk, { parse_mode: "HTML" });
       return true;
     }
+    if (data.startsWith("af:c:") || data.startsWith("af:ah:") || data === "af:al" || data.startsWith("af:ad:") || data.startsWith("af:z")) {
+      const adm = await isAdmin(env, uid);
+      if (!adm && !(await userFeatures(env, uid)).size) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت برای مشترکین فعال است." }); return true; }
+      if (!(await store.rateLimit(db, `tool:${uid}`, 20, 60000))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "چند ثانیه صبر کنید و دوباره بزنید." }); return true; }
+      const chatId = String(q.message.chat.id);
+      let out, edit = false;
+      try {
+        if (data.startsWith("af:c:")) { out = await coinView(env, data.slice(5)); edit = String(q.message.text || "").startsWith("🔬 تحلیل"); }
+        else if (data.startsWith("af:ah:")) {
+          const sym = data.slice(6); let px = "";
+          try { const c = (await contracts(env, [sym])).m[sym]; if (c) px = `\nقیمت فعلی ${displaySymbol(sym)}: <code>${fmtPrice(c[0])}</code>`; } catch { /* optional */ }
+          out = { html: `🔔 برای ثبت هشدار ${displaySymbol(sym)} بنویسید:\n<code>/alert ${coinName(sym)} قیمت</code>${px}` };
+        } else if (data === "af:al") out = await listAlerts(env, uid);
+        else if (data.startsWith("af:z:")) {
+          const id = data.slice(5);
+          out = { html: "🧮 <b>حجم پوزیشن</b>\nموجودی حساب فیوچرز خود را انتخاب کنید (یا بنویسید <code>/size مبلغ</code>):", markup: { inline_keyboard: [[100, 500, 1000], [2500, 5000, 10000]].map((r) => r.map((a) => ({ text: `${a.toLocaleString("en-US")} $`, callback_data: `af:zz:${a}:${id}` }))) } };
+        } else if (data.startsWith("af:zz:")) { const [, , amt, ...rest] = data.split(":"); out = await sizeView(env, amt, rest.join(":")); }
+        else { const ok = await deleteAlert(env, uid, data.slice(6)); out = await listAlerts(env, uid); edit = true; await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: ok ? "🗑 حذف شد" : "قبلاً حذف شده بود" }).catch(() => {}); }
+      } catch (e) {
+        await store.log(db, "WARN", "tools", `${data}: ${e.message}`);
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "KuCoin موقتاً پاسخ نداد؛ چند ثانیه بعد دوباره بزنید." }).catch(() => {});
+        return true;
+      }
+      if (!data.startsWith("af:ad:")) await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "" }).catch(() => {});
+      if (edit) {
+        try { await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: out.html, parse_mode: "HTML", reply_markup: out.markup, disable_web_page_preview: true }); }
+        catch (e) { if (!/not modified/.test(e.message)) await send(env, chatId, out.html, out.markup, { parse_mode: "HTML" }); }
+      } else await send(env, chatId, out.html, out.markup, { parse_mode: "HTML" });
+      return true;
+    }
     if (data.startsWith("af:s:")) {
       const ok = (await isAdmin(env, uid)) || (await userFeatures(env, uid)).has("signals");
       if (!ok) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت در طرح شما فعال نیست." }); return true; }
@@ -347,7 +379,7 @@ export async function handleUpdate(update, env, ctx) {
   if (!admin && FEATURE[cmd]) {
     const f = await userFeatures(env, uid);
     if (!f.size) return false; // existing UI shows the membership prompt
-    if (!f.has(FEATURE[cmd])) { await send(env, chat, "این قابلیت در طرح فعلی شما فعال نیست."); return true; }
+    if (FEATURE[cmd] !== "*" && !f.has(FEATURE[cmd])) { await send(env, chat, "این قابلیت در طرح فعلی شما فعال نیست."); return true; }
   }
   try {
     let out;
@@ -360,6 +392,12 @@ export async function handleUpdate(update, env, ctx) {
       case "history": out = await historyText(env); break;
       case "performance": out = await performanceText(env); break;
       case "signal": out = await signalDetail(env, args); break;
+      case "market": out = await marketView(env); break;
+      case "coin": out = args[0] ? await coinView(env, args[0]) : { html: "🔬 <b>تحلیل ارز</b>\nارز موردنظر را انتخاب کنید:", markup: coinPicker((await store.snapshot(db)).settings.symbols, "af:c:") }; break;
+      case "alert": out = args.length >= 2 ? await addAlert(env, uid, chat, args[0], args[1]) : args[0] && /^(del|حذف)$/i.test(args[0]) ? await listAlerts(env, uid) : { html: alertUsage() }; break;
+      case "alerts": out = await listAlerts(env, uid); break;
+      case "size": out = await sizeView(env, args[0], args[1] || null); break;
+      case "report": out = { html: await dailyReport(env) }; break;
       case "scan": {
         if (!(await store.rateLimit(db, `scan:${uid}`, admin ? 6 : 2, 600000))) { out = "اسکن دستی محدود است؛ چند دقیقه بعد دوباره تلاش کنید."; break; }
         await send(env, chat, "🔎 اسکن همه ارزها روی آخرین کندل بسته‌شده شروع شد...", kb);
@@ -420,18 +458,16 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   if (st.notify_subscribers && ns) { try { await ns(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
 }
 
-export const KB_VERSION = "3";
+export const KB_VERSION = "4";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
   const cur = await db.prepare("SELECT value FROM af_kv WHERE key='ui:kb_version'").first();
   if (cur && cur.value === KB_VERSION) return false;
   await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES('ui:kb_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(KB_VERSION, new Date().toISOString()).run();
-  const last = (await activeSignals(db))[0] || null;
   for (const chat of await adminChats(env)) {
     try {
-      await send(env, chat, `✨ ربات به‌روزرسانی شد\n• تعداد ارزها: ${(await store.snapshot(db)).settings.symbols.length} ارز (${(await store.snapshot(db)).settings.symbols.map(coinName).join("، ")})\n• نام ارزها به شکل BTC-USDT نمایش داده می‌شود\n• دکمه «📡 رصد لحظه‌ای» زیر هر سیگنال فعال: هر بار بزنید، همان لحظه قیمت و سود/زیان را می‌بینید\n• «🆘 راهنما» حالا راهنمای کامل استفاده از ربات و راه ارتباط با مدیریت است`, adminKeyboard());
-      if (last) await send(env, chat, "👇 سیگنال فعال فعلی با دکمه رصد لحظه‌ای:\n\n" + signalCard(last), signalMarkup(last), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>ابزارهای جدید ربات فعال شد</b>\n\n🌐 <b>نمای بازار</b>: قیمت، تغییر ۲۴ساعته، حجم، Open Interest و فاندینگ همه ارزها\n🔬 <b>تحلیل ارز</b>: وضعیت فیلترها و دلیل NO TRADE هر ارز در ۱H و ۴H\n🔔 <b>هشدار قیمت</b>: <code>/alert BTC 50000</code>\n🧮 <b>حجم پوزیشن</b>: <code>/size 1000</code> — حجم، ضرر احتمالی و اهرم امن با ریسک ۱٪ (دکمه‌اش زیر رصد لحظه‌ای هم هست)\n🗓 <b>گزارش روزانه</b>: هر شب ساعت ۲۱ تهران برای مدیر\n\nاین ابزارها برای همه مشترکین فعال هم در منو اضافه شد.", adminKeyboard(), { parse_mode: "HTML" });
     } catch (e) { await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`); }
   }
   return true;

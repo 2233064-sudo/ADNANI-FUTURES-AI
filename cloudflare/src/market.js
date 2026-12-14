@@ -1,0 +1,242 @@
+// Trader tools: market overview, per-coin analysis, position sizing, price alerts and the daily report.
+// Market data: KuCoin USDT-M public endpoints only (/api/v1/contracts/active, /api/v1/ticker). No keys, no orders.
+import { KuCoin } from "./kucoin.js";
+import * as store from "./store.js";
+import { activeSignals, getSignal } from "./service.js";
+import { REGISTRY } from "./filters.js";
+import { esc, fmtPrice, faNum, tsTehran, faReason, DECISION_FA, isOpen } from "./format.js";
+import { displaySymbol, coinName, parseSymbolInput } from "./symbols.js";
+import { fixed } from "./pyfmt.js";
+
+const SYM = (s) => esc(displaySymbol(s));
+const sign = (x, d = 2) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${fixed(Math.abs(x), d)}`;
+const usd = (x) => (x >= 1e9 ? `$${fixed(x / 1e9, 2)}B` : x >= 1e6 ? `$${fixed(x / 1e6, 1)}M` : x >= 1e3 ? `$${fixed(x / 1e3, 1)}K` : `$${fixed(x, 0)}`);
+
+// ------------------------------------------------------------------ per-contract snapshot (cached)
+// /api/v1/contracts/active is ~1.6 MB (too heavy for the Workers CPU budget), so contracts are fetched one by one
+// (~2 KB each) with low concurrency and cached per symbol in af_kv.
+const CACHE_KEY = "cache:contracts:v2";
+const pack = (r) => [Number(r.lastTradePrice), Number(r.markPrice), Number(r.priceChgPct), Number(r.turnoverOf24h), Number(r.fundingFeeRate), Number(r.nextFundingRateDateTime) || 0, Number(r.openInterest) || 0, Number(r.multiplier), Number(r.lotSize) || 1, Number(r.highPrice), Number(r.lowPrice), Number(r.maxLeverage) || 0];
+/** Returns { t, m: {symbol: packedRow} } for the requested symbols; unknown / closed contracts are omitted. */
+export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60000, now = Date.now() } = {}) {
+  const cache = (await store.kvGet(env.DB, CACHE_KEY)) || {};
+  const stale = symbols.filter((s) => !cache[s] || now - cache[s].t > maxAgeMs);
+  let changed = false;
+  for (let i = 0; i < stale.length; i += 3) {
+    await Promise.all(stale.slice(i, i + 3).map(async (s) => {
+      try {
+        const r = await kc.get(`/api/v1/contracts/${encodeURIComponent(s)}`, {}, 1);
+        cache[s] = r && r.status === "Open" && r.quoteCurrency === "USDT" ? { t: now, r: pack(r) } : { t: now, r: null };
+        changed = true;
+      } catch (e) { if (!cache[s]) throw e; /* keep the older snapshot on a transient error */ }
+    }));
+  }
+  if (changed) {
+    for (const k of Object.keys(cache)) if (now - cache[k].t > 86400000) delete cache[k];
+    await store.kvSet(env.DB, CACHE_KEY, cache);
+  }
+  const m = {}; let t = now;
+  for (const s of symbols) if (cache[s]?.r) { m[s] = cache[s].r; t = Math.min(t, cache[s].t); }
+  return { t, m };
+}
+const C = (row) => row && { last: row[0], mark: row[1], chg: row[2], turnover: row[3], funding: row[4], nextFunding: row[5], oi: row[6], mult: row[7], lot: row[8], high: row[9], low: row[10], maxLev: row[11] };
+
+// ------------------------------------------------------------------ 🌐 market overview
+export async function marketView(env, opts = {}) {
+  const snap = (await store.snapshot(env.DB)).settings;
+  const cs = await contracts(env, snap.symbols, opts);
+  const rows = snap.symbols.map((s) => [s, C(cs.m[s])]).filter(([, c]) => c && Number.isFinite(c.last));
+  rows.sort((a, b) => b[1].turnover - a[1].turnover);
+  const L = ["🌐 <b>نمای بازار</b> | Market overview", `<i>KuCoin USDT-M · ${esc(tsTehran(cs.t))} تهران</i>`, "━━━━━━━━━━━━━━"];
+  for (const [s, c] of rows) {
+    const ch = c.chg * 100, dot = ch >= 0.05 ? "🟢" : ch <= -0.05 ? "🔴" : "⚪";
+    const oiUsd = c.oi * c.mult * c.mark;
+    L.push(`${dot} <b>${SYM(s)}</b>  <code>${esc(fmtPrice(c.last))}</code>  <b>${esc(sign(ch))}%</b>`);
+    L.push(`     حجم ${esc(usd(c.turnover))} · OI ${esc(usd(oiUsd))} · فاندینگ ${esc(sign(c.funding * 100, 4))}%`);
+  }
+  const up = rows.filter(([, c]) => c.chg > 0).length;
+  const fundHot = rows.filter(([, c]) => Math.abs(c.funding) >= 0.0005).map(([s]) => coinName(s));
+  L.push("━━━━━━━━━━━━━━", `📊 ${faNum(up)} از ${faNum(rows.length)} ارز در ۲۴ ساعت گذشته مثبت بوده‌اند.`);
+  if (fundHot.length) L.push(`⚠️ فاندینگ غیرعادی (≥ ۰٫۰۵٪): ${esc(fundHot.join("، "))} — نشانه شلوغی یک‌طرفه پوزیشن‌ها.`);
+  if (rows[0]?.[1].nextFunding) L.push(`⏱ فاندینگ بعدی: ${esc(tsTehran(rows[0][1].nextFunding))} تهران`);
+  L.push("", "<i>تغییر ۲۴ ساعته و حجم از KuCoin؛ برای تحلیل هر ارز دکمه‌اش را بزنید.</i>");
+  return { html: L.join("\n"), markup: coinPicker(snap.symbols, "af:c:") };
+}
+export function coinPicker(symbols, prefix) {
+  const btn = symbols.map((s) => ({ text: coinName(s), callback_data: prefix + s }));
+  const rows = [];
+  for (let i = 0; i < btn.length; i += 4) rows.push(btn.slice(i, i + 4));
+  return { inline_keyboard: rows };
+}
+
+// ------------------------------------------------------------------ 🔬 per-coin analysis
+const bar = (score) => { const n = Math.max(0, Math.min(10, Math.round(score / 10))); return "▰".repeat(n) + "▱".repeat(10 - n); };
+export async function coinView(env, symInput) {
+  const db = env.DB, snap = (await store.snapshot(db)).settings;
+  const sym = parseSymbolInput(symInput);
+  if (!snap.symbols.includes(sym)) return { html: `این ارز در فهرست پایش ربات نیست: <b>${SYM(sym)}</b>\nارزهای تحت پایش: ${esc(snap.symbols.map(coinName).join("، "))}` };
+  const L = [`🔬 <b>تحلیل ${SYM(sym)}</b> | Coin analysis`, "━━━━━━━━━━━━━━"];
+  let cs = null; try { cs = C((await contracts(env, [sym])).m[sym]); } catch { /* market data optional here */ }
+  if (cs) L.push(`💵 قیمت <code>${esc(fmtPrice(cs.last))}</code> · ۲۴ساعته <b>${esc(sign(cs.chg * 100))}%</b> · فاندینگ ${esc(sign(cs.funding * 100, 4))}%`, `📏 سقف/کف ۲۴ساعته: <code>${esc(fmtPrice(cs.high))}</code> / <code>${esc(fmtPrice(cs.low))}</code>`, "");
+  for (const tf of snap.timeframes) {
+    const r = await db.prepare("SELECT decision,score,details,bar_time,created_at FROM af_scan_log WHERE symbol=? AND timeframe=? ORDER BY id DESC LIMIT 1").bind(sym, tf).first();
+    L.push(`⏱ <b>${esc(tf.toUpperCase())}</b>`);
+    if (!r) { L.push("   هنوز ارزیابی نشده؛ چند دقیقه بعد دوباره ببینید.", ""); continue; }
+    let d = {}; try { d = JSON.parse(r.details || "{}"); } catch { /* ignore */ }
+    const res = Array.isArray(d.results) ? d.results : [];
+    const net = res.reduce((t, x) => t + (Number(x.c) || 0), 0);
+    const bias = net > 2 ? "🟢 گرایش صعودی" : net < -2 ? "🔴 گرایش نزولی" : "⚪ خنثی";
+    L.push(`   تصمیم: <b>${esc(DECISION_FA[r.decision] || r.decision)}</b> · ${bias}`);
+    L.push(`   امتیاز ستاپ <code>${bar(Number(r.score) || 0)}</code> ${esc(fixed(Number(r.score) || 0, 0))}/100 · کیفیت ${esc(d.quality || "-")}`);
+    L.push(`   فیلترها: ✅ موافق ${faNum(d.agree ?? 0)} · ❌ مخالف ${faNum(d.oppose ?? 0)} · از ${faNum(d.active_directional ?? 0)} فیلتر جهت‌دار${Number.isFinite(d.net_rr) ? ` · R:R خالص ${esc(fixed(d.net_rr, 2))}` : ""}`);
+    const top = res.filter((x) => x.st === "OK" && Math.abs(Number(x.c) || 0) > 0).sort((a, b) => Math.abs(b.c) - Math.abs(a.c)).slice(0, 3);
+    for (const x of top) L.push(`   ${x.c > 0 ? "▲" : "▼"} ${esc(REGISTRY[x.id]?.nameFa || x.id)}: ${esc(String(x.r || "").slice(0, 70))}`);
+    const rej = (d.rejections || []).slice(0, 2);
+    if (r.decision === "NO_TRADE" && rej.length) for (const x of rej) L.push(`   ⛔ ${esc(faReason(x).slice(0, 110))}`);
+    L.push(`   <i>کندل ${esc(tsTehran(Number(r.bar_time)))} تهران</i>`, "");
+  }
+  const act = await activeSignals(db, sym);
+  if (act.length) L.push(`📌 سیگنال فعال روی این ارز: ${act.map((s) => `${s.direction === "LONG" ? "🟢" : "🔴"} ${esc(s.timeframe.toUpperCase())}`).join(" ، ")}`);
+  L.push("<i>این تحلیل وضعیت فیلترها روی آخرین کندل بسته‌شده است، نه توصیه معامله.</i>");
+  const markup = { inline_keyboard: [[{ text: "🔄 به‌روزرسانی", callback_data: "af:c:" + sym }, { text: "🔔 هشدار قیمت", callback_data: "af:ah:" + sym }], ...act.slice(0, 2).map((s) => [{ text: `📡 رصد ${s.direction === "LONG" ? "🟢" : "🔴"} ${s.timeframe.toUpperCase()}`, callback_data: "af:l:" + s.id }])] };
+  return { html: L.join("\n"), markup };
+}
+
+// ------------------------------------------------------------------ 🧮 position size
+const floorTo = (x, step) => Math.floor(x / step + 1e-9) * step;
+export function positionPlan(s, balance, riskPct, contract) {
+  const riskUsd = balance * Math.min(riskPct, 1) / 100;
+  const perUnit = Math.abs(s.entry - s.stop_loss);
+  if (!(perUnit > 0) || !(balance > 0)) return null;
+  let qty = riskUsd / perUnit;
+  let lots = null;
+  if (contract && contract.mult > 0) { lots = floorTo(qty / contract.mult, contract.lot || 1); qty = lots * contract.mult; }
+  const notional = qty * s.entry, stopPct = perUnit / s.entry;
+  const minLev = notional / balance;
+  // keep the (approximate, isolated-margin) liquidation clearly beyond the stop: 1/L must exceed the stop distance with margin
+  let safeLev = Math.max(1, Math.floor(0.7 / stopPct));
+  if (contract && contract.maxLev > 0) safeLev = Math.min(safeLev, contract.maxLev);
+  return { riskUsd: qty * perUnit, qty, lots, notional, stopPct, minLev, safeLev, tooSmall: lots === 0 };
+}
+export async function sizeView(env, balanceArg, idArg = null) {
+  const db = env.DB, st = (await store.snapshot(db)).settings;
+  const bal = Number(String(balanceArg || "").replace(/[,$٬]/g, "").replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+  const sigs = idArg ? [await getSignal(db, idArg)].filter(Boolean) : await activeSignals(db);
+  if (!(bal > 0) || bal > 1e9) return { html: "🧮 <b>محاسبه حجم پوزیشن</b>\n\nموجودی حساب فیوچرز خود را به دلار بنویسید، مثلاً:\n<code>/size 1000</code>  یا  <code>حجم 1000</code>\n\nربات برای هر سیگنال فعال حساب می‌کند با ریسک " + esc(fixed(st.risk_pct, 2)) + "٪ چه حجمی بگیرید تا اگر حد ضرر خورد، فقط همین مقدار از دست برود." };
+  if (!sigs.length) return { html: "🧮 الان سیگنال فعالی برای محاسبه وجود ندارد." };
+  let cs = {}; try { cs = (await contracts(env, [...new Set(sigs.map((x) => x.symbol))], { maxAgeMs: 6 * 3600000 })).m; } catch { /* sizes still valid without lot rounding */ }
+  const L = [`🧮 <b>حجم پوزیشن</b> برای موجودی <b>${esc(bal.toLocaleString("en-US", { maximumFractionDigits: 2 }))} USDT</b> · ریسک ${esc(fixed(st.risk_pct, 2))}٪`, "━━━━━━━━━━━━━━"];
+  for (const s of sigs.filter(isOpen).slice(0, 6)) {
+    const c = C(cs[s.symbol]), p = positionPlan(s, bal, st.risk_pct, c);
+    L.push(`${s.direction === "LONG" ? "🟢 LONG" : "🔴 SHORT"} <b>${SYM(s.symbol)}</b> ${esc(s.timeframe.toUpperCase())}  ·  ورود <code>${esc(fmtPrice(s.entry))}</code>  حد ضرر <code>${esc(fmtPrice(s.stop_loss))}</code>`);
+    if (!p) { L.push("   داده کافی نیست.", ""); continue; }
+    if (p.tooSmall) { L.push(`   ⚠️ با این موجودی حتی کوچک‌ترین حجم مجاز KuCoin (${esc(String(c.mult))} ${esc(coinName(s.symbol))}) بیش از ریسک مجاز است؛ وارد نشوید.`, ""); continue; }
+    L.push(`   📦 حجم: <b>${esc(fmtPrice(p.qty))} ${esc(coinName(s.symbol))}</b>${p.lots !== null ? ` = ${faNum(p.lots)} قرارداد` : ""} · ارزش <b>${esc(usd(p.notional))}</b>`);
+    L.push(`   💸 ضرر در صورت خوردن حد ضرر: <b>${esc(fixed(p.riskUsd, 2))}$</b> (فاصله استاپ ${esc(fixed(p.stopPct * 100, 2))}٪)`);
+    L.push(`   ⚙️ حداقل اهرم لازم: ${esc(fixed(Math.max(1, p.minLev), 1))}x · حداکثر اهرم امن: ${faNum(p.safeLev)}x${p.minLev > p.safeLev ? "  ⛔ موجودی برای این ریسک کافی نیست" : ""}`, "");
+  }
+  L.push("<i>اهرم فقط مارجین را کم می‌کند، نه ریسک را. «اهرم امن» یعنی قیمت لیکوئید (تقریبی، مارجین ایزوله) دورتر از حد ضرر بماند. کارمزد و اسلیپیج حساب نشده است.</i>");
+  return { html: L.join("\n") };
+}
+
+// ------------------------------------------------------------------ 🔔 price alerts
+export const MAX_ALERTS = 10;
+let schemaOk = false;
+async function ensureAlerts(db) {
+  if (schemaOk) return;
+  await db.prepare("CREATE TABLE IF NOT EXISTS af_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, symbol TEXT NOT NULL, target REAL NOT NULL, side TEXT NOT NULL CHECK (side IN ('above','below')), created_price REAL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), triggered_at TEXT, triggered_price REAL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS af_alerts_open ON af_alerts(triggered_at, symbol)").run();
+  schemaOk = true;
+}
+export async function addAlert(env, uid, chat, symArg, targetArg) {
+  const db = env.DB; await ensureAlerts(db);
+  const sym = parseSymbolInput(symArg), target = Number(String(targetArg || "").replace(/[,٬]/g, "").replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+  if (!symArg || !(target > 0)) return { html: alertUsage() };
+  let c = null;
+  try { c = C((await contracts(env, [sym], { maxAgeMs: 20000 })).m[sym]); } catch (e) { if (!/404000|does not exist/.test(e.message)) throw e; }
+  if (!c) return { html: `این ارز در KuCoin Futures (USDT-M) وجود ندارد یا فعال نیست: <b>${SYM(sym)}</b>` };
+  if (target > c.last * 3 || target < c.last / 3) return { html: `قیمت هدف خیلی دور از قیمت فعلی است (الان <code>${esc(fmtPrice(c.last))}</code>). عددی بین یک‌سوم تا سه برابر قیمت فعلی بدهید.` };
+  const n = (await db.prepare("SELECT COUNT(*) AS n FROM af_alerts WHERE telegram_user_id=? AND triggered_at IS NULL").bind(uid).first()).n;
+  if (n >= MAX_ALERTS) return { html: `حداکثر ${faNum(MAX_ALERTS)} هشدار فعال مجاز است. ابتدا یکی را از «🔔 هشدار قیمت» حذف کنید.` };
+  const side = target >= c.last ? "above" : "below";
+  await db.prepare("INSERT INTO af_alerts(telegram_user_id,chat_id,symbol,target,side,created_price) VALUES(?,?,?,?,?,?)").bind(uid, chat, sym, target, side, c.last).run();
+  const dist = ((target - c.last) / c.last) * 100;
+  return { html: `🔔 هشدار ثبت شد\n<b>${SYM(sym)}</b> ${side === "above" ? "⬆️ رسیدن به بالای" : "⬇️ رسیدن به زیر"} <code>${esc(fmtPrice(target))}</code>\nقیمت فعلی <code>${esc(fmtPrice(c.last))}</code> (${esc(sign(dist))}٪ فاصله)\n<i>قیمت هر دقیقه بررسی می‌شود.</i>`, markup: alertsMarkupStub() };
+}
+const alertsMarkupStub = () => ({ inline_keyboard: [[{ text: "📋 هشدارهای من", callback_data: "af:al" }]] });
+export function alertUsage() {
+  return "🔔 <b>هشدار قیمت</b>\n\nوقتی قیمت یک ارز به عدد دلخواه شما برسد، ربات خبرتان می‌کند.\nمثال:\n<code>/alert BTC 50000</code>\n<code>هشدار ETH 3500</code>\n\nهر کاربر حداکثر " + faNum(MAX_ALERTS) + " هشدار فعال دارد؛ هشدار بعد از اعلام، خودکار حذف می‌شود.";
+}
+export async function listAlerts(env, uid) {
+  const db = env.DB; await ensureAlerts(db);
+  const rows = (await db.prepare("SELECT id,symbol,target,side,created_price FROM af_alerts WHERE telegram_user_id=? AND triggered_at IS NULL ORDER BY id").bind(uid).all()).results;
+  if (!rows.length) return { html: alertUsage() + "\n\n📭 فعلاً هشدار فعالی ندارید." };
+  const L = ["🔔 <b>هشدارهای فعال شما</b>", "━━━━━━━━━━━━━━"];
+  for (const r of rows) L.push(`• <b>${SYM(r.symbol)}</b> ${r.side === "above" ? "⬆️" : "⬇️"} <code>${esc(fmtPrice(r.target))}</code>`);
+  L.push("", "برای حذف، دکمه‌اش را بزنید. هشدار جدید: <code>/alert BTC 50000</code>");
+  return { html: L.join("\n"), markup: { inline_keyboard: rows.map((r) => [{ text: `🗑 ${coinName(r.symbol)} ${r.side === "above" ? "⬆️" : "⬇️"} ${fmtPrice(r.target)}`, callback_data: `af:ad:${r.id}` }]) } };
+}
+export async function deleteAlert(env, uid, id) {
+  const db = env.DB; await ensureAlerts(db);
+  const r = await db.prepare("DELETE FROM af_alerts WHERE id=? AND telegram_user_id=? AND triggered_at IS NULL").bind(Number(id), uid).run();
+  return (r.meta?.changes || 0) > 0;
+}
+/** Cron: checks open alerts with /api/v1/ticker (tiny payload), at most `maxSymbols` distinct coins per run (rotating). */
+export async function checkAlerts(env, send, { kc = new KuCoin(), now = Date.now(), maxSymbols = 6 } = {}) {
+  const db = env.DB; await ensureAlerts(db);
+  const open = (await db.prepare("SELECT * FROM af_alerts WHERE triggered_at IS NULL ORDER BY id LIMIT 500").all()).results;
+  if (!open.length) return 0;
+  const syms = [...new Set(open.map((a) => a.symbol))].sort();
+  const start = syms.length > maxSymbols ? (Math.floor(now / 60000) * maxSymbols) % syms.length : 0;
+  const pick = new Set(Array.from({ length: Math.min(maxSymbols, syms.length) }, (_, i) => syms[(start + i) % syms.length]));
+  const px = {};
+  for (const s of pick) { try { const t = await kc.ticker(s); const p = Number(t?.price); if (p > 0) px[s] = p; } catch { /* next minute */ } }
+  let n = 0;
+  for (const a of open) {
+    const last = px[a.symbol];
+    if (!last) continue;
+    const hit = a.side === "above" ? last >= a.target : last <= a.target;
+    if (!hit) continue;
+    const upd = await db.prepare("UPDATE af_alerts SET triggered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), triggered_price=? WHERE id=? AND triggered_at IS NULL").bind(last, a.id).run();
+    if (!(upd.meta?.changes)) continue;
+    n++;
+    const move = a.created_price ? ` · از زمان ثبت ${esc(sign(((last - a.created_price) / a.created_price) * 100))}٪` : "";
+    try { await send(a.chat_id, `🔔 <b>هشدار قیمت ${SYM(a.symbol)}</b>\n${a.side === "above" ? "⬆️ قیمت به بالای" : "⬇️ قیمت به زیر"} <code>${esc(fmtPrice(a.target))}</code> رسید.\nقیمت فعلی: <code>${esc(fmtPrice(last))}</code>${move}`, { inline_keyboard: [[{ text: "🔬 تحلیل این ارز", callback_data: "af:c:" + a.symbol }]] }); }
+    catch (e) { await store.log(db, "WARN", "alerts", `send ${a.id}: ${e.message}`); }
+  }
+  return n;
+}
+
+// ------------------------------------------------------------------ 🗓 daily report (admins)
+export async function dailyReport(env, now = Date.now()) {
+  const db = env.DB, since = new Date(now - 86400000).toISOString();
+  const issued = (await db.prepare("SELECT symbol,timeframe,direction FROM af_signals WHERE created_at>=? ORDER BY created_at").bind(since).all()).results;
+  const closed = (await db.prepare("SELECT symbol,timeframe,direction,status,result_r FROM af_signals WHERE closed_at>=? AND result_r IS NOT NULL ORDER BY closed_at").bind(since).all()).results;
+  const open = await activeSignals(db);
+  const evals = (await db.prepare("SELECT COUNT(*) AS n FROM af_scan_log WHERE created_at>=?").bind(since).first()).n;
+  const errs = (await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(since).first()).n;
+  const net = closed.reduce((t, x) => t + (x.result_r || 0), 0);
+  const L = ["🗓 <b>گزارش روزانه ADNANI FUTURES AI</b>", `<i>۲۴ ساعت گذشته تا ${esc(tsTehran(now))} تهران</i>`, "━━━━━━━━━━━━━━",
+    `🔎 ارزیابی‌ها: ${faNum(evals)} · سیگنال جدید: <b>${faNum(issued.length)}</b>`];
+  for (const s of issued) L.push(`   ${s.direction === "LONG" ? "🟢" : "🔴"} ${SYM(s.symbol)} ${esc(s.timeframe.toUpperCase())}`);
+  L.push(`✅ بسته‌شده: <b>${faNum(closed.length)}</b>${closed.length ? ` · نتیجه خالص <b>${esc(sign(net))}R</b>` : ""}`);
+  for (const s of closed) L.push(`   ${s.result_r > 0 ? "✅" : s.result_r < 0 ? "❌" : "➖"} ${SYM(s.symbol)} ${esc(s.timeframe.toUpperCase())} ${esc(sign(s.result_r))}R`);
+  L.push(`📌 باز: <b>${faNum(open.length)}</b>${open.length ? " — " + open.map((s) => `${s.direction === "LONG" ? "🟢" : "🔴"} ${SYM(s.symbol)} ${esc(s.timeframe.toUpperCase())}`).join("، ") : ""}`);
+  try {
+    const snap = (await store.snapshot(db)).settings, m = (await contracts(env, snap.symbols)).m;
+    const mv = snap.symbols.map((s) => [s, C(m[s])]).filter(([, c]) => c).sort((a, b) => b[1].chg - a[1].chg);
+    if (mv.length) L.push("", `🚀 بیشترین رشد: ${SYM(mv[0][0])} ${esc(sign(mv[0][1].chg * 100))}٪ · 📉 بیشترین افت: ${SYM(mv[mv.length - 1][0])} ${esc(sign(mv[mv.length - 1][1].chg * 100))}٪`);
+  } catch { /* market line is optional */ }
+  L.push(errs ? `⚠️ خطاهای ثبت‌شده: ${faNum(errs)} (دکمه «⚠️ خطاها»)` : "🟢 بدون خطای ثبت‌شده", "", "<i>نتایج فوروارد تست واقعی است، نه بک‌تست؛ تضمینی برای آینده نیست.</i>");
+  return L.join("\n");
+}
+/** Sends the daily report once per Tehran day at/after 21:00 Tehran. */
+export async function maybeDailyReport(env, sendAll, now = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now)).map((x) => [x.type, x.value]));
+  if (Number(p.hour) < 21) return false;
+  const day = `${p.year}-${p.month}-${p.day}`;
+  if ((await store.kvGet(env.DB, "report:daily")) === day) return false;
+  await store.kvSet(env.DB, "report:daily", day);
+  await sendAll(await dailyReport(env, now));
+  return true;
+}
