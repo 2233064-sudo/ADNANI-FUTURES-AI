@@ -48,10 +48,14 @@ def sync_candles(client: KuCoinFuturesClient, db_path: Path, symbol: str, tf: st
     step = tf_ms(tf)
     now = now_ms or int(time.time() * 1000)
     with dbm.connect(db_path) as conn:
-        row = conn.execute("SELECT MAX(ts) FROM candles WHERE symbol=? AND timeframe=?", (symbol, tf)).fetchone()
-    last = row[0]
+        first, last = conn.execute("SELECT MIN(ts), MAX(ts) FROM candles WHERE symbol=? AND timeframe=?",
+                                   (symbol, tf)).fetchone()
     want_start = now - step * (bars + 2)
-    start = want_start if last is None or last < want_start else last  # refetch last bar (may have been partial)
+    if last is None or last < want_start or first > want_start + 2 * step:
+        # empty cache, stale cache, or not enough history cached (e.g. a smaller HTF request came first)
+        start = want_start
+    else:
+        start = last  # refetch last bar (may have been partial)
     fresh = client.klines(symbol, tf, start, now, closed_only=True, now_ms=now)
     store_candles(db_path, symbol, tf, fresh)
     candles = load_candles(db_path, symbol, tf, limit=bars)

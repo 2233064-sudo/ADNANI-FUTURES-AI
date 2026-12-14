@@ -88,3 +88,12 @@ def test_cli_init_and_status(tmp_path, capsys):
     assert main(["--home", str(tmp_path), "settings", "set", "timeframes", "15m", "1h"]) == 0
     assert main(["--home", str(tmp_path), "status"]) == 0
     assert (tmp_path / "instance" / "adnani_futures.db").exists()
+
+
+def test_sync_backfills_when_smaller_request_came_first(dbp, real):
+    from adnani import marketdata as md
+    cl = FakeClient(real)
+    now = real["4h"][-1].ts + 4 * 3_600_000 + 1
+    a = md.sync_candles(cl, dbp, "XBTUSDTM", "4h", 100, now_ms=now)
+    b = md.sync_candles(cl, dbp, "XBTUSDTM", "4h", 250, now_ms=now)
+    assert len(a) >= 100 and len(b) >= 250

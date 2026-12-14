@@ -33,6 +33,12 @@ def run_all(cfg: Config, with_bot: bool = True, with_dashboard: bool = True, wit
     if with_bot and cfg.telegram_token:
         from .telegram.bot import TelegramBot
         bot = TelegramBot(cfg.telegram_token, cfg.db_path, cfg.telegram_admin_ids, cfg.telegram_signal_chat_ids, client)
+        code = bot.prepare_claim(cfg.db_path.parent / "telegram_claim_code.txt")
+        if code:
+            msg = (f"\n{'=' * 60}\n  No Telegram admin yet. Open your bot in Telegram and send:\n\n"
+                   f"      /start {code}\n\n  (هنوز مدیری ثبت نشده. در تلگرام به ربات بفرستید: /start {code})\n{'=' * 60}")
+            print(msg, flush=True)
+            log.warning("no Telegram admin configured - one-time claim code written to %s", bot.claim_file)
         scanner.on_signal.append(bot.notify_signal)
         scanner.on_update.append(bot.notify_update)
         scanner.on_error.append(bot.notify_error)

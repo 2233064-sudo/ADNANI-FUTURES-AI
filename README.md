@@ -17,19 +17,24 @@ Research-only signal engine for KuCoin USDT-M perpetual futures.
 - ربات تلگرام دوزبانه با نقش admin/viewer، و داشبورد وب با ۱۵ بخش (فقط روی 127.0.0.1).
 
 ## نصب روی Termux / Install on Termux
+۱. در تلگرام به **@BotFather** پیام دهید، `/newbot` را بزنید و توکن ربات را کپی کنید.
+۲. در Termux (ریپازیتوری خصوصی است، پس یک‌بار ورود به GitHub لازم است):
 ```bash
-pkg install -y git
-git clone https://github.com/2233064-sudo/ADNANI-FUTURES-AI.git ~/adnani-trade
+pkg install -y git gh
+gh auth login                       # GitHub.com → HTTPS → Login with a web browser
+gh repo clone 2233064-sudo/ADNANI-FUTURES-AI ~/adnani-trade
 bash ~/adnani-trade/scripts/termux_setup.sh
-nano ~/adnani-trade/.env        # TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_IDS, DASHBOARD_PASSWORD
-bash ~/adnani-trade/scripts/start.sh
 ```
-داشبورد: `http://127.0.0.1:8080` در مرورگر همان گوشی.
+اسکریپت توکن را (مخفی) می‌پرسد، با تلگرام بررسی می‌کند، رمز داشبورد را می‌سازد و نشان می‌دهد و سیستم را اجرا می‌کند.
+۳. یک کد یک‌بارمصرف در Termux نمایش داده می‌شود؛ آن را به ربات بفرستید: `/start CODE` — شما مدیر می‌شوید و سیگنال‌ها برایتان ارسال می‌شود.
+
+دفعات بعد: `bash ~/adnani-trade/scripts/start.sh` · داشبورد: `http://127.0.0.1:8080` در مرورگر همان گوشی.
 
 ## اجرا / Running
 ```bash
 cd ~/adnani-trade && . .venv/bin/activate
 python -m adnani init                      # migrations + default settings
+python -m adnani setup                     # interactive: Telegram token + dashboard password
 python -m adnani run                       # scanner + bot + dashboard
 python -m adnani run --no-bot              # without Telegram
 python -m adnani scan-once                 # one cycle, prints decisions

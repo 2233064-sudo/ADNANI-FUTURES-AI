@@ -88,7 +88,7 @@ def test_no_secrets_or_env_tracked():
         p = ROOT / f
         if p.suffix in (".py", ".md", ".sh", ".yml", ".toml", ".txt", ".example", ".html") and p.is_file():
             txt = p.read_text(errors="ignore")
-            hits = [m for m in tok.findall(txt) if "ABCdefGHI" not in m]
+            hits = [m for m in tok.findall(txt) if "ABCdefGHI" not in m and "AAbbCC" not in m]
             assert not hits, f
 
 

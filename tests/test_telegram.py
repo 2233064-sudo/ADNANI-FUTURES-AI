@@ -124,3 +124,25 @@ def test_token_never_logged(caplog, dbp, real):
 def test_long_message_chunked(bot):
     bot.send(1, "x" * 9000)
     assert len([s for s in bot.http.sent if s[0].endswith("sendMessage")]) == 3
+
+
+def test_claim_code_makes_first_user_admin(dbp, real, tmp_path):
+    b = TelegramBot(TOKEN, dbp, set(), client=FakeClient(real), session=FakeHTTP())
+    f = tmp_path / "claim.txt"
+    code = b.prepare_claim(f)
+    assert code and f.read_text().strip() == code
+    assert "دسترسی ندارید" in b.execute(STRANGER, "start", ["WRONG123"])
+    assert b.role(STRANGER) is None
+    assert "مدیر" in b.execute(STRANGER, "start", [code.lower()])
+    assert b.role(STRANGER) == "admin" and not f.exists()
+    # code is single-use
+    assert "دسترسی ندارید" in b.execute(444, "start", [code])
+    assert b.admin_ids() == {STRANGER}
+    b.broadcast("hi")
+    assert b.http.sent[-1][1]["chat_id"] == STRANGER
+    # no new code once an admin exists
+    assert b.prepare_claim() is None
+
+
+def test_no_claim_when_env_admin(bot):
+    assert bot.prepare_claim() is None

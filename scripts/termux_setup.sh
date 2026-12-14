@@ -24,16 +24,9 @@ fi
 cd "$APP_DIR"
 [ -d .venv ] || python -m venv .venv
 . .venv/bin/activate
-pip install --upgrade pip
 pip install -r requirements.txt
 
-if [ ! -f .env ]; then
-  cp .env.example .env
-  chmod 600 .env
-  SECRET="$(python -c 'import secrets;print(secrets.token_hex(32))')"
-  sed -i "s/^DASHBOARD_SECRET_KEY=.*/DASHBOARD_SECRET_KEY=$SECRET/" .env
-  echo "[*] .env created – edit it: nano $APP_DIR/.env (TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_IDS, DASHBOARD_PASSWORD)"
-fi
-
 python -m adnani init
-echo "[✓] installed. Start with: bash $APP_DIR/scripts/start.sh"
+python -m adnani setup          # asks for the Telegram token (hidden), creates dashboard password
+echo "[✓] installed. Starting now – keep Termux open. Next time: bash $APP_DIR/scripts/start.sh"
+exec bash "$APP_DIR/scripts/start.sh"

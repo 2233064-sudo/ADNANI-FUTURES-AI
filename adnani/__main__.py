@@ -13,6 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--home", help="project directory (default: ADNANI_HOME or cwd)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create directories, run migrations, seed default settings")
+    sub.add_parser("setup", help="interactive first-time setup (Telegram token, dashboard password)")
     r = sub.add_parser("run", help="run scanner + telegram bot + dashboard")
     r.add_argument("--no-bot", action="store_true"); r.add_argument("--no-dashboard", action="store_true"); r.add_argument("--no-scanner", action="store_true")
     sub.add_parser("scan-once", help="run a single scan cycle and print decisions")
@@ -37,6 +38,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"initialised {cfg.db_path}")
         for p in cfg.problems():
             print("WARNING:", p)
+    elif a.cmd == "setup":
+        from .setup_wizard import run as wizard
+        return wizard(cfg.home, cfg)
     elif a.cmd == "run":
         run_all(cfg, not a.no_bot, not a.no_dashboard, not a.no_scanner)
     elif a.cmd == "scan-once":

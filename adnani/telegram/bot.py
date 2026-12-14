@@ -7,7 +7,9 @@ Access control:
 """
 from __future__ import annotations
 
+import hmac
 import html
+import os
 import logging
 import threading
 import time
@@ -89,6 +91,59 @@ class TelegramBot:
         self.stop_event = threading.Event()
         self._rate: dict[int, deque] = defaultdict(deque)
         self.started = time.time()
+        self.claim_code: str | None = None
+        self.claim_file: Path | None = None
+
+    # ------------------------------------------------------------ first-admin claim
+    def has_admin(self) -> bool:
+        if self.env_admins:
+            return True
+        with dbm.connect(self.db_path) as conn:
+            return conn.execute("SELECT 1 FROM telegram_users WHERE role='admin' LIMIT 1").fetchone() is not None
+
+    def admin_ids(self) -> set[int]:
+        with dbm.connect(self.db_path) as conn:
+            db_admins = {int(r[0]) for r in conn.execute("SELECT user_id FROM telegram_users WHERE role='admin'")}
+        return self.env_admins | db_admins
+
+    def prepare_claim(self, claim_file: Path | None = None) -> str | None:
+        """If no admin exists yet, create a one-time code. The first user who sends
+        /start <code> becomes admin. The code is only shown locally (console + file)."""
+        if self.has_admin():
+            return None
+        import secrets
+        self.claim_code = secrets.token_hex(4).upper()
+        if claim_file:
+            claim_file.parent.mkdir(parents=True, exist_ok=True)
+            claim_file.write_text(self.claim_code + "\n")
+            try:
+                os.chmod(claim_file, 0o600)
+            except OSError:
+                pass
+            self.claim_file = claim_file
+        return self.claim_code
+
+    def _try_claim(self, uid: int, args: list[str], username: str | None) -> str | None:
+        if not self.claim_code or not args or self.has_admin():
+            return None
+        if not hmac.compare_digest(args[0].strip().upper().encode(), self.claim_code.encode()):
+            return None
+        with dbm.connect(self.db_path) as c0, dbm.transaction(c0) as conn:
+            if conn.execute("SELECT 1 FROM telegram_users WHERE role='admin'").fetchone():
+                return None  # someone else claimed first
+            conn.execute("INSERT OR REPLACE INTO telegram_users(user_id, username, role, added_by) VALUES (?,?,?,?)",
+                         (uid, username, ADMIN, "claim-code"))
+            conn.execute("INSERT INTO settings_audit(scope,key,old_value,new_value,actor) VALUES ('user',?,NULL,'admin (claim code)',?)",
+                         (str(uid), f"telegram:{uid}"))
+        self.claim_code = None
+        if self.claim_file:
+            try:
+                self.claim_file.unlink()
+            except OSError:
+                pass
+        log.info("telegram admin claimed by user %s", uid)
+        return ("✅ شما مدیر این ربات شدید. سیگنال‌ها و هشدارها برای شما ارسال می‌شود.\n"
+                "You are now the admin. Signals and alerts will be sent to you.\n\n" + HELP_TEXT)
 
     # ------------------------------------------------------------ HTTP
     def _call(self, method: str, **params):
@@ -111,7 +166,7 @@ class TelegramBot:
                        disable_web_page_preview=True)
 
     def broadcast(self, text: str) -> None:
-        targets = self.broadcast_ids or self.env_admins
+        targets = self.broadcast_ids or self.admin_ids()
         for cid in targets:
             self.send(cid, text)
 
@@ -123,7 +178,7 @@ class TelegramBot:
         self.broadcast(signal_update_message(sig))
 
     def notify_error(self, msg: str) -> None:
-        for cid in self.env_admins:
+        for cid in self.admin_ids():
             self.send(cid, f"⚠️ خطا / Error:\n<code>{html.escape(msg[:500])}</code>")
 
     # ------------------------------------------------------------ access
@@ -174,6 +229,10 @@ class TelegramBot:
 
     def execute(self, uid: int, cmd: str, args: list[str], username: str | None = None) -> str:
         role = self.role(uid)
+        if cmd == "start" and role is None:
+            claimed = self._try_claim(uid, args, username)
+            if claimed:
+                return claimed
         if cmd in ("start", "help") and role is None:
             return f"⛔️ دسترسی ندارید. شناسه شما: <code>{uid}</code>\nAccess denied – ask an admin to /adduser {uid}"
         if role is None:
