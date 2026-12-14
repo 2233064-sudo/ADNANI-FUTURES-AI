@@ -1,0 +1,93 @@
+// KuCoin USDT-M Futures PUBLIC market data only (no API keys, no orders).
+// Docs: https://www.kucoin.com/docs-new
+export const BASE_URL = "https://api-futures.kucoin.com";
+export const KLINE_PAGE = 200;
+export const TIMEFRAMES = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240, "8h": 480, "12h": 720, "1d": 1440, "1w": 10080 };
+export function tfMs(tf) { if (!(tf in TIMEFRAMES)) throw new Error(`unsupported timeframe ${tf}`); return TIMEFRAMES[tf] * 60000; }
+export class ExchangeError extends Error {}
+
+export function parseKline(row) {
+  if (!Array.isArray(row) || row.length < 6) return null;
+  const [ts, o, h, l, c, v] = [Number(row[0]), Number(row[1]), Number(row[2]), Number(row[3]), Number(row[4]), Number(row[5])];
+  if (![ts, o, h, l, c, v].every(Number.isFinite) || !Number.isInteger(ts)) return null;
+  if (Math.min(o, h, l, c) <= 0 || h < Math.max(o, c) || l > Math.min(o, c) || v < 0) return null;
+  return { ts, open: o, high: h, low: l, close: c, volume: v, turnover: row.length > 6 ? Number(row[6]) || 0 : 0 };
+}
+
+export class KuCoin {
+  constructor(fetchImpl = null, base = BASE_URL) { this.fetch = fetchImpl || ((u, o) => fetch(u, o)); this.base = base; this.calls = 0; this.lastError = null; }
+  /** GET with retry. 429/5xx honour KuCoin's gw-ratelimit-reset / Retry-After hints (Cloudflare egress IPs are shared). */
+  async get(path, params = {}, retries = 3) {
+    const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+    const url = this.base + path + (qs ? "?" + qs : "");
+    const delays = [1000, 2000, 4000, 6000];
+    let err;
+    for (let a = 0; a <= retries; a++) {
+      this.calls++;
+      let wait = delays[Math.min(a, delays.length - 1)];
+      try {
+        const r = await this.fetch(url, { signal: AbortSignal.timeout(12000) });
+        if (r.status === 429 || r.status >= 500) {
+          const reset = Number(r.headers.get("gw-ratelimit-reset")), ra = Number(r.headers.get("retry-after"));
+          const hint = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Number.isFinite(reset) && reset > 0 ? reset + 250 : 0;
+          wait = Math.min(15000, Math.max(wait, hint));
+          this.rateLimited = (this.rateLimited || 0) + (r.status === 429 ? 1 : 0);
+          throw new ExchangeError(`HTTP ${r.status}`);
+        }
+        if (r.status !== 200) throw new ExchangeError(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        const body = await r.json();
+        if (String(body.code) !== "200000") { const e = new ExchangeError(`KuCoin error ${body.code}: ${body.msg}`); e.fatal = true; throw e; }
+        this.lastError = null;
+        return body.data;
+      } catch (e) {
+        err = e;
+        if (e.fatal || a >= retries) break;
+        await new Promise((res) => setTimeout(res, wait));
+      }
+    }
+    this.lastError = String(err && err.message || err);
+    throw new ExchangeError(`GET ${path} failed: ${this.lastError}`);
+  }
+  serverTime() { return this.get("/api/v1/timestamp"); }
+  activeContracts() { return this.get("/api/v1/contracts/active"); }
+  contract(symbol) { return this.get(`/api/v1/contracts/${encodeURIComponent(symbol)}`); }
+  fundingCurrent(symbol) { return this.get(`/api/v1/funding-rate/${encodeURIComponent(symbol)}/current`); }
+  async fundingHistory(symbol, startMs, endMs) {
+    const out = new Map();
+    const step = 30 * 86400000;
+    for (let t = startMs; t < endMs; t += step) {
+      const rows = (await this.get("/api/v1/contract/funding-rates", { symbol, from: t, to: Math.min(t + step, endMs) })) || [];
+      for (const r of rows) out.set(Number(r.timepoint), Number(r.fundingRate));
+    }
+    return [...out.entries()].sort((a, b) => a[0] - b[0]);
+  }
+  async recentTrades(symbol) { return (await this.get("/api/v1/trade/history", { symbol })) || []; }
+  async klines(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 50 } = {}) {
+    const gran = TIMEFRAMES[tf], step = tfMs(tf);
+    const out = new Map();
+    let t = startMs, guard = 0;
+    while (t <= endMs && guard < maxPages) {
+      guard++;
+      const e = Math.min(t + step * KLINE_PAGE, endMs);
+      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e })) || [];
+      let last = null;
+      for (const row of rows) {
+        const c = parseKline(row);
+        if (c && c.ts >= startMs && c.ts <= endMs) out.set(c.ts, c);
+        const ts = Number(row[0]);
+        if (Number.isFinite(ts) && (last === null || ts > last)) last = ts;
+      }
+      t = last !== null && last >= t ? last + step : e + step;
+    }
+    let cs = [...out.keys()].sort((a, b) => a - b).map((k) => out.get(k));
+    if (closedOnly) cs = cs.filter((c) => c.ts + step <= nowMs);
+    return cs;
+  }
+}
+
+/** Gaps between consecutive candles (missing bars) - reported, never filled with fake data. */
+export function findGaps(cs, tf) {
+  const step = tfMs(tf), gaps = [];
+  for (let i = 1; i < cs.length; i++) if (cs[i].ts - cs[i - 1].ts !== step) gaps.push([cs[i - 1].ts, cs[i].ts]);
+  return gaps;
+}

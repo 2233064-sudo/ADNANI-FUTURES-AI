@@ -1,0 +1,37 @@
+# Deploys the Worker to Cloudflare after the tests pass.
+# One-time setup: GitHub repo > Settings > Secrets and variables > Actions > New secret
+#   CLOUDFLARE_API_TOKEN  (template "Edit Cloudflare Workers" + D1 edit), CLOUDFLARE_ACCOUNT_ID
+# The Telegram token / webhook secret stay as Cloudflare Worker secrets and are never stored in GitHub.
+name: deploy-cloudflare
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cloudflare/**"]
+permissions:
+  contents: read
+concurrency: deploy-cloudflare
+jobs:
+  deploy:
+    if: ${{ vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node build.mjs
+      - run: node --test test/
+      - name: Apply D1 migrations (additive, idempotent)
+        run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-staging --remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy Worker (keeps existing secrets)
+        run: npx --yes wrangler@4 deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

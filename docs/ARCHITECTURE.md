@@ -1,5 +1,7 @@
 # Architecture
 
+> Production runs the JavaScript port in `cloudflare/` on Cloudflare Workers (see [CLOUDFLARE.md](CLOUDFLARE.md)). The Python package below is the reference implementation the port is verified against; it is no longer deployed on a phone.
+
 ```
 KuCoin Futures public REST ──> exchange/kucoin.py (rate limit 4 req/s, retry+backoff, TTL cache, validation, closed candles only)
         │

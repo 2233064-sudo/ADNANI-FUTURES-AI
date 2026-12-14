@@ -1,0 +1,25 @@
+# Cloudflare Worker: ADNANI FUTURES AI (research signals only - no trading).
+# Deploy from GitHub Actions (.github/workflows/deploy-cloudflare.yml) or `npx wrangler deploy` after `node build.mjs`.
+# Secrets are NOT stored here: set TELEGRAM_BOT_TOKEN and WEBHOOK_SECRET with `wrangler secret put` / dashboard.
+name = "adnani-kucoin-staging"
+main = "dist/index.js"
+compatibility_date = "2026-12-12"
+workers_dev = true
+
+[triggers]
+crons = ["*/1 * * * *"]
+
+[vars]
+ADMIN_TELEGRAM_IDS = "1729032800"
+PUBLIC_BASE_URL = "https://adnani-kucoin-staging.tir140412.workers.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "adnani-kucoin-staging"
+database_id = "9dfd90d1-2872-483d-97dd-f841d9362c6a"
+migrations_dir = "migrations"
+
+[[rules]]
+type = "ESModule"
+globs = ["**/*.js", "**/*.mjs"]
+fallthrough = false

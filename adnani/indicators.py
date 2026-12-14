@@ -1,4 +1,4 @@
-"""Pure-Python technical indicators (no numpy => Termux friendly).
+"""Pure-Python technical indicators (dependency-free reference implementation).
 
 All functions return lists aligned with the input; values that are not yet
 defined (warm-up period) are None. Nothing here ever looks forward.

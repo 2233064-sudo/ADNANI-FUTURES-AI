@@ -6,15 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  python-reference:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+  cloudflare-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node build.mjs
+      - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
+      - run: node --test test/

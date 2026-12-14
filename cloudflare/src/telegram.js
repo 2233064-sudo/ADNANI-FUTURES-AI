@@ -1,0 +1,354 @@
+// Telegram command router for the research-signal engine. Everything it does not handle is passed
+// unchanged to the existing membership / subscription UI (legacy/telegram-ui.mjs).
+import { REGISTRY, validateParams } from "./filters.js";
+import { GLOBAL_SCHEMA } from "./settings.js";
+import * as store from "./store.js";
+import { activeSignals, getSignal, scanAll, pairs, portfolio } from "./service.js";
+import { signalMessage, signalUpdateMessage, fmtPrice, tsUtc, DECISION_FA } from "./format.js";
+import { fixed } from "./pyfmt.js";
+import { metrics } from "./metrics.js";
+import { createLoginLink } from "./auth.js";
+
+export const FA_ALIASES = {
+  "شروع": "start", "راهنما": "help", "کمک": "help", "وضعیت": "status", "سیگنال": "signals", "سیگنال‌ها": "signals", "سیگنالها": "signals",
+  "فعال": "active", "عملکرد": "performance", "بکتست": "backtest", "بک‌تست": "backtest", "تنظیمات": "settings", "فیلترها": "filters",
+  "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
+  "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan",
+};
+// existing panel buttons -> engine commands (feature gate as in the existing UI)
+export const BUTTONS = { "📡 وضعیت رصد": ["status", "status"], "🔎 اسکن اکنون": ["scan", "manual_scan"], "🎯 فهرست پایش": ["watchlist", "watchlist"], "🕘 تاریخچه": ["history", "history"], "📊 بررسی سیگنال‌ها": ["signals", "signals"] };
+const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals" };
+const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser"]);
+export const OWN_CMDS = new Set(["help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", ...ADMIN_CMDS]);
+
+export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
+⚠️ فقط سیگنال پژوهشی؛ هیچ سفارش واقعی ارسال نمی‌شود. Research signals only - no orders are ever placed.
+
+عمومی / General (طبق طرح اشتراک)
+/status – وضعیت سیستم / system status
+/scan – اسکن فوری همه نمادها / scan now
+/watchlist – آخرین تصمیم هر نماد و تایم‌فریم
+/signals – آخرین سیگنال‌ها   /active – سیگنال‌های فعال
+/signal ID – جزئیات یک سیگنال
+/performance – عملکرد واقعی فوروارد تست + آخرین بک‌تست‌ها
+/history – تاریخچه سیگنال‌ها
+
+مدیر / Admin
+/dashboard – لینک ورود یک‌بار مصرف به داشبورد وب (۱۰ دقیقه)
+/filters – وضعیت و روشن/خاموش فیلترها   /filter ID – جزئیات
+/enable ID   /disable ID
+/set ID param value – پارامتر فیلتر (مثال: /set rsi period 9)
+/set key value – تنظیم سراسری (مثال: /set min_score 40)
+/reset ID|all – بازگشت به پیش‌فرض
+/settings – تنظیمات موتور و ریسک
+/symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
+/pause   /resume – توقف/ادامه صدور سیگنال
+/backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
+/errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
+/adduser ID admin   /removeuser ID – مدیران ربات
+مدیریت اعضا و اشتراک‌ها: دکمه‌های 👥 کاربران / 🛂 درخواست‌ها / 💎 تعرفه‌ها
+
+کلمات فارسی هم کار می‌کنند: وضعیت، اسکن، سیگنال‌ها، فعال، عملکرد، فیلترها، تنظیمات، توقف، ادامه، خطاها، داشبورد، راهنما`;
+
+export async function tg(env, method, payload) {
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(12000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
+  return j.result;
+}
+export async function send(env, chat, text, markup) {
+  const chunks = [];
+  for (let t = String(text); t.length; ) { let cut = t.length > 4000 ? t.lastIndexOf("\n", 4000) : t.length; if (cut <= 0) cut = 4000; chunks.push(t.slice(0, cut)); t = t.slice(cut).replace(/^\n/, ""); }
+  for (let i = 0; i < chunks.length; i++) await tg(env, "sendMessage", { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+}
+
+export const adminEnv = (env) => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
+export async function isAdmin(env, id) { return adminEnv(env).has(String(id)) || !!(await env.DB.prepare("SELECT 1 AS x FROM bot_admins WHERE telegram_user_id=?").bind(String(id)).first()); }
+export async function userFeatures(env, id) {
+  const r = await env.DB.prepare("SELECT p.features_json FROM user_subscriptions s JOIN subscription_plans p ON p.id=s.plan_id WHERE s.telegram_user_id=? AND s.status='ACTIVE' AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1").bind(String(id), new Date().toISOString()).first();
+  try { return new Set(r ? JSON.parse(r.features_json || "[]") : []); } catch { return new Set(); }
+}
+export async function adminChats(env) {
+  const rows = (await env.DB.prepare("SELECT chat_id FROM bot_admins").all()).results;
+  const set = new Set(rows.map((r) => String(r.chat_id)));
+  for (const id of adminEnv(env)) set.add(id); // private chat id == user id
+  return [...set];
+}
+
+export function parse(text) {
+  const t = String(text || "").trim();
+  if (BUTTONS[t]) return [BUTTONS[t][0], []];
+  const parts = t.split(/\s+/);
+  let head = parts[0] || "";
+  if (head.startsWith("/")) return [head.slice(1).split("@")[0].toLowerCase(), parts.slice(1)];
+  const fa = FA_ALIASES[head] || FA_ALIASES[head.replace(/\u200c/g, "")];
+  return fa ? [fa, parts.slice(1)] : ["", parts];
+}
+
+// ------------------------------------------------------------------ renderers
+async function statusText(env) {
+  const db = env.DB, snap = await store.snapshot(db), s = snap.settings;
+  const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
+  const age = hb ? Math.round((Date.now() - JSON.parse(hb.value).at) / 1000) : null;
+  const st = (await db.prepare("SELECT * FROM af_pair_state").all()).results;
+  const pf = await portfolio(db);
+  const enabled = Object.values(snap.filters).filter((f) => f.enabled).length;
+  const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
+  const lines = [
+    "📡 وضعیت ADNANI FUTURES AI / System status",
+    `اسکنر: ${s.paused ? "⏸ متوقف (paused)" : "▶️ فعال (running)"} | cron: ${age === null ? "هنوز اجرا نشده" : age < 150 ? `🟢 ${age}s پیش` : `🔴 ${age}s پیش`}`,
+    `صرافی: KuCoin USDT-M Futures (public data only) | حالت: research signals only`,
+    `نمادها: ${s.symbols.join(", ")} | تایم‌فریم‌ها: ${s.timeframes.join(", ")}`,
+    `فیلترهای فعال: ${enabled}/${Object.keys(REGISTRY).length} | سیگنال فعال: ${pf.active}/${s.max_concurrent}`,
+    `نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت سرمایه: ${fixed(pf.drawdown_r, 2)}R | خطاهای ۱ ساعت اخیر: ${errs.n}`,
+    "", "آخرین ارزیابی‌ها (کندل بسته‌شده):",
+  ];
+  for (const [sym, tf] of pairs(s)) {
+    const p = st.find((x) => x.symbol === sym && x.timeframe === tf);
+    lines.push(`• ${sym} ${tf}: ${p ? (p.last_error ? "⚠️ خطای داده" : DECISION_FA[p.last_decision] || p.last_decision || "-") + (p.last_bar ? " @ " + tsUtc(p.last_bar + 0) : "") : "در انتظار اولین کندل"}`);
+  }
+  return lines.join("\n");
+}
+
+async function watchlistText(env) {
+  const db = env.DB, s = (await store.snapshot(db)).settings, lines = ["🎯 آخرین تصمیم موتور برای هر نماد / Live scanner"];
+  for (const [sym, tf] of pairs(s)) {
+    const r = await db.prepare("SELECT decision,score,details,bar_time FROM af_scan_log WHERE symbol=? AND timeframe=? ORDER BY id DESC LIMIT 1").bind(sym, tf).first();
+    if (!r) { lines.push(`\n${sym} ${tf}: هنوز ارزیابی نشده`); continue; }
+    const d = JSON.parse(r.details);
+    lines.push(`\n${sym} ${tf.toUpperCase()} — ${DECISION_FA[r.decision] || r.decision} | score ${fixed(r.score || 0, 1)} | ${tsUtc(r.bar_time)}`);
+    if (d.decision !== "NO_TRADE" || r.decision !== "NO_TRADE") lines.push(`  جهت: ${d.decision} (${d.agree} موافق / ${d.oppose} مخالف)`);
+    for (const x of (d.rejections || []).slice(0, 3)) lines.push(`  ✖ ${x}`);
+  }
+  lines.push("\nNO TRADE یعنی شرایط کافی نیست؛ این خود یک خروجی معتبر است.");
+  return lines.join("\n");
+}
+
+function signalLine(s) {
+  const r = s.result_r !== null && s.result_r !== undefined ? ` ${s.result_r >= 0 ? "+" : ""}${fixed(s.result_r, 2)}R` : "";
+  return `${s.direction === "LONG" ? "🟢" : "🔴"} ${s.id} | ${s.status}${r}\n   entry ${fmtPrice(s.entry)} SL ${fmtPrice(s.stop_loss)} TP1 ${fmtPrice(s.tp1)}`;
+}
+async function signalsText(env, onlyActive = false, limit = 10) {
+  const rows = onlyActive ? await activeSignals(env.DB) : (await env.DB.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ?").bind(limit).all()).results;
+  if (!rows.length) return onlyActive ? "سیگنال فعالی وجود ندارد. / No active signals." : "هنوز سیگنالی صادر نشده. موتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
+  return (onlyActive ? "📌 سیگنال‌های فعال / Active\n" : "📊 آخرین سیگنال‌ها / Recent signals\n") + rows.map(signalLine).join("\n") + "\n\nجزئیات: /signal ID";
+}
+async function performanceText(env) {
+  const db = env.DB;
+  const fw = (await db.prepare("SELECT direction,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results;
+  const m = metrics(fw);
+  const lines = ["📈 عملکرد / Performance", "", `فوروارد تست واقعی (سیگنال‌های بسته‌شده): ${m.total_trades} معامله`];
+  if (m.total_trades) lines.push(`  Win rate ${fixed(m.win_rate * 100, 1)}% | Net ${fixed(m.net_r, 2)}R | Expectancy ${m.expectancy_r === null ? "-" : fixed(m.expectancy_r, 3)}R | PF ${m.profit_factor ?? "-"} | MaxDD ${fixed(m.max_drawdown_r, 2)}R`);
+  if (m.total_trades < 30) lines.push(`  ⚠️ نمونه کمتر از ۳۰ معامله؛ از نظر آماری معنادار نیست.`);
+  const runs = (await db.prepare("SELECT kind,symbol,timeframe,metrics,extra,created_at,start_ms,end_ms FROM af_backtest_runs ORDER BY id DESC LIMIT 8").all()).results;
+  lines.push("", "آخرین بک‌تست‌ها (تاریخی، نه عملکرد واقعی):");
+  if (!runs.length) lines.push("  هنوز بک‌تستی ثبت نشده (از داشبورد بخش Backtesting اجرا کنید).");
+  for (const r of runs) {
+    const x = JSON.parse(r.metrics), e = JSON.parse(r.extra || "{}");
+    lines.push(`  ${r.kind === "walkforward" ? "WF-OOS" : "BT"} ${r.symbol} ${r.timeframe}: ${x.total_trades} trades, net ${fixed(x.net_r, 2)}R, PF ${x.profit_factor ?? "-"}${(e.flags || []).length ? " ⚠️ " + e.flags.map((f) => f.split(":")[0]).join(",") : ""}`);
+  }
+  lines.push("", "هیچ نتیجه گذشته‌ای تضمین نتیجه آینده نیست. No past result guarantees future returns.");
+  return lines.join("\n");
+}
+async function historyText(env) {
+  const rows = (await env.DB.prepare("SELECT * FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at DESC LIMIT 15").all()).results;
+  return rows.length ? "🕘 تاریخچه سیگنال‌های بسته‌شده\n" + rows.map(signalLine).join("\n") : "هنوز سیگنال بسته‌شده‌ای وجود ندارد.";
+}
+function filtersMarkup(filters) {
+  const rows = [], ids = Object.keys(REGISTRY);
+  for (let i = 0; i < ids.length; i += 2) rows.push(ids.slice(i, i + 2).map((id) => ({ text: `${filters[id].enabled ? "✅" : "⛔"} ${REGISTRY[id].nameFa}`, callback_data: `af:t:${id}` })));
+  return { inline_keyboard: rows };
+}
+async function filtersText(env) {
+  const f = (await store.snapshot(env.DB)).filters;
+  const last = await env.DB.prepare("SELECT details FROM af_scan_log ORDER BY id DESC LIMIT 1").first();
+  const lr = last ? Object.fromEntries(JSON.parse(last.details).results.map((r) => [r.id, r])) : {};
+  const lines = ["🧩 فیلترها / Filters (دکمه = روشن/خاموش)", ""];
+  for (const [id, spec] of Object.entries(REGISTRY)) {
+    const x = f[id], r = lr[id];
+    lines.push(`${x.enabled ? "✅" : "⛔"} ${id} – ${spec.nameFa} | w=${x.params.weight}${x.params.required ? " | الزامی" : ""}${r ? ` | ${r.st}${r.st === "OK" && spec.directional ? (r.v > 0 ? " ⬆️" : r.v < 0 ? " ⬇️" : " ➖") : ""}` : ""}`);
+  }
+  lines.push("", "جزئیات: /filter ID");
+  return [lines.join("\n"), filtersMarkup(f)];
+}
+async function filterText(env, id) {
+  const spec = REGISTRY[id];
+  if (!spec) return `فیلتر ناشناخته: ${id}\nفهرست: ${Object.keys(REGISTRY).join(", ")}`;
+  const x = (await store.snapshot(env.DB)).filters[id];
+  const last = await env.DB.prepare("SELECT symbol,timeframe,bar_time,details FROM af_scan_log ORDER BY id DESC LIMIT 1").first();
+  const lines = [`🧩 ${spec.name} / ${spec.nameFa} (${id})`, `وضعیت: ${x.enabled ? "✅ فعال" : "⛔ غیرفعال"} | نسخه ${x.version} | آخرین تغییر: ${x.updated_at || "-"} توسط ${x.updated_by || "-"}`, `دسته: ${spec.category}${spec.directional ? "" : " (غیرجهت‌دار: فقط مسدودکننده)"}`, "", "پارامترها:"];
+  const sch = { weight: { type: "float", min: 0, max: 5 }, required: { type: "bool" }, ...spec.schema };
+  for (const [k, s] of Object.entries(sch)) lines.push(`• ${k} = ${JSON.stringify(x.params[k])} (${s.type}${s.min !== undefined ? ` ${s.min}..${s.max}` : ""}${s.choices ? " " + s.choices.join("/") : ""})${s.help ? " – " + s.help : ""}`);
+  if (last) {
+    const r = JSON.parse(last.details).results.find((q) => q.id === id);
+    if (r) lines.push("", `آخرین ارزیابی (${last.symbol} ${last.timeframe} ${tsUtc(last.bar_time)}):`, `${r.st} | رأی ${r.v} | قدرت ${r.s} | سهم ${r.c} | ${r.r}${r.b && r.b.length ? " | مسدود: " + r.b.join(",") : ""}`);
+  }
+  lines.push("", `تغییر: /set ${id} param value | /enable ${id} | /disable ${id} | /reset ${id}`);
+  return lines.join("\n");
+}
+async function settingsText(env) {
+  const s = (await store.snapshot(env.DB)).settings, lines = ["⚙️ تنظیمات / Settings"];
+  let g = "";
+  for (const [k, sch] of Object.entries(GLOBAL_SCHEMA)) { if (sch.group !== g) { g = sch.group; lines.push("", `[${g}]`); } lines.push(`${k} = ${JSON.stringify(s[k])}${sch.help ? " – " + sch.help : ""}`); }
+  lines.push("", "تغییر: /set key value  (مثال: /set min_score 40)", "سقف ریسک هر معامله ۱٪ سرمایه فرضی است و قابل افزایش نیست.");
+  return lines.join("\n");
+}
+async function signalDetail(env, args) {
+  const db = env.DB;
+  if (!args[0]) return "استفاده: /signal ID";
+  const s = await getSignal(db, args[0]);
+  if (!s) return "سیگنال پیدا نشد.";
+  const ev = (await db.prepare("SELECT event,created_at FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
+  return signalMessage(s) + `\n\nوضعیت: ${s.status}${s.result_r !== null && s.result_r !== undefined ? ` | نتیجه ${fixed(s.result_r, 2)}R` : ""}\nرویدادها: ${ev.map((e) => `${e.event}@${e.created_at.slice(0, 16)}`).join(" → ")}`;
+}
+
+// ------------------------------------------------------------------ admin actions
+async function doAdmin(env, cmd, args, actor) {
+  const db = env.DB;
+  switch (cmd) {
+    case "settings": if (args[0] === "set" && args.length >= 3) return `✅ ${args[1]} = ${JSON.stringify(await store.setSetting(db, args[1], args.slice(2).join(" "), actor))}`; return settingsText(env);
+    case "filters": return filtersText(env);
+    case "filter": return filterText(env, args[0]);
+    case "enable": case "disable": {
+      if (!REGISTRY[args[0]]) return `فیلتر ناشناخته. فهرست: ${Object.keys(REGISTRY).join(", ")}`;
+      await store.setFilter(db, args[0], { enabled: cmd === "enable" }, actor);
+      return `${cmd === "enable" ? "✅" : "⛔"} ${args[0]} ${cmd === "enable" ? "فعال شد" : "غیرفعال شد"} (ثبت در audit).`;
+    }
+    case "set": {
+      if (args.length >= 3 && REGISTRY[args[0]]) { const r = await store.setFilter(db, args[0], { params: { [args[1]]: args.slice(2).join(" ") } }, actor); return `✅ ${args[0]}.${args[1]} = ${JSON.stringify(r.params[args[1]])}`; }
+      if (args.length >= 2 && GLOBAL_SCHEMA[args[0]]) return `✅ ${args[0]} = ${JSON.stringify(await store.setSetting(db, args[0], args.slice(1).join(" "), actor))}`;
+      return "استفاده: /set FILTER param value  یا  /set key value";
+    }
+    case "reset": {
+      if (args[0] === "all") { await store.resetAll(db, actor); return "♻️ همه فیلترها و تنظیمات به پیش‌فرض برگشتند."; }
+      if (!REGISTRY[args[0]]) return "استفاده: /reset FILTER_ID | all";
+      await store.resetFilter(db, args[0], actor); return `♻️ ${args[0]} به پیش‌فرض برگشت.`;
+    }
+    case "symbols": case "timeframes": {
+      if (args[0] === "set" && args.length > 1) return `✅ ${cmd} = ${(await store.setSetting(db, cmd, args.slice(1).join(","), actor)).join(", ")}`;
+      const s = (await store.snapshot(db)).settings;
+      if ((args[0] === "add" || args[0] === "remove") && args.length > 1) {
+        const cur = new Set(s[cmd]); for (const x of args.slice(1)) (args[0] === "add" ? cur.add(cmd === "symbols" ? x.toUpperCase() : x) : cur.delete(cmd === "symbols" ? x.toUpperCase() : x));
+        return `✅ ${cmd} = ${(await store.setSetting(db, cmd, [...cur].join(","), actor)).join(", ")}`;
+      }
+      return `${cmd}: ${s[cmd].join(", ")}\nتغییر: /${cmd} set ...  |  /${cmd} add X  |  /${cmd} remove X`;
+    }
+    case "pause": case "resume": await store.setSetting(db, "paused", cmd === "pause", actor); return cmd === "pause" ? "⏸ صدور سیگنال جدید متوقف شد (پیگیری سیگنال‌های فعال ادامه دارد)." : "▶️ اسکن و صدور سیگنال ادامه یافت.";
+    case "errors": {
+      const r = (await db.prepare("SELECT level,source,message,created_at FROM af_logs WHERE level IN ('ERROR','WARN') ORDER BY id DESC LIMIT 15").all()).results;
+      return r.length ? "🧯 آخرین خطاها\n" + r.map((x) => `${x.created_at.slice(5, 16)} ${x.level} ${x.source}: ${x.message}`).join("\n") : "خطایی ثبت نشده. ✅";
+    }
+    case "audit": {
+      const r = await store.audit(db, 15);
+      return r.length ? "🧾 تغییرات اخیر\n" + r.map((x) => `${x.created_at.slice(5, 16)} ${x.actor} ${x.kind}:${x.target} → ${String(x.new_value).slice(0, 80)}`).join("\n") : "تغییری ثبت نشده.";
+    }
+    case "adduser": {
+      if (!/^\d{3,15}$/.test(args[0] || "")) return "استفاده: /adduser TELEGRAM_ID admin";
+      if ((args[1] || "admin") !== "admin") return "دسترسی کاربران عادی از طریق طرح‌های اشتراک (💎 تعرفه‌ها / 🛂 درخواست‌ها) مدیریت می‌شود.";
+      await db.prepare("INSERT OR IGNORE INTO bot_admins (telegram_user_id,chat_id,claimed_at) VALUES (?,?,?)").bind(args[0], args[0], new Date().toISOString()).run();
+      await db.prepare("INSERT INTO af_settings_audit(kind,target,new_value,actor) VALUES ('admin',?, 'added', ?)").bind(args[0], actor).run();
+      return `✅ ${args[0]} مدیر شد.`;
+    }
+    case "removeuser": {
+      if (adminEnv(env).has(args[0])) return "این مدیر در تنظیمات Cloudflare (ADMIN_TELEGRAM_IDS) تعریف شده و از ربات قابل حذف نیست.";
+      if (String(args[0]) === String(actor)) return "نمی‌توانید خودتان را حذف کنید.";
+      const r = await db.prepare("DELETE FROM bot_admins WHERE telegram_user_id=?").bind(String(args[0] || "")).run();
+      await db.prepare("INSERT INTO af_settings_audit(kind,target,new_value,actor) VALUES ('admin',?, 'removed', ?)").bind(String(args[0] || ""), actor).run();
+      return r.meta.changes ? `✅ ${args[0]} از مدیران حذف شد.` : "چنین مدیری پیدا نشد.";
+    }
+    case "dashboard": {
+      const link = await createLoginLink(env, actor);
+      return [`🔐 لینک ورود یک‌بار مصرف به داشبورد (۱۰ دقیقه اعتبار، آن را با کسی به اشتراک نگذارید):\n${link}`, null];
+    }
+    case "backtest": {
+      const txt = await performanceText(env);
+      const link = await createLoginLink(env, actor, "#backtest");
+      return `${txt}\n\n🧪 بک‌تست یک‌ساله و واک‌فوروارد روی داده واقعی KuCoin در بخش Backtesting داشبورد اجرا می‌شود (پلن رایگان Cloudflare اجازه پردازش طولانی در سرور را نمی‌دهد):\n${link}`;
+    }
+  }
+  return null;
+}
+
+/** Handles a Telegram update. Returns true if handled, false to let the existing UI handle it. */
+export async function handleUpdate(update, env, ctx) {
+  const db = env.DB;
+  if (update.callback_query) {
+    const q = update.callback_query, data = String(q.data || "");
+    if (!data.startsWith("af:")) return false;
+    const uid = String(q.from.id);
+    if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر" }); return true; }
+    const [, op, fid] = data.split(":");
+    if (op === "t" && REGISTRY[fid]) {
+      const cur = (await store.snapshot(db)).filters[fid];
+      await store.setFilter(db, fid, { enabled: !cur.enabled }, uid, cur.version);
+      const [txt, mk] = await filtersText(env);
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: `${fid}: ${!cur.enabled ? "ON" : "OFF"}` });
+      try { await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: txt, reply_markup: mk }); } catch { /* unchanged */ }
+    }
+    return true;
+  }
+  const m = update.message;
+  if (!m || !m.from || !m.chat || typeof m.text !== "string") return false;
+  const uid = String(m.from.id), chat = String(m.chat.id);
+  // a pending multi-step dialog of the existing UI (e.g. broadcast) owns the next message
+  if (await db.prepare("SELECT 1 AS x FROM telegram_ui_state WHERE telegram_user_id=?").bind(uid).first()) return false;
+  const [cmd, args] = parse(m.text);
+  if (!OWN_CMDS.has(cmd)) return false;
+  if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
+  const admin = await isAdmin(env, uid);
+  if (!(await store.rateLimit(db, `tg:${uid}`, admin ? 60 : 20, 60000))) { await send(env, chat, "درخواست‌های زیاد؛ یک دقیقه صبر کنید."); return true; }
+  if (ADMIN_CMDS.has(cmd) && !admin) { await send(env, chat, "⛔ این دستور فقط برای مدیر است. / Admin only."); return true; }
+  if (!admin && FEATURE[cmd]) {
+    const f = await userFeatures(env, uid);
+    if (!f.size) return false; // existing UI shows the membership prompt
+    if (!f.has(FEATURE[cmd])) { await send(env, chat, "این قابلیت در طرح فعلی شما فعال نیست."); return true; }
+  }
+  try {
+    let out;
+    switch (cmd) {
+      case "help": out = HELP_TEXT; break;
+      case "status": out = await statusText(env); break;
+      case "watchlist": out = await watchlistText(env); break;
+      case "signals": out = await signalsText(env, false); break;
+      case "active": out = await signalsText(env, true); break;
+      case "history": out = await historyText(env); break;
+      case "performance": out = await performanceText(env); break;
+      case "signal": out = await signalDetail(env, args); break;
+      case "scan": {
+        if (!(await store.rateLimit(db, `scan:${uid}`, admin ? 6 : 2, 600000))) { out = "اسکن دستی محدود است؛ چند دقیقه بعد دوباره تلاش کنید."; break; }
+        await send(env, chat, "🔎 اسکن همه نمادها روی آخرین کندل بسته‌شده شروع شد...");
+        ctx.waitUntil((async () => {
+          try {
+            const res = await scanAll(env, { notify: (k, s) => deliver(env, k, s), source: `manual:${uid}` });
+            const lines = ["🔎 نتیجه اسکن / Scan result"];
+            for (const r of res) {
+              if (r.error) { lines.push(`⚠️ ${r.symbol} ${r.timeframe}: خطای داده (${r.error.slice(0, 80)})`); continue; }
+              const d = r.decision;
+              lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(d.setup_score, 1)}${r.signal ? "" : " | " + (d.rejections[0] || "-")}`);
+            }
+            await send(env, chat, lines.join("\n"));
+          } catch (e) { await store.log(db, "ERROR", "scan", e.message); await send(env, chat, "اسکن به دلیل خطای موقت کامل نشد؛ دوباره تلاش کنید.").catch(() => {}); }
+        })());
+        return true;
+      }
+      default: out = await doAdmin(env, cmd, args, uid);
+    }
+    if (out === null || out === undefined) return false;
+    if (Array.isArray(out)) await send(env, chat, out[0], out[1] || undefined); else await send(env, chat, out);
+  } catch (e) {
+    await send(env, chat, `❌ ${e.message}`).catch(() => {});
+    if (!(e instanceof store.ConflictError) && !/invalid|unknown|must be|at least|at most|allowed/.test(e.message)) await store.log(db, "ERROR", "telegram", `${cmd}: ${e.message}`);
+  }
+  return true;
+}
+
+let SUBS = null;
+export const setSubscriberNotifier = (f) => { SUBS = f; };
+/** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
+export async function deliver(env, kind, s, notifySubscribers = null) {
+  const text = kind === "signal" ? signalMessage(s) : signalUpdateMessage(s);
+  for (const chat of await adminChats(env)) { try { await send(env, chat, text); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
+  const st = (await store.snapshot(env.DB)).settings;
+  const ns = notifySubscribers || SUBS;
+  if (st.notify_subscribers && ns) { try { await ns(env, text); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
+}

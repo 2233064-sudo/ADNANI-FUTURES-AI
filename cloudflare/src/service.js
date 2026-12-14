@@ -1,0 +1,246 @@
+// Live research-signal service: data gathering, evaluation, issuance gates, outcome tracking.
+// NEVER places orders. Only KuCoin public market-data endpoints are used.
+import { KuCoin, tfMs, findGaps } from "./kucoin.js";
+import { MarketContext } from "./context.js";
+import { evaluate, MIN_BARS } from "./engine.js";
+import { HTF_MAP } from "./filters.js";
+import * as rk from "./risk.js";
+import { simulate } from "./sim.js";
+import { confidence } from "./confidence.js";
+import { round } from "./pyfmt.js";
+import { snapshot, log } from "./store.js";
+
+export async function sha1Hex(s) {
+  const b = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+export async function makeSignalId(symbol, tf, barTime, direction) {
+  const d = new Date(barTime).toISOString();
+  const stamp = d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10) + d.slice(11, 13) + d.slice(14, 16);
+  const h = (await sha1Hex(`${symbol}|${tf}|${barTime}|${direction}`)).slice(0, 4).toUpperCase();
+  return `ADN-${symbol.replace("USDTM", "")}-${tf.toUpperCase()}-${stamp}-${direction[0]}${h}`;
+}
+export const lastClosedBar = (tf, now = Date.now()) => Math.floor(now / tfMs(tf)) * tfMs(tf) - tfMs(tf);
+export const pairs = (s) => s.symbols.flatMap((sym) => s.timeframes.map((tf) => [sym, tf]));
+
+/** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
+export class DataLoader {
+  constructor(kc, db, s, now = Date.now()) { this.kc = kc; this.db = db; this.s = s; this.now = now; this.cache = new Map(); }
+  once(key, fn) { if (!this.cache.has(key)) this.cache.set(key, fn().then((v) => ({ v }), (e) => ({ e }))); return this.cache.get(key).then((r) => { if (r.e) throw r.e; return r.v; }); }
+  candles(sym, tf, bars) {
+    return this.once(`k:${sym}:${tf}:${bars}`, () => { const end = lastClosedBar(tf, this.now); return this.kc.klines(sym, tf, end - (bars - 1) * tfMs(tf), end, { nowMs: this.now }); });
+  }
+  async candlesAny(sym, tf, minBars) { // reuse a longer series if it was already loaded
+    const n = Math.max(minBars, this.s.timeframes.includes(tf) ? this.s.history_bars : minBars);
+    return this.candles(sym, tf, n);
+  }
+  trades(sym) { return this.once(`t:${sym}`, () => this.kc.recentTrades(sym)); }
+  contract(sym) { return this.once(`c:${sym}`, () => this.kc.contract(sym)); }
+  funding(sym) { return this.once(`f:${sym}`, () => this.kc.fundingCurrent(sym)); }
+  async oi(sym) {
+    return this.once(`oi:${sym}`, async () => {
+      const r = await this.db.prepare("SELECT ts,open_interest,mark_price FROM af_oi_snapshots WHERE symbol=? AND ts>=? ORDER BY ts").bind(sym, this.now - 8 * 86400000).all();
+      return r.results.map((x) => [x.ts, x.open_interest, x.mark_price]);
+    });
+  }
+  async context(sym, tf, filters) {
+    const errors = {}, enabled = (id) => filters[id] && filters[id].enabled;
+    const candles = await this.candles(sym, tf, this.s.history_bars); // primary data: failure propagates
+    const htfTf = enabled("htf") ? (filters.htf.params.timeframe === "auto" ? HTF_MAP[tf] : filters.htf.params.timeframe) : null;
+    const [htf, trades, contract, funding, oi] = await Promise.all([
+      htfTf ? this.candlesAny(sym, htfTf, 200).catch((e) => { errors.htf = e.message; return null; }) : null,
+      enabled("volume_delta") || enabled("cvd") ? this.trades(sym).catch((e) => { errors.trades = e.message; return null; }) : null,
+      this.contract(sym).catch((e) => { errors.contract = e.message; return null; }),
+      this.funding(sym).catch((e) => { errors.funding = e.message; return null; }),
+      enabled("open_interest") ? this.oi(sym).catch((e) => { errors.open_interest = e.message; return null; }) : null,
+    ]);
+    const fr = funding && Number.isFinite(Number(funding.value)) ? Number(funding.value) : null;
+    const ctx = new MarketContext({ symbol: sym, timeframe: tf, candles, htfCandles: htf ? { [htfTf]: htf } : {}, trades, oiSeries: oi, fundingRate: fr, dataErrors: errors, mode: "live" });
+    return { ctx, contract, gaps: findGaps(candles, tf) };
+  }
+}
+
+export async function activeSignals(db, sym = null, tf = null) {
+  let q = "SELECT * FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')"; const a = [];
+  if (sym) { q += " AND symbol=?"; a.push(sym); }
+  if (tf) { q += " AND timeframe=?"; a.push(tf); }
+  return (await db.prepare(q + " ORDER BY created_at DESC").bind(...a).all()).results.map(rowOut);
+}
+export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "reasons", "filters", "risk"]) if (d[k]) { try { d[k] = JSON.parse(d[k]); } catch { /* keep */ } } return d; }
+export async function getSignal(db, id) { const r = await db.prepare("SELECT * FROM af_signals WHERE id=?").bind(id).first(); return r ? rowOut(r) : null; }
+
+export async function portfolio(db) {
+  const a = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')").first();
+  const closed = (await db.prepare("SELECT closed_at,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results.map((r) => [r.closed_at, r.result_r]);
+  return rk.portfolioState(a.n, closed, new Date().toISOString().slice(0, 10));
+}
+
+/** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
+export async function issue(db, d, s, contract, fundingRate) {
+  if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
+  if (s.paused) return [null, "scanner paused"];
+  const act = await activeSignals(db, d.symbol, d.timeframe);
+  if (act.length) {
+    const same = act.filter((a) => a.direction === d.decision);
+    return [null, same.length ? `duplicate: ${same[0].id} still active` : `conflict: opposite ${act[0].direction} ${act[0].id} still active - not issuing`];
+  }
+  const step = tfMs(d.timeframe);
+  const last = await db.prepare("SELECT bar_time FROM af_signals WHERE symbol=? AND timeframe=? ORDER BY bar_time DESC LIMIT 1").bind(d.symbol, d.timeframe).first();
+  if (last && s.cooldown_bars && d.bar_time - last.bar_time < step * s.cooldown_bars) return [null, `cooldown: last signal ${Math.trunc((d.bar_time - last.bar_time) / step)} bars ago`];
+  const gate = rk.portfolioGate(await portfolio(db), s);
+  if (gate) return [null, `risk gate: ${gate}`];
+  const lv = d.levels, c = contract || {};
+  let plan;
+  try {
+    plan = rk.positionSize(lv.entry, lv.stop_loss, s.account_equity, s.risk_pct, s.taker_fee, s.slippage_bps, { multiplier: Number(c.multiplier) || 1, lotSize: Number(c.lotSize) || 1, maxLeverage: s.max_leverage, fundingRate: fundingRate || 0, holdingHours: (s.signal_expiry_bars * step) / 3600000 / 2 });
+  } catch (e) { if (e instanceof rk.RiskError) return [null, `risk: ${e.message}`]; throw e; }
+  if (plan.lots < 1) return [null, "risk: position below one contract at 1% risk"];
+  const conf = await confidence(db, d.symbol, d.timeframe, d.decision, d.quality);
+  const id = await makeSignalId(d.symbol, d.timeframe, d.bar_time, d.decision);
+  const rr = round(Math.abs(lv.tp1 - lv.entry) / lv.risk_per_unit, 3);
+  const filters = d.results.filter((r) => r.status !== "DISABLED").map(({ metrics, ...r }) => r);
+  const risk = { ...plan, net_rr_blended: d.net_rr, sl_atr: round(lv.sl_atr, 3), rr_tp2: round(Math.abs(lv.tp2 - lv.entry) / lv.risk_per_unit, 3), equity: s.account_equity };
+  try {
+    await db.batch([
+      db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,status,last_tracked_bar) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?)")
+        .bind(id, d.symbol, d.timeframe, d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, rr, d.setup_score, JSON.stringify(conf), d.quality, JSON.stringify(d.reasons), JSON.stringify(filters), JSON.stringify(risk), d.bar_time, d.bar_time),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details) VALUES (?, 'ISSUED', ?)").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2 })),
+    ]);
+  } catch (e) { return [null, `duplicate: ${e.message}`]; }
+  return [await getSignal(db, id), "issued"];
+}
+
+/** Update outcomes of active signals for a pair with closed candles after the signal bar. Levels are never touched. */
+export async function track(db, kc, sym, tf, s, now = Date.now()) {
+  const act = await activeSignals(db, sym, tf);
+  if (!act.length) return [];
+  const step = tfMs(tf), end = lastClosedBar(tf, now);
+  const oldest = Math.min(...act.map((a) => a.bar_time));
+  const candles = await kc.klines(sym, tf, oldest + step, Math.min(end, oldest + step * s.signal_expiry_bars), { nowMs: now });
+  const changed = [];
+  for (const a of act) {
+    const future = candles.filter((c) => c.ts > a.bar_time);
+    if (!future.length) continue;
+    // continuity check: never evaluate an outcome across missing bars
+    if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding: [] });
+    const st = r.status === "OPEN" ? "ACTIVE" : r.status;
+    const lastBar = future[future.length - 1].ts;
+    if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
+    const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z") : null;
+    await db.batch([
+      db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=?").bind(st, closed, r.result_r !== null ? r.exit_price : null, r.result_r, lastBar, a.id),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details) VALUES (?,?,?)").bind(a.id, st, JSON.stringify({ result_r: r.result_r, events: r.events })),
+    ]);
+    changed.push(await getSignal(db, a.id));
+  }
+  return changed;
+}
+
+function compactDecision(d) {
+  return { decision: d.decision, setup_score: d.setup_score, quality: d.quality, agree: d.agree, oppose: d.oppose, active_directional: d.active_directional, net_rr: d.net_rr, levels: d.levels, reasons: d.reasons, rejections: d.rejections,
+    results: d.results.map((r) => ({ id: r.filter_id, st: r.status, v: r.vote, s: Math.round(r.strength * 1000) / 1000, c: r.contribution, r: r.reason, b: r.blocks })) };
+}
+
+/** Evaluate one pair at its latest closed bar, log it, issue a signal if all gates pass. */
+export async function scanPair(env, loader, snap, sym, tf, source = "cron") {
+  const db = env.DB, s = snap.settings, t0 = Date.now();
+  let res;
+  try { res = await loader.context(sym, tf, snap.filters); }
+  catch (e) {
+    await db.prepare("INSERT INTO af_pair_state(symbol,timeframe,last_error,last_eval_at) VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(symbol,timeframe) DO UPDATE SET last_error=excluded.last_error,last_eval_at=excluded.last_eval_at").bind(sym, tf, String(e.message).slice(0, 300)).run();
+    await log(db, "ERROR", "scan", `${sym} ${tf}: market data unavailable: ${e.message}`);
+    return { symbol: sym, timeframe: tf, error: e.message };
+  }
+  const { ctx, contract, gaps } = res;
+  const expected = lastClosedBar(tf, loader.now);
+  const c0 = performance.now();
+  const d = evaluate(ctx, snap);
+  d.elapsed_ms = Math.round((performance.now() - c0) * 100) / 100;
+  if (ctx.candles.length && ctx.last.ts !== expected) d.rejections.push(`latest closed candle missing (have ${new Date(ctx.last.ts).toISOString()}, expected ${new Date(expected).toISOString()})`);
+  if (gaps.length) d.rejections.push(`data gaps in candles: ${gaps.length}`);
+  if (d.rejections.length && d.decision !== "NO_TRADE") d.decision = "NO_TRADE";
+  let signal = null, msg = "no trade";
+  if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate); if (!signal) d.rejections.push(`not issued: ${msg}`); }
+  const det = compactDecision(d); det.source = source; det.issue = msg; det.data_errors = ctx.dataErrors; det.bars = ctx.candles.length;
+  await db.batch([
+    db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)").bind(sym, tf, d.bar_time, signal ? d.decision : "NO_TRADE", d.setup_score, JSON.stringify(det), d.elapsed_ms),
+    db.prepare("INSERT INTO af_pair_state(symbol,timeframe,last_bar,last_eval_at,last_decision,last_error) VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?,NULL) ON CONFLICT(symbol,timeframe) DO UPDATE SET last_bar=excluded.last_bar,last_eval_at=excluded.last_eval_at,last_decision=excluded.last_decision,last_error=NULL")
+      .bind(sym, tf, ctx.candles.length && ctx.last.ts === expected ? expected : null, signal ? d.decision : "NO_TRADE"),
+  ]);
+  return { symbol: sym, timeframe: tf, decision: d, signal, issue: msg, ms: Date.now() - t0 };
+}
+
+export async function snapshotOI(db, kc, sym) {
+  const c = await kc.contract(sym);
+  const oi = Number(c.openInterest);
+  if (!Number.isFinite(oi) || oi <= 0) throw new Error("open interest missing in contract data");
+  const ts = Math.floor(Date.now() / 60000) * 60000;
+  await db.prepare("INSERT OR IGNORE INTO af_oi_snapshots(symbol,ts,open_interest,mark_price) VALUES (?,?,?,?)").bind(sym, ts, oi, Number(c.markPrice) || null).run();
+  return oi;
+}
+
+/** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
+export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = 2, notify = async () => {} } = {}) {
+  const db = env.DB;
+  const lease = await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('lock:tick',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ?")
+    .bind(JSON.stringify({ until: now + 170000 }), now).run();
+  if (!lease.meta.changes) return { skipped: "locked" };
+  const out = { scanned: [], tracked: 0, oi: null };
+  try {
+    const snap = await snapshot(db);
+    const s = snap.settings;
+    const minute = Math.floor(now / 60000);
+    // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
+    if (snap.filters.open_interest.enabled) {
+      const sym = s.symbols[minute % s.symbols.length];
+      try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
+    }
+    // 2) outcome tracking for active signals whose pair has a newly closed bar
+    const act = await activeSignals(db);
+    const seen = new Set();
+    for (const a of act) {
+      const key = `${a.symbol}|${a.timeframe}`;
+      if (seen.has(key) || (a.last_tracked_bar || a.bar_time) >= lastClosedBar(a.timeframe, now)) continue;
+      seen.add(key);
+      try { const ch = await track(db, kc, a.symbol, a.timeframe, s, now); out.tracked += ch.length; for (const c of ch) await notify("update", c); }
+      catch (e) { await log(db, "WARN", "track", `${key}: ${e.message}`); }
+      if (seen.size >= 2) break;
+    }
+    // 3) evaluate pairs whose bar closed since their last evaluation (oldest first)
+    if (!s.paused) {
+      const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
+      const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
+        // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
+        .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
+        .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
+        .slice(0, maxPairs);
+      const loader = new DataLoader(kc, db, s, now);
+      for (const [sym, tf] of due) {
+        const r = await scanPair(env, loader, snap, sym, tf, "cron");
+        out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
+        if (r.signal) await notify("signal", r.signal);
+      }
+    }
+    if (minute % 30 === 0) await import("./store.js").then((m) => m.prune(db));
+    await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('heartbeat:cron',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+      .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();
+    return out;
+  } finally {
+    await db.prepare("UPDATE af_kv SET value=? WHERE key='lock:tick'").bind(JSON.stringify({ until: 0 })).run();
+  }
+}
+
+/** Manual scan of all configured pairs at their latest closed bar (same gates as the cron). */
+export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual" } = {}) {
+  const snap = await snapshot(env.DB);
+  const loader = new DataLoader(kc, env.DB, snap.settings, now);
+  const out = [];
+  for (const [sym, tf] of pairs(snap.settings)) {
+    const r = await scanPair(env, loader, snap, sym, tf, source);
+    out.push(r);
+    if (r.signal) await notify("signal", r.signal);
+  }
+  return out;
+}
+export { MIN_BARS };

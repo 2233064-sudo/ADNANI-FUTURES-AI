@@ -18,3 +18,10 @@
 
 ## Known limitations
 See README and docs/VALIDATION.md. Most important: with default settings the backtested strategy has **negative expectancy** on the tested data; it is a research tool, not a profitable system.
+
+# Update 2026-12-14 – Cloudflare + GitHub only (no Termux)
+- The owner asked that the system run only on Cloudflare and GitHub. Termux scripts (`scripts/termux_setup.sh`, `start.sh`, `backup.sh`) were removed; the Python package stays as the reference implementation and test oracle.
+- Cloudflare account inspected read-only first. The existing live Worker `adnani-kucoin-staging` (bot, D1, cron) was found and upgraded in place; nothing was guessed. Account is on the Workers **Free** plan (CPU-limit settings rejected), so Python Workers / long server jobs are impossible → JS port + in-browser backtests.
+- Parity: 360 bar-by-bar evaluations on a real XBTUSDTM fixture, 0 mismatches vs Python; backtest (14 trades) and 3-fold walk-forward identical.
+- Bugs found during deployment testing and fixed: (1) `fetch` stored as an object property threw "Illegal invocation" in workerd; (2) `Referrer-Policy: no-referrer` made browsers send `Origin: null` on the login form → changed to `same-origin`; (3) KuCoin HTTP 429 from shared Cloudflare egress IPs → retry with server reset hints, pacing in the browser backtester.
+- First live verification: cron heartbeat healthy, all 6 pairs evaluated on closed candles, first research signal issued (XBTUSDTM 1h SHORT) and delivered to the admin; 1-year in-browser backtest XBTUSDTM 1h (9,061 candles, 0 gaps): 186 trades, win 44.6 %, net −7.83 R, PF 0.91 → **no validated edge** with defaults.

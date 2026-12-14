@@ -48,7 +48,7 @@ def precompute(symbol: str, tf: str, candles: list[Candle], htf: dict[str, list[
         ctx = MarketContext(symbol, tf, candles[max(0, i - window + 1):i + 1], htf_candles=h,
                             funding_rate=funding[fi][1] if fi >= 0 else None, mode="backtest")
         results = compute_results(ctx, filters_cfg)
-        # keep memory small (Termux): decide() only needs last candles + ATR14
+        # keep memory small: decide() only needs last candles + ATR14
         atr14 = ctx.atr(14)
         ctx.candles = ctx.candles[-100:]
         ctx.htf_candles = {}

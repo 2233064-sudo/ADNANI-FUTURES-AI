@@ -1,0 +1,110 @@
+// D1 persistence: settings, filters (with audit + optimistic concurrency), logs, small KV.
+import { REGISTRY, validateParams, defaults as filterDefaults } from "./filters.js";
+import { GLOBAL_SCHEMA, validateSetting, defaultSettings } from "./settings.js";
+
+export class ConflictError extends Error {}
+let initialized = false;
+
+export async function initDefaults(db, force = false) {
+  if (initialized && !force) return;
+  const st = [];
+  for (const [k, s] of Object.entries(GLOBAL_SCHEMA)) st.push(db.prepare("INSERT OR IGNORE INTO af_settings(key,value,updated_by) VALUES (?,?, 'system')").bind(k, JSON.stringify(s.default)));
+  for (const [fid, spec] of Object.entries(REGISTRY)) st.push(db.prepare("INSERT OR IGNORE INTO af_filter_settings(filter_id,enabled,params,updated_by) VALUES (?,?,?, 'system')").bind(fid, spec.defaultEnabled ? 1 : 0, JSON.stringify(filterDefaults(spec))));
+  await db.batch(st);
+  initialized = true;
+}
+
+export async function allSettings(db) {
+  const rows = (await db.prepare("SELECT key,value FROM af_settings").all()).results;
+  const m = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  const out = defaultSettings();
+  for (const k of Object.keys(out)) if (k in m) out[k] = m[k];
+  out.risk_pct = Math.min(out.risk_pct, 1.0); // hard cap, even if the DB was edited by hand
+  return out;
+}
+
+export async function filtersState(db) {
+  const rows = (await db.prepare("SELECT filter_id,enabled,params,version,updated_at,updated_by FROM af_filter_settings").all()).results;
+  const m = Object.fromEntries(rows.map((r) => [r.filter_id, r]));
+  const out = {};
+  for (const [fid, spec] of Object.entries(REGISTRY)) {
+    const r = m[fid];
+    let params = filterDefaults(spec);
+    if (r) { try { params = validateParams(spec, { ...params, ...pruneUnknown(spec, JSON.parse(r.params)) }, false); } catch { /* invalid stored params -> defaults */ } }
+    out[fid] = { enabled: r ? !!r.enabled : spec.defaultEnabled, params, version: r ? r.version : 0, updated_at: r?.updated_at || null, updated_by: r?.updated_by || null };
+  }
+  return out;
+}
+function pruneUnknown(spec, p) { const keys = new Set(["weight", "required", ...Object.keys(spec.schema)]); return Object.fromEntries(Object.entries(p || {}).filter(([k]) => keys.has(k))); }
+
+export async function snapshot(db) {
+  await initDefaults(db);
+  const [settings, filters] = await Promise.all([allSettings(db), filtersState(db)]);
+  return { settings, filters };
+}
+
+export async function setSetting(db, key, value, actor) {
+  const cur = await allSettings(db);
+  const v = validateSetting(key, value, cur);
+  const old = await db.prepare("SELECT value FROM af_settings WHERE key=?").bind(key).first();
+  await db.batch([
+    db.prepare("INSERT INTO af_settings(key,value,updated_at,updated_by) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by").bind(key, JSON.stringify(v), actor),
+    db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('setting',?,?,?,?)").bind(key, old ? old.value : null, JSON.stringify(v), actor),
+  ]);
+  return v;
+}
+
+/** Update a filter. `expectedVersion` (optional) gives optimistic concurrency: a stale edit raises ConflictError. */
+export async function setFilter(db, fid, { enabled, params } = {}, actor, expectedVersion = null) {
+  const spec = REGISTRY[fid];
+  if (!spec) throw new Error(`unknown filter '${fid}'`);
+  const cur = (await filtersState(db))[fid];
+  if (expectedVersion !== null && expectedVersion !== undefined && Number(expectedVersion) !== cur.version) throw new ConflictError(`filter '${fid}' was changed by someone else (version ${cur.version}); reload and retry`);
+  const newParams = params ? validateParams(spec, { ...cur.params, ...validateParams(spec, params, true) }, false) : cur.params;
+  const newEnabled = enabled === undefined || enabled === null ? cur.enabled : !!enabled;
+  const res = await db.batch([
+    db.prepare("UPDATE af_filter_settings SET enabled=?,params=?,version=version+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_by=? WHERE filter_id=? AND version=?").bind(newEnabled ? 1 : 0, JSON.stringify(newParams), actor, fid, cur.version),
+    db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) SELECT 'filter',?,?,?,? WHERE changes() > 0").bind(fid, JSON.stringify({ enabled: cur.enabled, params: cur.params }), JSON.stringify({ enabled: newEnabled, params: newParams }), actor),
+  ]);
+  if (!res[0].meta.changes) throw new ConflictError(`filter '${fid}' was changed concurrently; reload and retry`);
+  return { enabled: newEnabled, params: newParams, version: cur.version + 1 };
+}
+
+export async function resetFilter(db, fid, actor) {
+  const spec = REGISTRY[fid];
+  if (!spec) throw new Error(`unknown filter '${fid}'`);
+  return setFilter(db, fid, { enabled: spec.defaultEnabled, params: filterDefaults(spec) }, actor);
+}
+export async function resetAll(db, actor) {
+  for (const fid of Object.keys(REGISTRY)) await resetFilter(db, fid, actor);
+  const cur = await allSettings(db);
+  for (const [k, s] of Object.entries(GLOBAL_SCHEMA)) if (JSON.stringify(cur[k]) !== JSON.stringify(s.default)) await setSetting(db, k, s.default, actor);
+}
+
+export async function audit(db, limit = 50) {
+  return (await db.prepare("SELECT * FROM af_settings_audit ORDER BY id DESC LIMIT ?").bind(limit).all()).results;
+}
+
+export async function log(db, level, source, message) {
+  try { await db.prepare("INSERT INTO af_logs(level,source,message) VALUES (?,?,?)").bind(level, source, String(message).slice(0, 2000)).run(); }
+  catch (e) { console.error("log failed", e.message); }
+}
+export async function kvGet(db, key, dflt = null) { const r = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first(); return r ? JSON.parse(r.value) : dflt; }
+export async function kvSet(db, key, value) { await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key, JSON.stringify(value)).run(); }
+
+export async function prune(db) {
+  await db.batch([
+    db.prepare("DELETE FROM af_scan_log WHERE id < (SELECT MAX(id) - 5000 FROM af_scan_log)"),
+    db.prepare("DELETE FROM af_logs WHERE id < (SELECT MAX(id) - 3000 FROM af_logs)"),
+    db.prepare("DELETE FROM af_oi_snapshots WHERE ts < ?").bind(Date.now() - 8 * 86400000),
+    db.prepare("DELETE FROM af_sessions WHERE expires_at < ?").bind(Date.now()),
+    db.prepare("DELETE FROM af_rate WHERE window_start < ?").bind(Date.now() - 86400000),
+  ]);
+}
+
+/** Fixed-window rate limiter backed by D1. Returns true if allowed. */
+export async function rateLimit(db, key, limit, windowMs) {
+  const now = Date.now(), ws = Math.floor(now / windowMs) * windowMs;
+  const r = await db.prepare("INSERT INTO af_rate(key,window_start,count) VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN af_rate.window_start=excluded.window_start THEN af_rate.count+1 ELSE 1 END, window_start=excluded.window_start RETURNING count").bind(key, ws).first();
+  return (r?.count || 1) <= limit;
+}
