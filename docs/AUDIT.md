@@ -31,3 +31,12 @@ See README and docs/VALIDATION.md. Most important: with default settings the bac
 - New persistent reply keyboard (`cloudflare/src/keyboards.js`) shared by the engine router and the membership UI: signals, active signals, performance, filters, settings, dashboard, backtest, pause/resume, errors (admin); feature-gated buttons for subscribers. Old button texts still route correctly.
 - Admins receive the new keyboard and a preview of the active signal once after deploy (`announceUiUpgrade`, versioned in `af_kv`).
 - Tests: `cloudflare/test/telegram_ui.test.js`; `npm test` now uses `node --test test/*.test.js` (directory form fails on Node 22).
+
+## 2026-12-14 — More coins, display names, live monitoring, new Help
+
+- Default/production symbols raised from 6 to 12 liquid USDT-M contracts (XBT, ETH, SOL, XRP, BNB, ZEC, HYPE, DOT, LINK, ADA, DOGE, SUI); hard caps 15 symbols / 30 pairs. Newly added symbols are verified against KuCoin `/api/v1/contracts/active` (status Open); nothing is guessed. Change recorded in `af_settings_audit`.
+- User-facing names are `BTC-USDT`, `ETH-USDT`… (KuCoin's XBTUSDTM is shown as BTC). `/symbols add AVAX` accepts coin names.
+- Cron evaluates 4 pairs/minute (24 pairs ⇒ up to ~6 min after candle close). Signals evaluated >15 min after close are rejected as stale. Manual scan re-evaluates at most 6 stale pairs.
+- New "📡 رصد لحظه‌ای" button on active signals: on each press fetches KuCoin ticker, mark price and current klines (incl. forming candle) and shows price, distance to SL/TP, MFE/MAE and floating R. The floating R is **before costs and provisional**; official outcomes are still recorded only on closed candles.
+- Help (user/admin) replaced with a usage guide ending in the management WhatsApp contact. NO-TRADE reasons are shown in Persian (stored audit text unchanged).
+- Verified: 18/18 node tests, 236 passed / 1 skipped pytest, local E2E harness, production /health healthy, new coins evaluated.

@@ -1,5 +1,7 @@
 // Port of adnani/formatting.py (plain-text Telegram messages; HTML not required).
 import { fixed } from "./pyfmt.js";
+import { displaySymbol } from "./symbols.js";
+const SYM = (x) => esc(displaySymbol(x));
 const group = (s) => { const [i, f] = s.split("."); const neg = i.startsWith("-"); const d = neg ? i.slice(1) : i; return (neg ? "-" : "") + d.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (f !== undefined ? "." + f : ""); };
 export function fmtPrice(x) {
   if (x === null || x === undefined) return "-";
@@ -65,7 +67,7 @@ export function signalCard(s) {
   const agree = ok.filter((f) => f.vote === dirVote).sort((a, b) => Math.abs(b.contribution || 0) - Math.abs(a.contribution || 0));
   const oppose = ok.filter((f) => f.vote === -dirVote);
   const L = [];
-  L.push(`<b>${long ? "🟢 LONG ⬆️" : "🔴 SHORT ⬇️"}  ${esc(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b>`);
+  L.push(`<b>${long ? "🟢 LONG ⬆️" : "🔴 SHORT ⬇️"}  ${SYM(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b>`);
   L.push("━━━━━━━━━━━━━━");
   L.push(`📍 ورود | Entry: <code>${esc(fmtPrice(s.entry))}</code>`);
   L.push(`🛑 حد ضرر | Stop Loss: <code>${esc(fmtPrice(s.stop_loss))}</code>  (${pctDist(s.entry, s.stop_loss)}%)`);
@@ -92,7 +94,7 @@ export function signalUpdateCard(s) {
   const r = s.result_r;
   const ico = /SL/.test(s.status) && !/TP/.test(s.status) ? "🛑" : /TP/.test(s.status) ? "🎯" : /EXPIRED/.test(s.status) ? "⌛" : "🔔";
   const tail = r !== null && r !== undefined ? `\nنتیجه | Result: <b>${r >= 0 ? "+" : ""}${fixed(r, 2)}R</b>` : "";
-  return `${ico} <b>به‌روزرسانی سیگنال</b>\n${s.direction === "LONG" ? "🟢" : "🔴"} ${esc(s.symbol)} ${esc(String(s.timeframe || "").toUpperCase())} ${esc(s.direction)}\nوضعیت: <b>${esc(STATUS_FA[s.status] || s.status)}</b> (${esc(s.status)})${tail}\n🆔 <code>${esc(s.id)}</code>`;
+  return `${ico} <b>به‌روزرسانی سیگنال</b>\n${s.direction === "LONG" ? "🟢" : "🔴"} ${SYM(s.symbol)} ${esc(String(s.timeframe || "").toUpperCase())} ${esc(s.direction)}\nوضعیت: <b>${esc(STATUS_FA[s.status] || s.status)}</b> (${esc(s.status)})${tail}\n🆔 <code>${esc(s.id)}</code>`;
 }
 
 const shortT = (ms) => (ms ? tsTehran(ms).slice(5) : "-"); // MM-DD HH:mm (Tehran)
@@ -102,10 +104,74 @@ export function signalBrief(s) {
   const r = s.result_r;
   const res = r !== null && r !== undefined ? ` | نتیجه <b>${r >= 0 ? "+" : ""}${fixed(r, 2)}R</b>` : "";
   return [
-    `${long ? "🟢" : "🔴"} <b>${esc(s.direction)} ${esc(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[s.status] || s.status)}${res}`,
+    `${long ? "🟢" : "🔴"} <b>${esc(s.direction)} ${SYM(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[s.status] || s.status)}${res}`,
     `📍 ورود <code>${esc(fmtPrice(s.entry))}</code>  🛑 حد ضرر <code>${esc(fmtPrice(s.stop_loss))}</code>`,
     `🎯 هدف ۱ <code>${esc(fmtPrice(s.tp1))}</code>${s.tp2 ? `  🎯 هدف ۲ <code>${esc(fmtPrice(s.tp2))}</code>` : ""}`,
     `⚖️ R:R 1:${fixed(s.rr, 2)} | امتیاز ${fixed(s.setup_score, 1)} (${esc(s.quality)}) | 🕐 ${shortT(s.bar_time)} تهران`,
   ].join("\n");
 }
-export const detailButton = (s) => ({ text: `🔎 جزئیات ${s.direction === "LONG" ? "🟢" : "🔴"} ${String(s.symbol).replace(/USDTM$/, "")} ${String(s.timeframe).toUpperCase()} · ${shortT(s.bar_time)}`, callback_data: `af:s:${s.id}` });
+export const detailButton = (s) => ({ text: `🔎 جزئیات ${s.direction === "LONG" ? "🟢" : "🔴"} ${displaySymbol(s.symbol)} ${String(s.timeframe).toUpperCase()}`, callback_data: `af:s:${s.id}` });
+export const isOpen = (s) => s && (s.status === "ACTIVE" || s.status === "TP1_OPEN");
+export const liveButton = (s, label = "📡 رصد لحظه‌ای") => ({ text: label, callback_data: `af:l:${s.id}` });
+export const signalMarkup = (s) => (isOpen(s) ? { inline_keyboard: [[liveButton(s, "📡 رصد لحظه‌ای معامله")]] } : undefined);
+
+const sgn = (x, d = 2) => `${x >= 0 ? "+" : ""}${fixed(x, d)}`;
+const pc = (x) => `${fixed(Math.abs(x) * 100, 2)}%`;
+function bar(pos, n = 12) { const k = Math.max(0, Math.min(n, Math.round(pos * n))); return "▓".repeat(k) + "░".repeat(n - k); }
+function dur(ms) { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? `${d} روز و ${h % 24} ساعت` : h ? `${h} ساعت و ${m % 60} دقیقه` : `${m} دقیقه`; }
+const PROV_FA = { SL: "🛑 قیمت در کندل جاری به حد ضرر رسیده است", TP1_BE: "↩️ پس از هدف ۱، قیمت به نقطه ورود (سربه‌سر) برگشته است", TP1_TP2: "🏆 قیمت به هدف ۲ رسیده است", TP1: "🎯 قیمت به هدف ۱ رسیده است", TP1_OPEN: "🎯 هدف ۱ لمس شده است؛ حد ضرر باقی‌مانده = نقطه ورود" };
+
+/** Live monitoring card (HTML). v = service.liveView(). */
+export function liveCard(v) {
+  const a = v.signal, long = a.direction === "LONG";
+  const head = `<b>📡 رصد لحظه‌ای | Live monitor</b>\n${long ? "🟢" : "🔴"} <b>${esc(a.direction)} ${SYM(a.symbol)} · ${esc(String(a.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[a.status] || a.status)}`;
+  if (v.closed) {
+    const r = a.result_r;
+    return `${head}\n━━━━━━━━━━━━━━\nاین معامله بسته شده است.${r !== null && r !== undefined ? `\nنتیجه نهایی: <b>${sgn(r)}R</b>` : ""}${a.exit_price ? `\nقیمت خروج: <code>${esc(fmtPrice(a.exit_price))}</code>` : ""}\n🆔 <code>${esc(a.id)}</code>`;
+  }
+  const good = v.r_now >= 0;
+  const lo = v.stop_now, hi = a.tp2 || a.tp1;
+  const pos = long ? (v.price - lo) / (hi - lo) : (lo - v.price) / (lo - hi);
+  const L = [head, "━━━━━━━━━━━━━━"];
+  L.push(`💲 قیمت فعلی: <b><code>${esc(fmtPrice(v.price))}</code></b>${v.mark ? `  (Mark ${esc(fmtPrice(v.mark))})` : ""}`);
+  L.push(`📍 ورود: <code>${esc(fmtPrice(a.entry))}</code> → ${good ? "✅ به نفع معامله" : "🔻 خلاف معامله"} ${pc((v.price - a.entry) / a.entry)}`);
+  L.push(`💰 سود/زیان شناور: <b>${sgn(v.floating_r)}R</b>${v.risk_amount ? ` (≈ ${sgn(v.floating_r * v.risk_amount, 1)} USDT روی ریسک ${fixed(v.risk_amount, 0)} USDT)` : ""}  <i>قبل از کارمزد</i>`);
+  L.push("━━━━━━━━━━━━━━");
+  L.push(`🛑 ${v.tp1_done ? "حد ضرر (سربه‌سر)" : "حد ضرر"}: <code>${esc(fmtPrice(v.stop_now))}</code> — فاصله ${pc(v.dist.sl)}${v.dist.sl < 0 ? " ⚠️ عبور کرده" : ""}`);
+  L.push(`🎯 هدف ۱: <code>${esc(fmtPrice(a.tp1))}</code> — ${v.tp1_done || v.dist.tp1 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp1)}`);
+  if (a.tp2) L.push(`🎯 هدف ۲: <code>${esc(fmtPrice(a.tp2))}</code> — ${v.dist.tp2 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp2)}`);
+  L.push(`SL ${bar(Math.max(0, Math.min(1, pos)))} ${a.tp2 ? "TP2" : "TP1"}`);
+  L.push("━━━━━━━━━━━━━━");
+  L.push(`📈 بیشترین سود از ورود: ${sgn(v.mfe_r)}R | 📉 بیشترین افت: ${sgn(v.mae_r)}R`);
+  L.push(`⏱ مدت باز بودن: ${dur(v.now - (a.bar_time + (TF_MS[a.timeframe] || 0)))} | تا انقضا: ${v.bars_left} کندل`);
+  if (v.provisional && PROV_FA[v.provisional] && v.provisional !== a.status) L.push(`${PROV_FA[v.provisional]}\n<i>ثبت رسمی نتیجه پس از بسته‌شدن کندل انجام می‌شود.</i>`);
+  L.push(`🕐 زمان رصد: ${tsTehran(v.now)}:${String(new Date(v.now).getUTCSeconds()).padStart(2, "0")} تهران`);
+  L.push(`🆔 <code>${esc(a.id)}</code>`);
+  return L.join("\n");
+}
+const TF_MS = { "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "2h": 72e5, "4h": 144e5, "8h": 288e5, "12h": 432e5, "1d": 864e5 };
+export const liveMarkup = (a, closed) => ({ inline_keyboard: closed ? [[{ text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] : [[{ text: "🔄 به‌روزرسانی لحظه‌ای", callback_data: `af:r:${a.id}` }], [{ text: "🔎 کارت سیگنال", callback_data: `af:s:${a.id}` }]] });
+
+// Persian rendering of the engine's NO-TRADE reasons (display only; the stored audit text stays unchanged).
+const NAME_FA = {};
+export function registerFilterNames(reg) { for (const sp of Object.values(reg)) NAME_FA[sp.name] = sp.nameFa; }
+export function faReason(x) {
+  const t = String(x || "");
+  const R = [
+    [/^setup score ([\d.]+) < minimum ([\d.]+)/, (m) => `امتیاز ستاپ ${m[1]} کمتر از حداقل ${m[2]} است`],
+    [/^(\d+) confirming filters < minimum (\d+)/, (m) => `فقط ${m[1]} فیلتر تأییدکننده (حداقل ${m[2]} لازم است)`],
+    [/^(\d+) opposing filters > maximum (\d+)/, (m) => `${m[1]} فیلتر مخالف (حداکثر ${m[2]} مجاز است)`],
+    [/^blocked by ([^:]+): (.*)/, (m) => `مسدود توسط ${NAME_FA[m[1]] || m[1]}: ${m[2]}`],
+    [/^net RR ([\d.-]+) after costs < minimum ([\d.]+)/, (m) => `ریسک به ریوارد خالص ${m[1]} کمتر از حداقل ${m[2]} است`],
+    [/^required filter ([^(]+) did not confirm/, (m) => `فیلتر الزامی ${NAME_FA[m[1].trim()] || m[1].trim()} تأیید نکرد`],
+    [/^only (\d+) directional filters with valid data \(need (\d+)\)/, (m) => `داده معتبر فقط برای ${m[1]} فیلتر جهت‌دار (حداقل ${m[2]})`],
+    [/^insufficient data: (\d+) closed candles \(need (\d+)\)/, (m) => `داده کافی نیست: ${m[1]} کندل (حداقل ${m[2]})`],
+    [/^latest closed candle missing/, () => "آخرین کندل بسته‌شده هنوز از KuCoin دریافت نشده"],
+    [/^data gaps in candles: (\d+)/, (m) => `${m[1]} شکاف در داده کندل‌ها`],
+    [/^stale: evaluated (\d+) min/, (m) => `ارزیابی ${m[1]} دقیقه بعد از بسته‌شدن کندل؛ ورود دیگر معتبر نیست`],
+    [/^not issued: (.*)/, (m) => `صادر نشد: ${m[1]}`],
+    [/^risk: (.*)/, (m) => `مدیریت ریسک: ${m[1]}`],
+  ];
+  for (const [re, f] of R) { const m = re.exec(t); if (m) return f(m); }
+  return t;
+}

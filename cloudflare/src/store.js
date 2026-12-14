@@ -46,6 +46,7 @@ export async function snapshot(db) {
 export async function setSetting(db, key, value, actor) {
   const cur = await allSettings(db);
   const v = validateSetting(key, value, cur);
+  if (key === "symbols") await verifySymbols(v.filter((x) => !(cur.symbols || []).includes(x)));
   const old = await db.prepare("SELECT value FROM af_settings WHERE key=?").bind(key).first();
   await db.batch([
     db.prepare("INSERT INTO af_settings(key,value,updated_at,updated_by) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by").bind(key, JSON.stringify(v), actor),
@@ -108,3 +109,13 @@ export async function rateLimit(db, key, limit, windowMs) {
   const r = await db.prepare("INSERT INTO af_rate(key,window_start,count) VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN af_rate.window_start=excluded.window_start THEN af_rate.count+1 ELSE 1 END, window_start=excluded.window_start RETURNING count").bind(key, ws).first();
   return (r?.count || 1) <= limit;
 }
+
+let SYMBOL_CHECK = async (list) => {
+  if (!list.length) return;
+  const { KuCoin } = await import("./kucoin.js");
+  const act = new Set(((await new KuCoin().activeContracts()) || []).filter((c) => c.status === "Open").map((c) => c.symbol));
+  const bad = list.filter((x) => !act.has(x));
+  if (bad.length) throw new Error(`این ارز در KuCoin Futures (USDT-M) وجود ندارد یا فعال نیست: ${bad.map((x) => x.replace(/USDTM$/, "").replace(/^XBT$/, "BTC")).join(", ")}`);
+};
+export const setSymbolVerifier = (f) => { SYMBOL_CHECK = f; };
+async function verifySymbols(list) { return SYMBOL_CHECK(list); }

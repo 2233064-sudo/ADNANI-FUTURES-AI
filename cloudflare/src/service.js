@@ -143,6 +143,7 @@ function compactDecision(d) {
 }
 
 /** Evaluate one pair at its latest closed bar, log it, issue a signal if all gates pass. */
+export const MAX_SIGNAL_DELAY_MIN = 15;
 export async function scanPair(env, loader, snap, sym, tf, source = "cron") {
   const db = env.DB, s = snap.settings, t0 = Date.now();
   let res;
@@ -159,6 +160,9 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron") {
   d.elapsed_ms = Math.round((performance.now() - c0) * 100) / 100;
   if (ctx.candles.length && ctx.last.ts !== expected) d.rejections.push(`latest closed candle missing (have ${new Date(ctx.last.ts).toISOString()}, expected ${new Date(expected).toISOString()})`);
   if (gaps.length) d.rejections.push(`data gaps in candles: ${gaps.length}`);
+  // never issue a signal long after the candle closed (e.g. after repeated exchange rate limits): entry would be stale
+  const lateMin = (loader.now - (expected + tfMs(tf))) / 60000;
+  if (lateMin > MAX_SIGNAL_DELAY_MIN) d.rejections.push(`stale: evaluated ${Math.round(lateMin)} min after candle close (> ${MAX_SIGNAL_DELAY_MIN})`);
   if (d.rejections.length && d.decision !== "NO_TRADE") d.decision = "NO_TRADE";
   let signal = null, msg = "no trade";
   if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate); if (!signal) d.rejections.push(`not issued: ${msg}`); }
@@ -181,7 +185,7 @@ export async function snapshotOI(db, kc, sym) {
 }
 
 /** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
-export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = 2, notify = async () => {} } = {}) {
+export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = 4, notify = async () => {} } = {}) {
   const db = env.DB;
   const lease = await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('lock:tick',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ?")
     .bind(JSON.stringify({ until: now + 170000 }), now).run();
@@ -231,12 +235,27 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   }
 }
 
-/** Manual scan of all configured pairs at their latest closed bar (same gates as the cron). */
-export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual" } = {}) {
-  const snap = await snapshot(env.DB);
-  const loader = new DataLoader(kc, env.DB, snap.settings, now);
+/**
+ * Manual scan. A pair already evaluated on its latest closed candle is not re-fetched (same closed data -> same result);
+ * its stored decision is reported. Stale pairs are evaluated now, at most `budget` per request (Free plan: 50
+ * subrequests / invocation); the rest are reported as queued for the cron, which evaluates 4 pairs per minute.
+ */
+export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual", budget = 6 } = {}) {
+  const db = env.DB, snap = await snapshot(db);
+  const loader = new DataLoader(kc, db, snap.settings, now);
+  const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
   for (const [sym, tf] of pairs(snap.settings)) {
+    const lc = lastClosedBar(tf, now), p = st[`${sym}|${tf}`];
+    if (p && p.last_bar === lc && !p.last_error) {
+      const log = await db.prepare("SELECT decision,score,details FROM af_scan_log WHERE symbol=? AND timeframe=? AND bar_time=? ORDER BY id DESC LIMIT 1").bind(sym, tf, lc).first();
+      const sig = await db.prepare("SELECT * FROM af_signals WHERE symbol=? AND timeframe=? AND bar_time=? LIMIT 1").bind(sym, tf, lc).first();
+      const det = log ? JSON.parse(log.details) : {};
+      out.push({ symbol: sym, timeframe: tf, cached: true, signal: sig ? rowOut(sig) : null, decision: { decision: log ? log.decision : p.last_decision, setup_score: log ? log.score || 0 : 0, rejections: det.rejections || [], bar_time: lc } });
+      continue;
+    }
+    if (budget <= 0 || now - (lc + tfMs(tf)) < 20000) { out.push({ symbol: sym, timeframe: tf, pending: true }); continue; }
+    budget--;
     const r = await scanPair(env, loader, snap, sym, tf, source);
     out.push(r);
     if (r.signal) await notify("signal", r.signal);
@@ -244,3 +263,41 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   return out;
 }
 export { MIN_BARS };
+
+/**
+ * Live (on-demand) view of a signal: current KuCoin price, floating R, distances, MFE/MAE since entry and a provisional
+ * status from the same exit model, including the still-forming candle. The official outcome is still only recorded
+ * by the cron on closed candles (no look-ahead, no intrabar guessing).
+ */
+export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() } = {}) {
+  const sg0 = await getSignal(db, sigId);
+  if (!sg0) return null;
+  const s = (await snapshot(db)).settings;
+  const a = sg0, step = tfMs(a.timeframe), dir = a.direction === "LONG" ? 1 : -1;
+  const closed = !["ACTIVE", "TP1_OPEN"].includes(a.status);
+  if (closed) return { signal: a, closed: true, now };
+  const [tk, mk] = await Promise.all([kc.ticker(a.symbol), kc.markPrice(a.symbol).catch(() => null)]);
+  const price = Number(tk.price), mark = mk ? Number(mk.value) : null;
+  if (!Number.isFinite(price) || price <= 0) throw new Error("invalid ticker price");
+  const start = a.bar_time + step, end = Math.min(now, start + step * s.signal_expiry_bars);
+  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 3 }) : [];
+  const risk = Math.abs(a.entry - a.stop_loss);
+  const rOf = (px) => (dir * (px - a.entry)) / risk;
+  let mfe = rOf(price), mae = rOf(price);
+  for (const c of bars) { const fav = dir > 0 ? c.high : c.low, adv = dir > 0 ? c.low : c.high; mfe = Math.max(mfe, rOf(fav)); mae = Math.min(mae, rOf(adv)); }
+  // provisional outcome (same exit model as tracking/backtest) on candles incl. the forming one
+  let prov = null;
+  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false }); } catch { prov = null; } }
+  const tp1Done = a.status === "TP1_OPEN" || (prov && /TP1/.test(prov.status));
+  const stopNow = tp1Done ? a.entry : a.stop_loss;
+  // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
+  const floating = tp1Done ? 0.5 * Math.abs(a.tp1 - a.entry) / risk + 0.5 * rOf(price) : rOf(price);
+  const barsHeld = Math.max(0, Math.floor((now - start) / step));
+  return {
+    signal: a, closed: false, now, price, mark, bid: Number(tk.bestBidPrice) || null, ask: Number(tk.bestAskPrice) || null, priceTs: Number(tk.ts) ? Math.floor(Number(tk.ts) / 1e6) : now,
+    r_now: rOf(price), floating_r: floating, mfe_r: mfe, mae_r: mae, tp1_done: tp1Done, stop_now: stopNow,
+    dist: { sl: dir * (price - stopNow) / price, tp1: dir * (a.tp1 - price) / price, tp2: a.tp2 ? dir * (a.tp2 - price) / price : null },
+    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: Math.max(0, s.signal_expiry_bars - barsHeld),
+    risk_amount: a.risk && a.risk.risk_amount ? a.risk.risk_amount : null,
+  };
+}

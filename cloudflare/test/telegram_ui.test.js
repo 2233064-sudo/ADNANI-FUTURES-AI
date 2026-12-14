@@ -10,7 +10,7 @@ const sig = { id: "ADN-T-1", symbol: "XBTUSDTM", timeframe: "1h", direction: "LO
 
 test("signal card: required header, levels, Tehran time, HTML-escaped", () => {
   const c = signalCard(sig);
-  assert.ok(c.startsWith("<b>🟢 LONG ⬆️  XBTUSDTM · 1H</b>"));
+  assert.ok(c.startsWith("<b>🟢 LONG ⬆️  BTC-USDT · 1H</b>"));
   for (const k of ["Entry: <code>100</code>", "Stop Loss: <code>98</code>", "TP1: <code>103</code>", "TP2: <code>106</code>", "1:1.50", "Not validated", "۳ از ۳۰", "15:30 تهران", "12:00 UTC", "ADN-T-1"]) assert.ok(c.includes(k), k);
   assert.ok(c.includes("روند &lt;EMA&gt;: a&lt;b &amp; c"));
   assert.ok(!/<(?!\/?(b|i|code)>)/.test(c), "only b/i/code tags");
@@ -33,8 +33,47 @@ test("keyboards: every engine button routes to a command; feature gating", () =>
 test("signal list brief + detail button", async () => {
   const { signalBrief, detailButton } = await import("../src/format.js");
   const b = signalBrief({ ...sig, status: "ACTIVE" });
-  assert.ok(b.includes("🟢 <b>LONG XBTUSDTM · 1H</b> — فعال") && b.includes("ورود <code>100</code>") && b.includes("15:30 تهران"));
+  assert.ok(b.includes("🟢 <b>LONG BTC-USDT · 1H</b> — فعال") && b.includes("ورود <code>100</code>") && b.includes("15:30 تهران"));
   const btn = detailButton(sig);
   assert.equal(btn.callback_data, "af:s:ADN-T-1");
   assert.ok(new TextEncoder().encode("af:s:ADN-XBT-1H-2612141200-SD035").length <= 64);
+});
+
+test("coin display names and input parsing", async () => {
+  const { displaySymbol, parseSymbolInput } = await import("../src/symbols.js");
+  assert.equal(displaySymbol("XBTUSDTM"), "BTC-USDT");
+  assert.equal(displaySymbol("HYPEUSDTM"), "HYPE-USDT");
+  for (const x of ["BTC", "btc-usdt", "BTC/USDT", "BTCUSDT", "XBTUSDTM"]) assert.equal(parseSymbolInput(x), "XBTUSDTM");
+  assert.equal(parseSymbolInput("doge"), "DOGEUSDTM");
+});
+
+test("live card: floating R, distances, break-even stop after TP1, closed signal", async () => {
+  const { liveCard, liveMarkup } = await import("../src/format.js");
+  const a = { ...sig, status: "ACTIVE", risk: { risk_amount: 100 } };
+  const base = { signal: a, closed: false, now: Date.UTC(2026, 11, 14, 14, 0, 5), price: 101, mark: 101.02, r_now: 0.5, floating_r: 0.5, mfe_r: 0.8, mae_r: -0.2, tp1_done: false, stop_now: 98, dist: { sl: 0.0297, tp1: 0.0198, tp2: 0.0495 }, provisional: "OPEN", bars_left: 22, risk_amount: 100 };
+  const c = liveCard(base);
+  for (const k of ["BTC-USDT · 1H", "قیمت فعلی: <b><code>101</code>", "به نفع معامله", "+0.50R", "+50.0 USDT", "حد ضرر: <code>98</code>", "تا انقضا: 22 کندل", "17:30:05 تهران"]) assert.ok(c.includes(k), k);
+  const t = liveCard({ ...base, tp1_done: true, stop_now: 100, provisional: "TP1_OPEN" });
+  assert.ok(t.includes("حد ضرر (سربه‌سر): <code>100</code>") && t.includes("هدف ۱: <code>103</code> — ✅ رسیده") && t.includes("ثبت رسمی"));
+  assert.ok(liveCard({ signal: { ...a, status: "SL", result_r: -1 }, closed: true }).includes("-1.00R"));
+  assert.equal(liveMarkup(a, false).inline_keyboard[0][0].callback_data, "af:r:ADN-T-1");
+});
+
+test("scan summary groups by coin and reports queued pairs", async () => {
+  const { scanSummary } = await import("../src/telegram.js");
+  const l = scanSummary([
+    { symbol: "XBTUSDTM", timeframe: "1h", decision: { setup_score: 12.4 } },
+    { symbol: "XBTUSDTM", timeframe: "4h", signal: { direction: "SHORT" }, decision: { setup_score: 40 } },
+    { symbol: "ETHUSDTM", timeframe: "1h", pending: true }, { symbol: "ETHUSDTM", timeframe: "4h", error: "HTTP 429" },
+  ]).join("\n");
+  assert.ok(l.includes("• BTC-USDT:  1H ⚪ 12  |  4H 🔴 SHORT ✅") && l.includes("• ETH-USDT:  1H ⏳  |  4H ⚠️") && l.includes("1 جفت در صف"));
+});
+
+test("NO-TRADE reasons are rendered in Persian", async () => {
+  const { faReason, registerFilterNames } = await import("../src/format.js");
+  const { REGISTRY } = await import("../src/filters.js");
+  registerFilterNames(REGISTRY);
+  assert.equal(faReason("setup score 10.7 < minimum 30.0"), "امتیاز ستاپ 10.7 کمتر از حداقل 30.0 است");
+  assert.ok(faReason("blocked by Quant / Mathematical: Weak momentum").startsWith("مسدود توسط فیلتر ریاضی و کمی"));
+  assert.equal(faReason("something new"), "something new");
 });

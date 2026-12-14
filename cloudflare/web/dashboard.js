@@ -1,3 +1,5 @@
+// coin display name: KuCoin "XBTUSDTM" -> "BTC-USDT" (internal ids unchanged)
+const ds = (x) => { const m = /^([A-Z0-9]+?)USDTM$/.exec(String(x || "")); return m ? `${m[1] === "XBT" ? "BTC" : m[1]}-USDT` : String(x || ""); };
 // ADNANI FUTURES AI dashboard (vanilla JS, no external dependencies). All text goes through textContent.
 const SECTIONS = [
   ["dashboard", "داشبورد", "Dashboard"], ["scanner", "اسکنر زنده بازار", "Live Market Scanner"], ["signals", "سیگنال‌ها", "Signals"],
@@ -40,7 +42,7 @@ function table(cols, rows) {
 const dir = (d) => h("b", { class: d }, d === "LONG" ? "🟢 LONG" : d === "SHORT" ? "🔴 SHORT" : "⚪ " + (d || "NO TRADE"));
 function sigTable(rows) {
   return table([
-    { t: "ID", f: (s) => h("a", { href: "#signals/" + encodeURIComponent(s.id) }, s.id) }, { t: "جهت", f: (s) => dir(s.direction) }, { t: "نماد", f: (s) => `${s.symbol} ${s.timeframe}` },
+    { t: "ID", f: (s) => h("a", { href: "#signals/" + encodeURIComponent(s.id) }, s.id) }, { t: "جهت", f: (s) => dir(s.direction) }, { t: "نماد", f: (s) => `${ds(s.symbol)} ${s.timeframe}` },
     { t: "Entry", num: 1, f: (s) => price(s.entry) }, { t: "SL", num: 1, f: (s) => price(s.stop_loss) }, { t: "TP1", num: 1, f: (s) => price(s.tp1) }, { t: "TP2", num: 1, f: (s) => price(s.tp2) },
     { t: "Score", num: 1, f: (s) => fmt(s.setup_score, 1) }, { t: "Q", f: (s) => s.quality }, { t: "وضعیت", f: (s) => s.status }, { t: "R", num: 1, f: (s) => (s.result_r === null || s.result_r === undefined ? "-" : fmt(s.result_r, 2)) }, { t: "زمان", f: (s) => ts(s.bar_time) },
   ], rows);
@@ -74,7 +76,7 @@ pages.dashboard = async () => {
       kpi("سیگنال‌های فعال", `${o.portfolio.active}/${o.settings.max_concurrent}`), kpi("کل سیگنال‌ها", o.counts.signals), kpi("نتیجه امروز (R)", fmt(o.portfolio.today_r, 2)), kpi("Drawdown (R)", fmt(o.portfolio.drawdown_r, 2)),
       kpi("فیلترهای فعال", `${o.enabled_filters}/${o.total_filters}`), kpi("ارزیابی‌های ثبت‌شده", o.counts.scans)),
     h("h2", {}, "وضعیت جفت‌ها / Pairs"),
-    table([{ t: "نماد", f: (p) => p.symbol }, { t: "TF", f: (p) => p.timeframe }, { t: "آخرین کندل ارزیابی‌شده", f: (p) => ts(p.last_bar) }, { t: "تصمیم", f: (p) => dir(p.last_decision) }, { t: "زمان ارزیابی", f: (p) => iso(p.last_eval_at) }, { t: "خطا", f: (p) => h("span", { class: "err" }, p.last_error || "") }], o.pairs),
+    table([{ t: "نماد", f: (p) => ds(p.symbol) }, { t: "TF", f: (p) => p.timeframe }, { t: "آخرین کندل ارزیابی‌شده", f: (p) => ts(p.last_bar) }, { t: "تصمیم", f: (p) => dir(p.last_decision) }, { t: "زمان ارزیابی", f: (p) => iso(p.last_eval_at) }, { t: "خطا", f: (p) => h("span", { class: "err" }, p.last_error || "") }], o.pairs),
     h("div", { class: "row" }, h("button", { onclick: async (e) => { e.target.disabled = true; try { await post("scan-now", {}); toast("اسکن شروع شد؛ چند ثانیه بعد صفحه اسکنر را ببینید."); } catch (x) { toast(x.message, true); } e.target.disabled = false; } }, "🔎 اسکن فوری همه جفت‌ها")),
     h("h2", {}, "آخرین سیگنال‌ها"), sigTable(o.last_signals)];
 };
@@ -84,11 +86,11 @@ pages.scanner = async () => {
   for (const p of s.pairs) {
     const d = p.scan && p.scan.details;
     out.push(h("div", { class: "card", style: "margin-bottom:10px" },
-      h("div", { class: "row" }, h("b", {}, `${p.symbol} ${p.timeframe}`), dir(p.scan ? p.scan.decision : null), d ? h("span", { class: "pill" }, `Score ${fmt(d.setup_score, 1)} · موافق ${d.agree} · مخالف ${d.oppose} · فعال ${d.active_directional}`) : null, p.scan ? h("span", { class: "muted" }, ts(p.scan.bar_time) + " · " + fmt(p.scan.elapsed_ms, 2) + " ms") : h("span", { class: "muted" }, "هنوز ارزیابی نشده")),
+      h("div", { class: "row" }, h("b", {}, `${ds(p.symbol)} ${p.timeframe}`), dir(p.scan ? p.scan.decision : null), d ? h("span", { class: "pill" }, `Score ${fmt(d.setup_score, 1)} · موافق ${d.agree} · مخالف ${d.oppose} · فعال ${d.active_directional}`) : null, p.scan ? h("span", { class: "muted" }, ts(p.scan.bar_time) + " · " + fmt(p.scan.elapsed_ms, 2) + " ms") : h("span", { class: "muted" }, "هنوز ارزیابی نشده")),
       d ? h("div", {}, d.rejections.length ? h("ul", {}, d.rejections.map((r) => h("li", { class: "reason" }, r))) : null,
         h("details", {}, h("summary", {}, "نتیجه همه فیلترها"), table([{ t: "فیلتر", f: (r) => s.names[r.id] || r.id }, { t: "وضعیت", f: (r) => r.st }, { t: "رأی", f: (r) => (r.v > 0 ? "⬆️" : r.v < 0 ? "⬇️" : "➖") }, { t: "قدرت", num: 1, f: (r) => fmt(r.s, 2) }, { t: "سهم", num: 1, f: (r) => fmt(r.c, 1) }, { t: "دلیل", f: (r) => h("span", { class: "reason" }, r.r + (r.b && r.b.length ? " | blocks: " + r.b.join(",") : "")) }], d.results))) : null));
   }
-  out.push(h("h2", {}, "ارزیابی‌های اخیر"), table([{ t: "#", f: (r) => r.id }, { t: "نماد", f: (r) => `${r.symbol} ${r.timeframe}` }, { t: "کندل", f: (r) => ts(r.bar_time) }, { t: "تصمیم", f: (r) => dir(r.decision) }, { t: "Score", num: 1, f: (r) => fmt(r.score, 1) }, { t: "ms", num: 1, f: (r) => fmt(r.elapsed_ms, 2) }], s.recent));
+  out.push(h("h2", {}, "ارزیابی‌های اخیر"), table([{ t: "#", f: (r) => r.id }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "کندل", f: (r) => ts(r.bar_time) }, { t: "تصمیم", f: (r) => dir(r.decision) }, { t: "Score", num: 1, f: (r) => fmt(r.score, 1) }, { t: "ms", num: 1, f: (r) => fmt(r.elapsed_ms, 2) }], s.recent));
   return out;
 };
 async function signalDetail(id) {
@@ -112,7 +114,7 @@ function paramInput(key, sch, value) {
 function readInputs(root) { const o = {}; root.querySelectorAll("[data-k]").forEach((el) => { o[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; }); return o; }
 pages.filters = async () => {
   const f = await api("filters");
-  const out = [title("مدیریت فیلترها", "Filter Management"), h("p", { class: "muted" }, `تغییرات در D1 ذخیره، پس از ری‌استارت حفظ و در audit ثبت می‌شوند. آخرین ارزیابی: ${f.last_eval ? f.last_eval.symbol + " " + f.last_eval.timeframe + " " + ts(f.last_eval.bar_time) : "-"}`),
+  const out = [title("مدیریت فیلترها", "Filter Management"), h("p", { class: "muted" }, `تغییرات در D1 ذخیره، پس از ری‌استارت حفظ و در audit ثبت می‌شوند. آخرین ارزیابی: ${f.last_eval ? ds(f.last_eval.symbol) + " " + f.last_eval.timeframe + " " + ts(f.last_eval.bar_time) : "-"}`),
     h("div", { class: "row" }, h("button", { class: "danger", onclick: async () => { if (!confirm("همه فیلترها و تنظیمات به پیش‌فرض برگردند؟")) return; try { await post("reset-all", {}); toast("بازنشانی شد"); route(); } catch (e) { toast(e.message, true); } } }, "♻️ بازنشانی همه به پیش‌فرض"))];
   for (const x of f.filters) {
     const card = h("div", { class: "card filter", style: "margin-bottom:10px" });
@@ -145,7 +147,7 @@ pages.risk = async () => {
 
 pages.backtest = async () => {
   const [st, perf] = await Promise.all([api("settings"), api("performance")]);
-  const sym = h("select", {}, st.values.symbols.map((s) => h("option", { value: s }, s)));
+  const sym = h("select", {}, st.values.symbols.map((s) => h("option", { value: s }, ds(s))));
   const tf = h("select", {}, ["15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"].map((t) => h("option", { value: t, selected: t === st.values.timeframes[0] }, t)));
   const days = h("input", { type: "number", min: 30, max: 400, value: 365, class: "ltr", style: "width:90px" });
   const mode = h("select", {}, h("option", { value: "backtest" }, "Backtest (کل دوره)"), h("option", { value: "walkforward" }, "Walk-forward OOS"));
@@ -177,14 +179,14 @@ pages.backtest = async () => {
   return [title("بک‌تست", "Backtesting"),
     h("p", { class: "muted" }, "بک‌تست در مرورگر شما با همان موتور سیگنال (کد یکسان با سرور، تست‌شده با پیاده‌سازی مرجع) روی کندل‌های واقعی و بسته‌شده KuCoin اجرا می‌شود؛ بدون نگاه به آینده، با کارمزد، اسلیپیج و فاندینگ واقعی. فیلترهای Order-flow در بک‌تست NO_DATA هستند چون KuCoin تاریخچه عمومی آن‌ها را ندارد. نتایج تاریخی هستند، نه عملکرد واقعی."),
     h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run), prog, status), result,
-    h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "نماد", f: (r) => `${r.symbol} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
+    h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
 };
 pages.performance = async () => {
   const p = await api("performance");
   return [title("عملکرد", "Performance"), h("p", { class: "muted" }, "فوروارد تست = سیگنال‌های واقعاً صادرشده و بسته‌شده روی بازار زنده (نه بک‌تست). تا قبل از ۳۰ معامله، آمار معنادار نیست و Confidence نمایش داده نمی‌شود."),
     h("h2", {}, "فوروارد تست (همه جفت‌ها)"), metricsCards(p.forward), curve(p.equity_curve),
     h("h2", {}, "به تفکیک جفت"), table([{ t: "جفت", f: ([k]) => k }, { t: "Trades", num: 1, f: ([, m]) => m.total_trades }, { t: "Win", num: 1, f: ([, m]) => pct(m.win_rate) }, { t: "Net R", num: 1, f: ([, m]) => fmt(m.net_r, 2) }, { t: "Exp", num: 1, f: ([, m]) => fmt(m.expectancy_r, 3) }], Object.entries(p.forward_by_pair)),
-    h("h2", {}, "بک‌تست‌ها (تاریخی)"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "جفت", f: (r) => `${r.symbol} ${r.timeframe}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Win", num: 1, f: (r) => pct(r.metrics.win_rate) }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "MaxDD", num: 1, f: (r) => fmt(r.metrics.max_drawdown_r, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).join(" | ")) }], p.runs)];
+    h("h2", {}, "بک‌تست‌ها (تاریخی)"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "جفت", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Win", num: 1, f: (r) => pct(r.metrics.win_rate) }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "MaxDD", num: 1, f: (r) => fmt(r.metrics.max_drawdown_r, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).join(" | ")) }], p.runs)];
 };
 pages.telegram = async () => {
   const t = await api("telegram");
@@ -224,7 +226,7 @@ pages.api = async () => {
 pages.health = async () => {
   const x = await api("health");
   return [title("سلامت سیستم", "System Health"), h("div", { class: "grid" }, kpi("Cron", x.cron.healthy ? "🟢 سالم" : "🔴 تأخیر", x.cron.healthy ? "ok" : "err"), kpi("آخرین اجرا", x.cron.age_s === null ? "-" : x.cron.age_s + " s"), kpi("خطاهای ۲۴ ساعت", x.errors_24h, x.errors_24h ? "warn" : "ok"), kpi("CPU موتور (میانگین/بیشینه)", `${fmt(x.engine_cpu_ms.avg_ms, 2)} / ${fmt(x.engine_cpu_ms.max_ms, 2)} ms`)),
-    h("p", { class: "muted" }, x.plan), x.pair_errors.length ? table([{ t: "جفت", f: (p) => `${p.symbol} ${p.timeframe}` }, { t: "خطا", f: (p) => h("span", { class: "err" }, p.last_error) }], x.pair_errors) : h("p", { class: "ok" }, "هیچ جفتی خطای داده ندارد."),
+    h("p", { class: "muted" }, x.plan), x.pair_errors.length ? table([{ t: "جفت", f: (p) => `${ds(p.symbol)} ${p.timeframe}` }, { t: "خطا", f: (p) => h("span", { class: "err" }, p.last_error) }], x.pair_errors) : h("p", { class: "ok" }, "هیچ جفتی خطای داده ندارد."),
     h("h2", {}, "آخرین اجرای cron"), h("pre", {}, JSON.stringify(x.cron.last, null, 2))];
 };
 

@@ -18,7 +18,7 @@ from .filters.base import coerce
 
 GLOBAL_SCHEMA: dict[str, dict] = {
     # scanner
-    "symbols": {"type": "list", "default": ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM"], "help": "KuCoin USDT-M symbols"},
+    "symbols": {"type": "list", "default": ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM"], "help": "KuCoin USDT-M symbols"},
     "timeframes": {"type": "list", "default": ["1h", "4h"], "help": "Scan timeframes"},
     "paused": {"type": "bool", "default": False, "help": "Pause market scanning"},
     "scan_interval_sec": {"type": "int", "default": 60, "min": 15, "max": 3600},

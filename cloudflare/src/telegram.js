@@ -4,8 +4,12 @@ import { REGISTRY, validateParams } from "./filters.js";
 import { GLOBAL_SCHEMA } from "./settings.js";
 import * as store from "./store.js";
 import { activeSignals, getSignal, scanAll, pairs, portfolio, rowOut } from "./service.js";
-import { signalCard, signalUpdateCard, signalBrief, detailButton, fmtPrice, tsUtc, DECISION_FA, STATUS_FA } from "./format.js";
+import { signalCard, signalUpdateCard, signalBrief, detailButton, liveButton, signalMarkup, isOpen, liveCard, liveMarkup, fmtPrice, tsUtc, DECISION_FA, STATUS_FA, faReason, registerFilterNames } from "./format.js";
 import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
+import { displaySymbol, coinName, parseSymbolInput } from "./symbols.js";
+import { userHelp, adminHelp } from "./help.js";
+import { liveView } from "./service.js";
+registerFilterNames(REGISTRY);
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
 import { createLoginLink } from "./auth.js";
@@ -95,45 +99,47 @@ async function statusText(env) {
   const pf = await portfolio(db);
   const enabled = Object.values(snap.filters).filter((f) => f.enabled).length;
   const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
+  const icon = (p) => (!p ? "⏳" : p.last_error ? "⚠️" : p.last_decision === "LONG" ? "🟢" : p.last_decision === "SHORT" ? "🔴" : "⚪");
   const lines = [
-    "📡 وضعیت ADNANI FUTURES AI / System status",
-    `اسکنر: ${s.paused ? "⏸ متوقف (paused)" : "▶️ فعال (running)"} | cron: ${age === null ? "هنوز اجرا نشده" : age < 150 ? `🟢 ${age}s پیش` : `🔴 ${age}s پیش`}`,
-    `صرافی: KuCoin USDT-M Futures (public data only) | حالت: research signals only`,
-    `نمادها: ${s.symbols.join(", ")} | تایم‌فریم‌ها: ${s.timeframes.join(", ")}`,
-    `فیلترهای فعال: ${enabled}/${Object.keys(REGISTRY).length} | سیگنال فعال: ${pf.active}/${s.max_concurrent}`,
-    `نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت سرمایه: ${fixed(pf.drawdown_r, 2)}R | خطاهای ۱ ساعت اخیر: ${errs.n}`,
-    "", "آخرین ارزیابی‌ها (کندل بسته‌شده):",
+    "📡 وضعیت رصد | System status",
+    "━━━━━━━━━━━━━━",
+    `اسکنر: ${s.paused ? "⏸ متوقف" : "▶️ فعال"} | آخرین اجرای خودکار: ${age === null ? "هنوز اجرا نشده" : age < 150 ? `🟢 ${age} ثانیه پیش` : `🔴 ${age} ثانیه پیش`}`,
+    `صرافی: KuCoin USDT-M Futures (فقط داده عمومی) | فقط سیگنال پژوهشی`,
+    `ارزها: ${s.symbols.length} | تایم‌فریم‌ها: ${s.timeframes.map((t) => t.toUpperCase()).join("، ")} | فیلترهای فعال: ${enabled}/${Object.keys(REGISTRY).length}`,
+    `سیگنال فعال: ${pf.active}/${s.max_concurrent} | نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت: ${fixed(pf.drawdown_r, 2)}R | خطای ۱ ساعت اخیر: ${errs.n}`,
+    "━━━━━━━━━━━━━━",
+    "آخرین تصمیم روی کندل بسته‌شده:",
   ];
-  for (const [sym, tf] of pairs(s)) {
-    const p = st.find((x) => x.symbol === sym && x.timeframe === tf);
-    lines.push(`• ${sym} ${tf}: ${p ? (p.last_error ? "⚠️ خطای داده" : DECISION_FA[p.last_decision] || p.last_decision || "-") + (p.last_bar ? " @ " + tsUtc(p.last_bar + 0) : "") : "در انتظار اولین کندل"}`);
+  for (const sym of s.symbols) {
+    const cells = s.timeframes.map((tf) => { const p = st.find((x) => x.symbol === sym && x.timeframe === tf); return `${tf.toUpperCase()} ${icon(p)}${p && !p.last_error && p.last_decision && p.last_decision !== "NO_TRADE" ? " " + p.last_decision : ""}`; });
+    lines.push(`• ${displaySymbol(sym)}:  ${cells.join("  |  ")}`);
   }
+  lines.push("", "🟢 LONG  🔴 SHORT  ⚪ NO TRADE  ⚠️ خطای داده (تلاش مجدد خودکار)  ⏳ در صف ارزیابی");
   return lines.join("\n");
 }
 
 async function watchlistText(env) {
-  const db = env.DB, s = (await store.snapshot(db)).settings, lines = ["🎯 آخرین تصمیم موتور برای هر نماد / Live scanner"];
+  const db = env.DB, s = (await store.snapshot(db)).settings, lines = ["🎯 فهرست پایش | Watchlist", "━━━━━━━━━━━━━━"];
   for (const [sym, tf] of pairs(s)) {
     const r = await db.prepare("SELECT decision,score,details,bar_time FROM af_scan_log WHERE symbol=? AND timeframe=? ORDER BY id DESC LIMIT 1").bind(sym, tf).first();
-    if (!r) { lines.push(`\n${sym} ${tf}: هنوز ارزیابی نشده`); continue; }
+    if (!r) { lines.push(`⏳ ${displaySymbol(sym)} ${tf.toUpperCase()}: هنوز ارزیابی نشده`); continue; }
     const d = JSON.parse(r.details);
-    lines.push(`\n${sym} ${tf.toUpperCase()} — ${DECISION_FA[r.decision] || r.decision} | score ${fixed(r.score || 0, 1)} | ${tsUtc(r.bar_time)}`);
-    if (d.decision !== "NO_TRADE" || r.decision !== "NO_TRADE") lines.push(`  جهت: ${d.decision} (${d.agree} موافق / ${d.oppose} مخالف)`);
-    for (const x of (d.rejections || []).slice(0, 3)) lines.push(`  ✖ ${x}`);
+    const why = r.decision === "NO_TRADE" ? (d.rejections || [])[0] : null;
+    lines.push(`${DECISION_FA[r.decision] || r.decision} | ${displaySymbol(sym)} ${tf.toUpperCase()} | امتیاز ${fixed(r.score || 0, 1)} | موافق ${d.agree ?? "-"} / مخالف ${d.oppose ?? "-"}${why ? `\n   ↳ ${faReason(why).slice(0, 110)}` : ""}`);
   }
-  lines.push("\nNO TRADE یعنی شرایط کافی نیست؛ این خود یک خروجی معتبر است.");
+  lines.push("━━━━━━━━━━━━━━", "NO TRADE یعنی شرایط کافی نیست؛ این خود یک خروجی معتبر است.");
   return lines.join("\n");
 }
 
 function briefList(title, rows, footer = "") {
   const shown = rows.slice(0, 8);
   const html = `<b>${title}</b> (${shown.length}${rows.length > shown.length ? " از " + rows.length : ""})\n━━━━━━━━━━━━━━\n` + shown.map(signalBrief).join("\n\n") + (footer ? `\n━━━━━━━━━━━━━━\n${footer}` : "");
-  return { html, markup: { inline_keyboard: shown.map((x) => [detailButton(x)]) } };
+  return { html, markup: { inline_keyboard: shown.map((x) => (isOpen(x) ? [detailButton(x), liveButton(x)] : [detailButton(x)])) } };
 }
 async function signalsText(env, onlyActive = false, limit = 8) {
   const rows = onlyActive ? await activeSignals(env.DB) : (await env.DB.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ?").bind(limit).all()).results.map(rowOut);
   if (!rows.length) return onlyActive ? "📌 در حال حاضر سیگنال فعالی وجود ندارد.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد؛ NO TRADE هم یک خروجی معتبر است." : "📊 هنوز سیگنالی صادر نشده.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
-  return briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
+  return briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, onlyActive ? "🔎 جزئیات = کارت کامل سیگنال | 📡 رصد لحظه‌ای = قیمت و سود/زیان همین لحظه" : "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
 }
 async function performanceText(env) {
   const db = env.DB;
@@ -147,7 +153,7 @@ async function performanceText(env) {
   if (!runs.length) lines.push("  هنوز بک‌تستی ثبت نشده (از داشبورد بخش Backtesting اجرا کنید).");
   for (const r of runs) {
     const x = JSON.parse(r.metrics), e = JSON.parse(r.extra || "{}");
-    lines.push(`  ${r.kind === "walkforward" ? "WF-OOS" : "BT"} ${r.symbol} ${r.timeframe}: ${x.total_trades} trades, net ${fixed(x.net_r, 2)}R, PF ${x.profit_factor ?? "-"}${(e.flags || []).length ? " ⚠️ " + e.flags.map((f) => f.split(":")[0]).join(",") : ""}`);
+    lines.push(`  ${r.kind === "walkforward" ? "WF-OOS" : "BT"} ${displaySymbol(r.symbol)} ${r.timeframe}: ${x.total_trades} trades, net ${fixed(x.net_r, 2)}R, PF ${x.profit_factor ?? "-"}${(e.flags || []).length ? " ⚠️ " + e.flags.map((f) => f.split(":")[0]).join(",") : ""}`);
   }
   lines.push("", "هیچ نتیجه گذشته‌ای تضمین نتیجه آینده نیست. No past result guarantees future returns.");
   return lines.join("\n");
@@ -185,7 +191,7 @@ async function filterText(env, id) {
   for (const [k, s] of Object.entries(sch)) lines.push(`• ${k} = ${JSON.stringify(x.params[k])} (${s.type}${s.min !== undefined ? ` ${s.min}..${s.max}` : ""}${s.choices ? " " + s.choices.join("/") : ""})${s.help ? " – " + s.help : ""}`);
   if (last) {
     const r = JSON.parse(last.details).results.find((q) => q.id === id);
-    if (r) lines.push("", `آخرین ارزیابی (${last.symbol} ${last.timeframe} ${tsUtc(last.bar_time)}):`, `${r.st} | رأی ${r.v} | قدرت ${r.s} | سهم ${r.c} | ${r.r}${r.b && r.b.length ? " | مسدود: " + r.b.join(",") : ""}`);
+    if (r) lines.push("", `آخرین ارزیابی (${displaySymbol(last.symbol)} ${last.timeframe} ${tsUtc(last.bar_time)}):`, `${r.st} | رأی ${r.v} | قدرت ${r.s} | سهم ${r.c} | ${r.r}${r.b && r.b.length ? " | مسدود: " + r.b.join(",") : ""}`);
   }
   lines.push("", `تغییر: /set ${id} param value | /enable ${id} | /disable ${id} | /reset ${id}`);
   return lines.join("\n");
@@ -205,7 +211,7 @@ async function signalDetail(env, args) {
   if (!s) return "سیگنال پیدا نشد.";
   const ev = (await db.prepare("SELECT event,created_at FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
   const st = `\n\nوضعیت | Status: <b>${STATUS_TXT(s.status)}</b>${s.result_r !== null && s.result_r !== undefined ? ` | نتیجه ${fixed(s.result_r, 2)}R` : ""}\nرویدادها: ${ev.map((e) => `${e.event} ${e.created_at.slice(5, 16).replace("T", " ")}`).join(" → ") || "-"}`;
-  return { html: signalCard(s) + st };
+  return { html: signalCard(s) + st, markup: signalMarkup(s) };
 }
 
 // ------------------------------------------------------------------ admin actions
@@ -231,13 +237,16 @@ async function doAdmin(env, cmd, args, actor) {
       await store.resetFilter(db, args[0], actor); return `♻️ ${args[0]} به پیش‌فرض برگشت.`;
     }
     case "symbols": case "timeframes": {
-      if (args[0] === "set" && args.length > 1) return `✅ ${cmd} = ${(await store.setSetting(db, cmd, args.slice(1).join(","), actor)).join(", ")}`;
+      const show = (v) => (cmd === "symbols" ? v.map(displaySymbol) : v.map((t) => t.toUpperCase())).join("، ");
+      const label = cmd === "symbols" ? "ارزها" : "تایم‌فریم‌ها";
+      if (args[0] === "set" && args.length > 1) { const v = await store.setSetting(db, cmd, args.slice(1).join(","), actor); return `✅ ${label} (${v.length}): ${show(v)}`; }
       const s = (await store.snapshot(db)).settings;
       if ((args[0] === "add" || args[0] === "remove") && args.length > 1) {
-        const cur = new Set(s[cmd]); for (const x of args.slice(1)) (args[0] === "add" ? cur.add(cmd === "symbols" ? x.toUpperCase() : x) : cur.delete(cmd === "symbols" ? x.toUpperCase() : x));
-        return `✅ ${cmd} = ${(await store.setSetting(db, cmd, [...cur].join(","), actor)).join(", ")}`;
+        const norm = (x) => (cmd === "symbols" ? parseSymbolInput(x) : x.toLowerCase());
+        const cur = new Set(s[cmd]); for (const x of args.slice(1)) (args[0] === "add" ? cur.add(norm(x)) : cur.delete(norm(x)));
+        const v = await store.setSetting(db, cmd, [...cur].join(","), actor); return `✅ ${label} (${v.length}): ${show(v)}`;
       }
-      return `${cmd}: ${s[cmd].join(", ")}\nتغییر: /${cmd} set ...  |  /${cmd} add X  |  /${cmd} remove X`;
+      return `${label} (${s[cmd].length}): ${show(s[cmd])}\nتغییر: /${cmd} set ...  |  /${cmd} add X  |  /${cmd} remove X${cmd === "symbols" ? "\nمثال: /symbols add AVAX   یا   /symbols remove DOGE" : ""}`;
     }
     case "pause": case "resume": await store.setSetting(db, "paused", cmd === "pause", actor); return cmd === "pause" ? "⏸ صدور سیگنال جدید متوقف شد (پیگیری سیگنال‌های فعال ادامه دارد)." : "▶️ اسکن و صدور سیگنال ادامه یافت.";
     case "errors": {
@@ -282,12 +291,34 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data.startsWith("af:l:") || data.startsWith("af:r:")) {
+      const ok = (await isAdmin(env, uid)) || (await userFeatures(env, uid)).has("signals");
+      if (!ok) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت در طرح شما فعال نیست." }); return true; }
+      if (!(await store.rateLimit(db, `live:${uid}`, 20, 60000))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "چند ثانیه صبر کنید و دوباره بزنید." }); return true; }
+      const id = data.slice(5), chatId = String(q.message.chat.id);
+      let html, mk;
+      try {
+        const v = await liveView(db, id);
+        if (!v) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "سیگنال پیدا نشد." }); return true; }
+        html = liveCard(v); mk = liveMarkup(v.signal, v.closed);
+      } catch (e) {
+        await store.log(db, "WARN", "live", `${id}: ${e.message}`);
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "KuCoin موقتاً پاسخ نداد؛ چند ثانیه بعد دوباره بزنید.", show_alert: false }).catch(() => {});
+        return true;
+      }
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "✅ به‌روز شد" }).catch(() => {});
+      if (data.startsWith("af:r:")) {
+        try { await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: html, parse_mode: "HTML", reply_markup: mk, disable_web_page_preview: true }); }
+        catch (e) { if (!/not modified/.test(e.message)) await send(env, chatId, html, mk, { parse_mode: "HTML" }); }
+      } else await send(env, chatId, html, mk, { parse_mode: "HTML" });
+      return true;
+    }
     if (data.startsWith("af:s:")) {
       const ok = (await isAdmin(env, uid)) || (await userFeatures(env, uid)).has("signals");
       if (!ok) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت در طرح شما فعال نیست." }); return true; }
       await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "" }).catch(() => {});
       const d = await signalDetail(env, [data.slice(5)]);
-      if (d && d.html) await send(env, String(q.message.chat.id), d.html, undefined, { parse_mode: "HTML" }); else await send(env, String(q.message.chat.id), String(d));
+      if (d && d.html) await send(env, String(q.message.chat.id), d.html, d.markup, { parse_mode: "HTML" }); else await send(env, String(q.message.chat.id), String(d));
       return true;
     }
     if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر" }); return true; }
@@ -321,7 +352,7 @@ export async function handleUpdate(update, env, ctx) {
   try {
     let out;
     switch (cmd) {
-      case "help": out = HELP_TEXT; break;
+      case "help": { const st = (await store.snapshot(db)).settings; out = { html: admin ? adminHelp(st) : userHelp(st, (await userFeatures(env, uid)).size > 0) }; break; }
       case "status": out = await statusText(env); break;
       case "watchlist": out = await watchlistText(env); break;
       case "signals": out = await signalsText(env, false); break;
@@ -331,16 +362,11 @@ export async function handleUpdate(update, env, ctx) {
       case "signal": out = await signalDetail(env, args); break;
       case "scan": {
         if (!(await store.rateLimit(db, `scan:${uid}`, admin ? 6 : 2, 600000))) { out = "اسکن دستی محدود است؛ چند دقیقه بعد دوباره تلاش کنید."; break; }
-        await send(env, chat, "🔎 اسکن همه نمادها روی آخرین کندل بسته‌شده شروع شد...", kb);
+        await send(env, chat, "🔎 اسکن همه ارزها روی آخرین کندل بسته‌شده شروع شد...", kb);
         ctx.waitUntil((async () => {
           try {
             const res = await scanAll(env, { notify: (k, s) => deliver(env, k, s), source: `manual:${uid}` });
-            const lines = ["🔎 نتیجه اسکن / Scan result"];
-            for (const r of res) {
-              if (r.error) { lines.push(`⚠️ ${r.symbol} ${r.timeframe}: خطای داده (${r.error.slice(0, 80)})`); continue; }
-              const d = r.decision;
-              lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(d.setup_score, 1)}${r.signal ? "" : " | " + (d.rejections[0] || "-")}`);
-            }
+            const lines = scanSummary(res);
             await send(env, chat, lines.join("\n"));
           } catch (e) { await store.log(db, "ERROR", "scan", e.message); await send(env, chat, "اسکن به دلیل خطای موقت کامل نشد؛ دوباره تلاش کنید.").catch(() => {}); }
         })());
@@ -359,18 +385,42 @@ export async function handleUpdate(update, env, ctx) {
   return true;
 }
 
+export function scanSummary(res) {
+  const lines = ["🔎 نتیجه اسکن | Scan result", "━━━━━━━━━━━━━━"];
+  const by = new Map();
+  for (const r of res) { if (!by.has(r.symbol)) by.set(r.symbol, []); by.get(r.symbol).push(r); }
+  let pend = 0;
+  for (const [sym, rs] of by) {
+    const cells = rs.map((r) => {
+      const tf = String(r.timeframe).toUpperCase();
+      if (r.error) return `${tf} ⚠️`;
+      if (r.pending) { pend++; return `${tf} ⏳`; }
+      if (r.signal) return `${tf} ${r.signal.direction === "LONG" ? "🟢 LONG" : "🔴 SHORT"} ✅`;
+      return `${tf} ⚪ ${fixed(r.decision.setup_score || 0, 0)}`;
+    });
+    lines.push(`• ${displaySymbol(sym)}:  ${cells.join("  |  ")}`);
+  }
+  const sigs = res.filter((r) => r.signal);
+  lines.push("━━━━━━━━━━━━━━", sigs.length ? `✅ سیگنال روی آخرین کندل: ${sigs.map((r) => `${displaySymbol(r.symbol)} ${r.timeframe.toUpperCase()}`).join("، ")} (کارت کامل در «📌 سیگنال‌های فعال»)` : "در آخرین کندل بسته‌شده هیچ ارزی شرایط ورود را نداشت (NO TRADE).");
+  lines.push("عدد کنار ⚪ امتیاز ستاپ است (۰ تا ۱۰۰).");
+  if (pend) lines.push(`⏳ ${pend} جفت در صف ارزیابی خودکار است (هر دقیقه ۴ جفت) و نتیجه‌اش چند دقیقه دیگر آماده می‌شود.`);
+  if (res.some((r) => r.error)) lines.push("⚠️ خطای داده: KuCoin موقتاً پاسخ نداد؛ دقیقه بعد خودکار دوباره تلاش می‌شود.");
+  return lines;
+}
+
 let SUBS = null;
 export const setSubscriberNotifier = (f) => { SUBS = f; };
 /** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
 export async function deliver(env, kind, s, notifySubscribers = null) {
   const text = kind === "signal" ? signalCard(s) : signalUpdateCard(s);
-  for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, { parse_mode: "HTML" }); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
+  const opts = { parse_mode: "HTML", ...(isOpen(s) ? { reply_markup: signalMarkup(s) } : {}) };
+  for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
   const st = (await store.snapshot(env.DB)).settings;
   const ns = notifySubscribers || SUBS;
-  if (st.notify_subscribers && ns) { try { await ns(env, text); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
+  if (st.notify_subscribers && ns) { try { await ns(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
 }
 
-export const KB_VERSION = "2";
+export const KB_VERSION = "3";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -380,8 +430,8 @@ export async function announceUiUpgrade(env) {
   const last = (await activeSignals(db))[0] || null;
   for (const chat of await adminChats(env)) {
     try {
-      await send(env, chat, "✨ پنل ربات به‌روزرسانی شد\nدکمه‌های جدید: 📊 سیگنال‌ها، 📌 سیگنال‌های فعال، 📈 عملکرد، 🎛 فیلترها، ⚙️ تنظیمات، 🖥 داشبورد، 🧪 بک‌تست، ⏸ توقف / ▶️ ادامه اسکن، ⚠️ خطاها.\nکاربران عادی منوی جدید را با اولین پیام بعدی (یا /start) دریافت می‌کنند.", adminKeyboard());
-      if (last) await send(env, chat, "👇 نمایش جدید سیگنال (همان سیگنال فعال فعلی):\n\n" + signalCard(last), undefined, { parse_mode: "HTML" });
+      await send(env, chat, `✨ ربات به‌روزرسانی شد\n• تعداد ارزها: ${(await store.snapshot(db)).settings.symbols.length} ارز (${(await store.snapshot(db)).settings.symbols.map(coinName).join("، ")})\n• نام ارزها به شکل BTC-USDT نمایش داده می‌شود\n• دکمه «📡 رصد لحظه‌ای» زیر هر سیگنال فعال: هر بار بزنید، همان لحظه قیمت و سود/زیان را می‌بینید\n• «🆘 راهنما» حالا راهنمای کامل استفاده از ربات و راه ارتباط با مدیریت است`, adminKeyboard());
+      if (last) await send(env, chat, "👇 سیگنال فعال فعلی با دکمه رصد لحظه‌ای:\n\n" + signalCard(last), signalMarkup(last), { parse_mode: "HTML" });
     } catch (e) { await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`); }
   }
   return true;

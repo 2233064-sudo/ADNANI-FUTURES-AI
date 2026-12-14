@@ -61,6 +61,8 @@ export class KuCoin {
     }
     return [...out.entries()].sort((a, b) => a[0] - b[0]);
   }
+  ticker(symbol) { return this.get("/api/v1/ticker", { symbol }, 2); }
+  markPrice(symbol) { return this.get(`/api/v1/mark-price/${encodeURIComponent(symbol)}/current`, {}, 1); }
   async recentTrades(symbol) { return (await this.get("/api/v1/trade/history", { symbol })) || []; }
   async klines(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 50 } = {}) {
     const gran = TIMEFRAMES[tf], step = tfMs(tf);

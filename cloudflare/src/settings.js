@@ -1,9 +1,10 @@
+import { parseSymbolInput } from "./symbols.js";
 // Port of adnani/settings_store.py GLOBAL_SCHEMA + validation (storage lives in store.js / D1).
 import { coerce, REGISTRY } from "./filters.js";
 import { TIMEFRAMES } from "./kucoin.js";
 
 export const GLOBAL_SCHEMA = {
-  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
+  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
   timeframes: { type: "list", default: ["1h", "4h"], help: "Scan timeframes", group: "scanner" },
   paused: { type: "bool", default: false, help: "Pause market scanning", group: "scanner" },
   history_bars: { type: "int", default: 400, min: 150, max: 600, help: "Closed candles loaded per evaluation", group: "scanner" },
@@ -30,13 +31,14 @@ export const GLOBAL_SCHEMA = {
   max_leverage: { type: "float", default: 10.0, min: 1, max: 125, help: "Cap notional at equity*leverage", group: "risk" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
-export const MAX_SYMBOLS = 6, MAX_PAIRS = 12;
+// Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
+export const MAX_SYMBOLS = 15, MAX_PAIRS = 30;
 
 export function validateSetting(key, value, current = null) {
   if (!(key in GLOBAL_SCHEMA)) throw new Error(`unknown setting '${key}'`);
   let v = coerce(GLOBAL_SCHEMA[key], value, key);
   if (key === "symbols") {
-    v = [...new Set(v.map((x) => x.toUpperCase()))];
+    v = [...new Set(v.map((x) => parseSymbolInput(x)))];
     for (const x of v) if (!/^[A-Z0-9]{2,26}USDTM$/.test(x)) throw new Error(`invalid USDT-M symbol: ${x}`);
     if (!v.length) throw new Error("at least one symbol is required");
     if (v.length > MAX_SYMBOLS) throw new Error(`at most ${MAX_SYMBOLS} symbols (Cloudflare Free plan limits)`);
