@@ -40,3 +40,10 @@ See README and docs/VALIDATION.md. Most important: with default settings the bac
 - New "📡 رصد لحظه‌ای" button on active signals: on each press fetches KuCoin ticker, mark price and current klines (incl. forming candle) and shows price, distance to SL/TP, MFE/MAE and floating R. The floating R is **before costs and provisional**; official outcomes are still recorded only on closed candles.
 - Help (user/admin) replaced with a usage guide ending in the management WhatsApp contact. NO-TRADE reasons are shown in Persian (stored audit text unchanged).
 - Verified: 18/18 node tests, 236 passed / 1 skipped pytest, local E2E harness, production /health healthy, new coins evaluated.
+
+## 2026-12-14 — Bot visual identity
+
+- New brand assets in `cloudflare/brand/`: emblem (AI-generated, text-free "A" built from a green and a red candle, gold up-arrow, cyan monitoring arcs), 640×640 profile photo, 1280×720 welcome banner (lettering rendered in code with Vazirmatn/Inter, source in `banner.source.html`).
+- `src/brand.js`: one-time (`brand:version`) setMyName, setMyDescription / setMyShortDescription (fa + en), setMyCommands (fa, en, admin chat scope) and setMyProfilePhoto (Bot API 9.4+). Images are embedded at build time (`brand.gen.js`, git-ignored) and the banner `file_id` is cached in `af_kv`.
+- `/start` now sends the banner plus a structured HTML welcome (`src/welcome.js`). Outdated claims (15-minute timeframe, WATCH output, 24h volume ranking) were removed so the text matches what the engine actually does.
+- Production verified: all 10 branding steps returned ok (af_logs id 11). Tests: 21/21 node, 236 passed / 1 skipped pytest.

@@ -3,3 +3,4 @@ dist/
 src/assets.gen.js
 .dev.vars
 .wrangler/
+src/brand.gen.js

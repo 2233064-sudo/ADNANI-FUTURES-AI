@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:V;src:url(Vazirmatn-Regular.ttf);font-weight:400}
+@font-face{font-family:V;src:url(Vazirmatn-Medium.ttf);font-weight:500}
+@font-face{font-family:V;src:url(Vazirmatn-Bold.ttf);font-weight:700}
+@font-face{font-family:V;src:url(Vazirmatn-Black.ttf);font-weight:900}
+@font-face{font-family:I;src:url(Inter-SemiBold.ttf);font-weight:600}
+@font-face{font-family:I;src:url(Inter-ExtraBold.ttf);font-weight:800}
+*{margin:0;box-sizing:border-box}
+body{width:1280px;height:720px;overflow:hidden;background:#070D1A;font-family:V,I}
+.wrap{position:relative;width:1280px;height:720px;background:
+ radial-gradient(620px 520px at 300px 360px,rgba(32,214,230,.13),transparent 70%),
+ radial-gradient(700px 500px at 1100px 80px,rgba(245,185,66,.07),transparent 70%),
+ linear-gradient(135deg,#0B1424 0%,#070D1A 60%,#050913 100%)}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:64px 64px;mask-image:linear-gradient(90deg,transparent,#000 30%,#000 70%,transparent)}
+.candles{position:absolute;left:560px;right:40px;bottom:70px;height:170px;display:flex;align-items:flex-end;gap:14px;opacity:.16}
+.c{width:14px;border-radius:2px;position:relative}
+.c:before{content:"";position:absolute;left:6px;width:2px;top:-14px;bottom:-14px;background:inherit}
+.g{background:#16C784}.r{background:#EA3943}
+.emb{position:absolute;left:70px;top:110px;width:500px;height:500px;border-radius:50%;
+ -webkit-mask-image:radial-gradient(circle,#000 60%,transparent 71%)}
+.txt{position:absolute;right:80px;top:120px;width:620px;direction:rtl;text-align:right}
+.en{font-family:I;font-weight:800;font-size:58px;letter-spacing:1px;direction:ltr;text-align:right;
+ background:linear-gradient(90deg,#FFFFFF,#F5D27A);-webkit-background-clip:text;color:transparent;line-height:1.05}
+.en span{color:#20D6E6;-webkit-text-fill-color:#20D6E6}
+.fa{margin-top:18px;font-weight:900;font-size:44px;color:#EAF2FF;line-height:1.35}
+.sub{margin-top:10px;font-weight:500;font-size:24px;color:#9FB0C8;line-height:1.6}
+.chips{margin-top:30px;display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-start}
+.chip{font-weight:700;font-size:21px;padding:9px 18px;border-radius:999px;border:1.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#DDE7F5}
+.chip b{font-family:I;font-weight:600}
+.chip.g1{border-color:rgba(22,199,132,.55);color:#5BE3AE}
+.chip.r1{border-color:rgba(234,57,67,.55);color:#FF8088}
+.chip.c1{border-color:rgba(32,214,230,.55);color:#7FEAF3}
+.foot{position:absolute;left:0;right:0;bottom:0;height:58px;background:rgba(0,0,0,.35);border-top:1px solid rgba(255,255,255,.08);direction:rtl;display:flex;align-items:center;justify-content:center;gap:28px;font-weight:500;font-size:19px;color:#8FA1BA}
+.dot{width:6px;height:6px;border-radius:50%;background:#F5B942}
+</style></head><body><div class="wrap"><div class="grid"></div>
+<div class="candles" id="cd"></div>
+<img class="emb" src="e.png">
+<div class="txt">
+ <div class="en">ADNANI <span>FUTURES</span> AI</div>
+ <div class="fa">دستیار پژوهشی سیگنال فیوچرز</div>
+ <div class="sub">تحلیل چندفیلتری با داده رسمی KuCoin · ریسک حداکثر ۱٪</div>
+ <div class="chips">
+  <div class="chip g1">🟢 LONG ⬆️</div><div class="chip r1">🔴 SHORT ⬇️</div>
+  <div class="chip c1">📡 رصد لحظه‌ای</div>
+  <div class="chip"><b>KuCoin USDT-M</b></div><div class="chip">۱۲ ارز · <b>1H / 4H</b></div>
+ </div>
+</div>
+<div class="foot"><span>فقط سیگنال پژوهشی</span><i class="dot"></i><span>بدون معامله خودکار</span><i class="dot"></i><span>بدون تضمین سود</span></div>
+</div>
+<script>
+const h=[60,82,70,104,92,120,98,76,110,132,118,146,128,104,90,72,96,84,66,58,74,62];
+const cd=document.getElementById('cd');h.forEach((v,i)=>{const d=document.createElement('div');d.className='c '+(i<12?'g':'r');d.style.height=v+'px';cd.appendChild(d)});
+</script></body></html>
