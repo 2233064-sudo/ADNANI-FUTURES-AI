@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "description": "ADNANI Futures AI - Cloudflare Worker (KuCoin USDT-M research signals, no trading)",
-  "scripts": { "test": "node --test test/" }
+  "scripts": { "test": "node --test test/*.test.js" }
 }

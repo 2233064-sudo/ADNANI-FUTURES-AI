@@ -25,3 +25,9 @@ See README and docs/VALIDATION.md. Most important: with default settings the bac
 - Parity: 360 bar-by-bar evaluations on a real XBTUSDTM fixture, 0 mismatches vs Python; backtest (14 trades) and 3-fold walk-forward identical.
 - Bugs found during deployment testing and fixed: (1) `fetch` stored as an object property threw "Illegal invocation" in workerd; (2) `Referrer-Policy: no-referrer` made browsers send `Origin: null` on the login form → changed to `same-origin`; (3) KuCoin HTTP 429 from shared Cloudflare egress IPs → retry with server reset hints, pacing in the browser backtester.
 - First live verification: cron heartbeat healthy, all 6 pairs evaluated on closed candles, first research signal issued (XBTUSDTM 1h SHORT) and delivered to the admin; 1-year in-browser backtest XBTUSDTM 1h (9,061 candles, 0 gaps): 186 trades, win 44.6 %, net −7.83 R, PF 0.91 → **no validated edge** with defaults.
+
+### Update – Telegram UI (signal card + keyboard)
+- Signal messages are now a compact bilingual HTML card (`signalCard` in `cloudflare/src/format.js`): header `🟢 LONG ⬆️` / `🔴 SHORT ⬇️`, copyable `<code>` levels with % distance, R:R and net R:R after costs, score + quality, statistical confidence (shows "Not validated" until ≥30 samples), position size at ≤1% risk, top agreeing filters with Persian names, opposing filters, Tehran + UTC bar-close time. All dynamic values are HTML-escaped.
+- New persistent reply keyboard (`cloudflare/src/keyboards.js`) shared by the engine router and the membership UI: signals, active signals, performance, filters, settings, dashboard, backtest, pause/resume, errors (admin); feature-gated buttons for subscribers. Old button texts still route correctly.
+- Admins receive the new keyboard and a preview of the active signal once after deploy (`announceUiUpgrade`, versioned in `af_kv`).
+- Tests: `cloudflare/test/telegram_ui.test.js`; `npm test` now uses `node --test test/*.test.js` (directory form fails on Node 22).

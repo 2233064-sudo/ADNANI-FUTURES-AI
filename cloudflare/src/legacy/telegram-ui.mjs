@@ -1,23 +1,6 @@
-const MAIN = {
-  keyboard: [
-    [{ text: "👤 اشتراک من" }, { text: "💎 طرح‌ها" }],
-    [{ text: "🆘 راهنما" }]
-  ],
-  resize_keyboard: true,
-  is_persistent: true
-};
-const ADMIN = {
-  keyboard: [
-    [{ text: "📡 وضعیت رصد" }, { text: "🔎 اسکن اکنون" }],
-    [{ text: "🎯 فهرست پایش" }, { text: "🕘 تاریخچه" }],
-    [{ text: "📊 بررسی سیگنال‌ها" }],
-    [{ text: "👥 کاربران" }, { text: "🛂 درخواست‌ها" }],
-    [{ text: "💎 تعرفه‌ها" }, { text: "📣 ارسال پیام" }],
-    [{ text: "🆘 راهنما" }]
-  ],
-  resize_keyboard: true,
-  is_persistent: true
-};
+import { MAIN_KB, adminKeyboard, userKeyboard as newUserKeyboard } from "../keyboards.js";
+const MAIN = MAIN_KB;
+const ADMIN = adminKeyboard();
 const now = () => new Date().toISOString();
 function formatPrice(value,currency) {
   const amount=currency==="IRR"?Number(value):Number(value)/100;
@@ -25,10 +8,10 @@ function formatPrice(value,currency) {
 }
 const adminSet = env => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map(x => x.trim()).filter(Boolean));
 const isAdmin = async (env, id) => adminSet(env).has(String(id)) || Boolean(await env.DB.prepare("SELECT 1 FROM bot_admins WHERE telegram_user_id=?").bind(String(id)).first());
-async function send(env, chat, text, markup) {
+async function send(env, chat, text, markup, opts = {}) {
   const r = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) })
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true, ...opts, ...(markup ? { reply_markup: markup } : {}) })
   });
   const j = await r.json();
   if (!r.ok || !j.ok) throw new Error("Telegram send failed");
@@ -92,26 +75,12 @@ async function userFeatures(env,id) {
   if(!r)return new Set();
   try{return new Set(JSON.parse(r.features_json||"[]"));}catch{return new Set();}
 }
-function userKeyboard(features) {
-  const rows=[
-    [{text:"📡 وضعیت رصد"},{text:"🔎 اسکن اکنون"}],
-    [{text:"🎯 فهرست پایش"},{text:"🕘 تاریخچه"}],
-    [{text:"📊 بررسی سیگنال‌ها"}],
-    [{text:"👤 اشتراک من"},{text:"💎 طرح‌ها"}],
-    [{text:"🆘 راهنما"}]
-  ];
-  if(!features.has("manual_scan")) rows[0]=rows[0].filter(x=>x.text!=="🔎 اسکن اکنون");
-  if(!features.has("status")) rows[0]=rows[0].filter(x=>x.text!=="📡 وضعیت رصد");
-  if(!features.has("watchlist")) rows[1]=rows[1].filter(x=>x.text!=="🎯 فهرست پایش");
-  if(!features.has("history")) rows[1]=rows[1].filter(x=>x.text!=="🕘 تاریخچه");
-  if(!features.has("signals")) rows[2]=[];
-  return {keyboard:rows.filter(x=>x.length),resize_keyboard:true,is_persistent:true};
-}
-export async function notifySignalSubscribers(env,text) {
+function userKeyboard(features) { return newUserKeyboard(features); }
+export async function notifySignalSubscribers(env,text,opts={parse_mode:"HTML"}) {
   const r=await env.DB.prepare("SELECT DISTINCT u.chat_id FROM bot_users u JOIN user_subscriptions s ON s.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=s.plan_id WHERE u.status='ACTIVE' AND s.status='ACTIVE' AND s.expires_at>? AND p.features_json LIKE '%signals%'").bind(now()).all();
   let delivered=0;
   for(const u of r.results||[]) {
-    try { await send(env,u.chat_id,text); delivered++; }
+    try { await send(env,u.chat_id,text,undefined,opts); delivered++; }
     catch(error) { console.error("Subscriber signal notification failed"); }
     if(delivered>0&&delivered%20===0) await new Promise(resolve=>setTimeout(resolve,1000));
   }

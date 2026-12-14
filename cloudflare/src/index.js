@@ -1,6 +1,6 @@
 // ADNANI FUTURES AI – Cloudflare Worker entry (Free plan). Research signals only: no orders, no withdrawals, no trading keys.
 import { handleTelegramUpdate, notifySignalSubscribers } from "./legacy/telegram-ui.mjs";
-import { handleUpdate, setSubscriberNotifier, deliver, tg, send } from "./telegram.js";
+import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade } from "./telegram.js";
 import { handleApi } from "./api.js";
 import { consumeLogin, logout, session, baseUrl } from "./auth.js";
 import { isAdmin } from "./telegram.js";
@@ -126,6 +126,7 @@ export default {
       try {
         if (new Date(event.scheduledTime).getUTCMinutes() === 7) await ensureWebhook(env).catch((e) => store.log(env.DB, "WARN", "telegram", `webhook check: ${e.message}`));
         await tick(env, { notify: (k, s) => deliver(env, k, s) });
+        await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
       } catch (e) { await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {}); }
     })());
   },

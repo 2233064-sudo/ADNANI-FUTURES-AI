@@ -4,7 +4,8 @@ import { REGISTRY, validateParams } from "./filters.js";
 import { GLOBAL_SCHEMA } from "./settings.js";
 import * as store from "./store.js";
 import { activeSignals, getSignal, scanAll, pairs, portfolio } from "./service.js";
-import { signalMessage, signalUpdateMessage, fmtPrice, tsUtc, DECISION_FA } from "./format.js";
+import { signalCard, signalUpdateCard, fmtPrice, tsUtc, DECISION_FA } from "./format.js";
+import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
 import { createLoginLink } from "./auth.js";
@@ -15,8 +16,6 @@ export const FA_ALIASES = {
   "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
   "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan",
 };
-// existing panel buttons -> engine commands (feature gate as in the existing UI)
-export const BUTTONS = { "📡 وضعیت رصد": ["status", "status"], "🔎 اسکن اکنون": ["scan", "manual_scan"], "🎯 فهرست پایش": ["watchlist", "watchlist"], "🕘 تاریخچه": ["history", "history"], "📊 بررسی سیگنال‌ها": ["signals", "signals"] };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals" };
 const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser"]);
 export const OWN_CMDS = new Set(["help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", ...ADMIN_CMDS]);
@@ -56,10 +55,10 @@ export async function tg(env, method, payload) {
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
   return j.result;
 }
-export async function send(env, chat, text, markup) {
+export async function send(env, chat, text, markup, opts = {}) {
   const chunks = [];
   for (let t = String(text); t.length; ) { let cut = t.length > 4000 ? t.lastIndexOf("\n", 4000) : t.length; if (cut <= 0) cut = 4000; chunks.push(t.slice(0, cut)); t = t.slice(cut).replace(/^\n/, ""); }
-  for (let i = 0; i < chunks.length; i++) await tg(env, "sendMessage", { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+  for (let i = 0; i < chunks.length; i++) await tg(env, "sendMessage", { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...opts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
 }
 
 export const adminEnv = (env) => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -77,7 +76,9 @@ export async function adminChats(env) {
 
 export function parse(text) {
   const t = String(text || "").trim();
-  if (BUTTONS[t]) return [BUTTONS[t][0], []];
+  const nt = t.replace(/\ufe0f/g, "");
+  const bk = Object.keys(BUTTONS).find((key) => key === t || key.replace(/\ufe0f/g, "") === nt);
+  if (bk) return [BUTTONS[bk][0], []];
   const parts = t.split(/\s+/);
   let head = parts[0] || "";
   if (head.startsWith("/")) return [head.slice(1).split("@")[0].toLowerCase(), parts.slice(1)];
@@ -193,13 +194,15 @@ async function settingsText(env) {
   lines.push("", "تغییر: /set key value  (مثال: /set min_score 40)", "سقف ریسک هر معامله ۱٪ سرمایه فرضی است و قابل افزایش نیست.");
   return lines.join("\n");
 }
+const STATUS_TXT = (x) => String(x).replace(/[<>&]/g, "");
 async function signalDetail(env, args) {
   const db = env.DB;
   if (!args[0]) return "استفاده: /signal ID";
   const s = await getSignal(db, args[0]);
   if (!s) return "سیگنال پیدا نشد.";
   const ev = (await db.prepare("SELECT event,created_at FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
-  return signalMessage(s) + `\n\nوضعیت: ${s.status}${s.result_r !== null && s.result_r !== undefined ? ` | نتیجه ${fixed(s.result_r, 2)}R` : ""}\nرویدادها: ${ev.map((e) => `${e.event}@${e.created_at.slice(0, 16)}`).join(" → ")}`;
+  const st = `\n\nوضعیت | Status: <b>${STATUS_TXT(s.status)}</b>${s.result_r !== null && s.result_r !== undefined ? ` | نتیجه ${fixed(s.result_r, 2)}R` : ""}\nرویدادها: ${ev.map((e) => `${e.event} ${e.created_at.slice(5, 16).replace("T", " ")}`).join(" → ") || "-"}`;
+  return { html: signalCard(s) + st };
 }
 
 // ------------------------------------------------------------------ admin actions
@@ -296,6 +299,7 @@ export async function handleUpdate(update, env, ctx) {
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
   const admin = await isAdmin(env, uid);
+  const kb = admin ? adminKeyboard() : userKeyboard(await userFeatures(env, uid));
   if (!(await store.rateLimit(db, `tg:${uid}`, admin ? 60 : 20, 60000))) { await send(env, chat, "درخواست‌های زیاد؛ یک دقیقه صبر کنید."); return true; }
   if (ADMIN_CMDS.has(cmd) && !admin) { await send(env, chat, "⛔ این دستور فقط برای مدیر است. / Admin only."); return true; }
   if (!admin && FEATURE[cmd]) {
@@ -316,7 +320,7 @@ export async function handleUpdate(update, env, ctx) {
       case "signal": out = await signalDetail(env, args); break;
       case "scan": {
         if (!(await store.rateLimit(db, `scan:${uid}`, admin ? 6 : 2, 600000))) { out = "اسکن دستی محدود است؛ چند دقیقه بعد دوباره تلاش کنید."; break; }
-        await send(env, chat, "🔎 اسکن همه نمادها روی آخرین کندل بسته‌شده شروع شد...");
+        await send(env, chat, "🔎 اسکن همه نمادها روی آخرین کندل بسته‌شده شروع شد...", kb);
         ctx.waitUntil((async () => {
           try {
             const res = await scanAll(env, { notify: (k, s) => deliver(env, k, s), source: `manual:${uid}` });
@@ -334,7 +338,9 @@ export async function handleUpdate(update, env, ctx) {
       default: out = await doAdmin(env, cmd, args, uid);
     }
     if (out === null || out === undefined) return false;
-    if (Array.isArray(out)) await send(env, chat, out[0], out[1] || undefined); else await send(env, chat, out);
+    if (Array.isArray(out)) await send(env, chat, out[0], out[1] || kb);
+    else if (out && out.html) await send(env, chat, out.html, kb, { parse_mode: "HTML" });
+    else await send(env, chat, out, kb);
   } catch (e) {
     await send(env, chat, `❌ ${e.message}`).catch(() => {});
     if (!(e instanceof store.ConflictError) && !/invalid|unknown|must be|at least|at most|allowed/.test(e.message)) await store.log(db, "ERROR", "telegram", `${cmd}: ${e.message}`);
@@ -346,9 +352,26 @@ let SUBS = null;
 export const setSubscriberNotifier = (f) => { SUBS = f; };
 /** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
 export async function deliver(env, kind, s, notifySubscribers = null) {
-  const text = kind === "signal" ? signalMessage(s) : signalUpdateMessage(s);
-  for (const chat of await adminChats(env)) { try { await send(env, chat, text); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
+  const text = kind === "signal" ? signalCard(s) : signalUpdateCard(s);
+  for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, { parse_mode: "HTML" }); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
   const st = (await store.snapshot(env.DB)).settings;
   const ns = notifySubscribers || SUBS;
   if (st.notify_subscribers && ns) { try { await ns(env, text); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
+}
+
+export const KB_VERSION = "2";
+/** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
+export async function announceUiUpgrade(env) {
+  const db = env.DB;
+  const cur = await db.prepare("SELECT value FROM af_kv WHERE key='ui:kb_version'").first();
+  if (cur && cur.value === KB_VERSION) return false;
+  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES('ui:kb_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(KB_VERSION, new Date().toISOString()).run();
+  const last = (await activeSignals(db))[0] || null;
+  for (const chat of await adminChats(env)) {
+    try {
+      await send(env, chat, "✨ پنل ربات به‌روزرسانی شد\nدکمه‌های جدید: 📊 سیگنال‌ها، 📌 سیگنال‌های فعال، 📈 عملکرد، 🎛 فیلترها، ⚙️ تنظیمات، 🖥 داشبورد، 🧪 بک‌تست، ⏸ توقف / ▶️ ادامه اسکن، ⚠️ خطاها.\nکاربران عادی منوی جدید را با اولین پیام بعدی (یا /start) دریافت می‌کنند.", adminKeyboard());
+      if (last) await send(env, chat, "👇 نمایش جدید سیگنال (همان سیگنال فعال فعلی):\n\n" + signalCard(last), undefined, { parse_mode: "HTML" });
+    } catch (e) { await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`); }
+  }
+  return true;
 }

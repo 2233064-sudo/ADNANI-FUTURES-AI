@@ -1,0 +1,34 @@
+// Persistent Telegram reply keyboards (shared by the engine router and the membership UI).
+const k = (rows) => ({ keyboard: rows.filter((r) => r.length).map((r) => r.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true });
+export const MAIN_KB = k([["👤 اشتراک من", "💎 طرح‌ها"], ["🆘 راهنما"]]);
+export function adminKeyboard() {
+  return k([
+    ["📡 وضعیت رصد", "🔎 اسکن اکنون"],
+    ["📊 سیگنال‌ها", "📌 سیگنال‌های فعال"],
+    ["📈 عملکرد", "🎯 فهرست پایش"],
+    ["🎛 فیلترها", "⚙️ تنظیمات"],
+    ["🖥 داشبورد", "🧪 بک‌تست"],
+    ["⏸ توقف اسکن", "▶️ ادامه اسکن"],
+    ["🕘 تاریخچه", "⚠️ خطاها"],
+    ["👥 کاربران", "🛂 درخواست‌ها"],
+    ["💎 تعرفه‌ها", "📣 ارسال پیام"],
+    ["🆘 راهنما"],
+  ]);
+}
+export function userKeyboard(features) {
+  const f = features || new Set();
+  return k([
+    [f.has("status") && "📡 وضعیت رصد", f.has("manual_scan") && "🔎 اسکن اکنون"].filter(Boolean),
+    f.has("signals") ? ["📊 سیگنال‌ها", "📌 سیگنال‌های فعال"] : [],
+    [f.has("signals") && "📈 عملکرد", f.has("watchlist") && "🎯 فهرست پایش", f.has("history") && "🕘 تاریخچه"].filter(Boolean),
+    ["👤 اشتراک من", "💎 طرح‌ها"],
+    ["🆘 راهنما"],
+  ]);
+}
+// button text -> [engine command, args]
+export const BUTTONS = {
+  "📡 وضعیت رصد": ["status"], "🔎 اسکن اکنون": ["scan"], "🎯 فهرست پایش": ["watchlist"], "🕘 تاریخچه": ["history"],
+  "📊 بررسی سیگنال‌ها": ["signals"], "📊 سیگنال‌ها": ["signals"], "📌 سیگنال‌های فعال": ["active"], "📈 عملکرد": ["performance"],
+  "🎛 فیلترها": ["filters"], "⚙️ تنظیمات": ["settings"], "🖥 داشبورد": ["dashboard"], "🧪 بک‌تست": ["backtest"],
+  "⏸ توقف اسکن": ["pause"], "▶️ ادامه اسکن": ["resume"], "⚠️ خطاها": ["errors"],
+};

@@ -27,4 +27,4 @@ jobs:
           node-version: "22"
       - run: node build.mjs
       - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
-      - run: node --test test/
+      - run: node --test test/*.test.js
