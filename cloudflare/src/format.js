@@ -94,3 +94,18 @@ export function signalUpdateCard(s) {
   const tail = r !== null && r !== undefined ? `\nنتیجه | Result: <b>${r >= 0 ? "+" : ""}${fixed(r, 2)}R</b>` : "";
   return `${ico} <b>به‌روزرسانی سیگنال</b>\n${s.direction === "LONG" ? "🟢" : "🔴"} ${esc(s.symbol)} ${esc(String(s.timeframe || "").toUpperCase())} ${esc(s.direction)}\nوضعیت: <b>${esc(STATUS_FA[s.status] || s.status)}</b> (${esc(s.status)})${tail}\n🆔 <code>${esc(s.id)}</code>`;
 }
+
+const shortT = (ms) => (ms ? tsTehran(ms).slice(5) : "-"); // MM-DD HH:mm (Tehran)
+/** Compact multi-line summary of one signal for list views (HTML). */
+export function signalBrief(s) {
+  const long = s.direction === "LONG";
+  const r = s.result_r;
+  const res = r !== null && r !== undefined ? ` | نتیجه <b>${r >= 0 ? "+" : ""}${fixed(r, 2)}R</b>` : "";
+  return [
+    `${long ? "🟢" : "🔴"} <b>${esc(s.direction)} ${esc(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[s.status] || s.status)}${res}`,
+    `📍 ورود <code>${esc(fmtPrice(s.entry))}</code>  🛑 حد ضرر <code>${esc(fmtPrice(s.stop_loss))}</code>`,
+    `🎯 هدف ۱ <code>${esc(fmtPrice(s.tp1))}</code>${s.tp2 ? `  🎯 هدف ۲ <code>${esc(fmtPrice(s.tp2))}</code>` : ""}`,
+    `⚖️ R:R 1:${fixed(s.rr, 2)} | امتیاز ${fixed(s.setup_score, 1)} (${esc(s.quality)}) | 🕐 ${shortT(s.bar_time)} تهران`,
+  ].join("\n");
+}
+export const detailButton = (s) => ({ text: `🔎 جزئیات ${s.direction === "LONG" ? "🟢" : "🔴"} ${String(s.symbol).replace(/USDTM$/, "")} ${String(s.timeframe).toUpperCase()} · ${shortT(s.bar_time)}`, callback_data: `af:s:${s.id}` });

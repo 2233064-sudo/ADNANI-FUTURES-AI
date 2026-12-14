@@ -29,3 +29,12 @@ test("keyboards: every engine button routes to a command; feature gating", () =>
   const u = userKeyboard(new Set(["signals"])).keyboard.flat().map((b) => b.text);
   assert.ok(u.includes("📌 سیگنال‌های فعال") && !u.includes("🎛 فیلترها"));
 });
+
+test("signal list brief + detail button", async () => {
+  const { signalBrief, detailButton } = await import("../src/format.js");
+  const b = signalBrief({ ...sig, status: "ACTIVE" });
+  assert.ok(b.includes("🟢 <b>LONG XBTUSDTM · 1H</b> — فعال") && b.includes("ورود <code>100</code>") && b.includes("15:30 تهران"));
+  const btn = detailButton(sig);
+  assert.equal(btn.callback_data, "af:s:ADN-T-1");
+  assert.ok(new TextEncoder().encode("af:s:ADN-XBT-1H-2612141200-SD035").length <= 64);
+});

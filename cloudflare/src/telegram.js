@@ -3,8 +3,8 @@
 import { REGISTRY, validateParams } from "./filters.js";
 import { GLOBAL_SCHEMA } from "./settings.js";
 import * as store from "./store.js";
-import { activeSignals, getSignal, scanAll, pairs, portfolio } from "./service.js";
-import { signalCard, signalUpdateCard, fmtPrice, tsUtc, DECISION_FA } from "./format.js";
+import { activeSignals, getSignal, scanAll, pairs, portfolio, rowOut } from "./service.js";
+import { signalCard, signalUpdateCard, signalBrief, detailButton, fmtPrice, tsUtc, DECISION_FA, STATUS_FA } from "./format.js";
 import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
@@ -125,14 +125,15 @@ async function watchlistText(env) {
   return lines.join("\n");
 }
 
-function signalLine(s) {
-  const r = s.result_r !== null && s.result_r !== undefined ? ` ${s.result_r >= 0 ? "+" : ""}${fixed(s.result_r, 2)}R` : "";
-  return `${s.direction === "LONG" ? "🟢" : "🔴"} ${s.id} | ${s.status}${r}\n   entry ${fmtPrice(s.entry)} SL ${fmtPrice(s.stop_loss)} TP1 ${fmtPrice(s.tp1)}`;
+function briefList(title, rows, footer = "") {
+  const shown = rows.slice(0, 8);
+  const html = `<b>${title}</b> (${shown.length}${rows.length > shown.length ? " از " + rows.length : ""})\n━━━━━━━━━━━━━━\n` + shown.map(signalBrief).join("\n\n") + (footer ? `\n━━━━━━━━━━━━━━\n${footer}` : "");
+  return { html, markup: { inline_keyboard: shown.map((x) => [detailButton(x)]) } };
 }
-async function signalsText(env, onlyActive = false, limit = 10) {
-  const rows = onlyActive ? await activeSignals(env.DB) : (await env.DB.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ?").bind(limit).all()).results;
-  if (!rows.length) return onlyActive ? "سیگنال فعالی وجود ندارد. / No active signals." : "هنوز سیگنالی صادر نشده. موتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
-  return (onlyActive ? "📌 سیگنال‌های فعال / Active\n" : "📊 آخرین سیگنال‌ها / Recent signals\n") + rows.map(signalLine).join("\n") + "\n\nجزئیات: /signal ID";
+async function signalsText(env, onlyActive = false, limit = 8) {
+  const rows = onlyActive ? await activeSignals(env.DB) : (await env.DB.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ?").bind(limit).all()).results.map(rowOut);
+  if (!rows.length) return onlyActive ? "📌 در حال حاضر سیگنال فعالی وجود ندارد.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد؛ NO TRADE هم یک خروجی معتبر است." : "📊 هنوز سیگنالی صادر نشده.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
+  return briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
 }
 async function performanceText(env) {
   const db = env.DB;
@@ -152,8 +153,10 @@ async function performanceText(env) {
   return lines.join("\n");
 }
 async function historyText(env) {
-  const rows = (await env.DB.prepare("SELECT * FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at DESC LIMIT 15").all()).results;
-  return rows.length ? "🕘 تاریخچه سیگنال‌های بسته‌شده\n" + rows.map(signalLine).join("\n") : "هنوز سیگنال بسته‌شده‌ای وجود ندارد.";
+  const rows = (await env.DB.prepare("SELECT * FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at DESC LIMIT 8").all()).results;
+  if (!rows.length) return "🕘 هنوز سیگنال بسته‌شده‌ای وجود ندارد.";
+  const net = rows.reduce((t, x) => t + (x.result_r || 0), 0);
+  return briefList("🕘 تاریخچه سیگنال‌های بسته‌شده | History", rows, `جمع نتیجه همین فهرست: ${net >= 0 ? "+" : ""}${fixed(net, 2)}R (فوروارد تست واقعی، نه بک‌تست)`);
 }
 function filtersMarkup(filters) {
   const rows = [], ids = Object.keys(REGISTRY);
@@ -194,7 +197,7 @@ async function settingsText(env) {
   lines.push("", "تغییر: /set key value  (مثال: /set min_score 40)", "سقف ریسک هر معامله ۱٪ سرمایه فرضی است و قابل افزایش نیست.");
   return lines.join("\n");
 }
-const STATUS_TXT = (x) => String(x).replace(/[<>&]/g, "");
+const STATUS_TXT = (x) => String(STATUS_FA[x] || x).replace(/[<>&]/g, "") + ` (${String(x).replace(/[<>&]/g, "")})`;
 async function signalDetail(env, args) {
   const db = env.DB;
   if (!args[0]) return "استفاده: /signal ID";
@@ -279,6 +282,14 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data.startsWith("af:s:")) {
+      const ok = (await isAdmin(env, uid)) || (await userFeatures(env, uid)).has("signals");
+      if (!ok) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت در طرح شما فعال نیست." }); return true; }
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "" }).catch(() => {});
+      const d = await signalDetail(env, [data.slice(5)]);
+      if (d && d.html) await send(env, String(q.message.chat.id), d.html, undefined, { parse_mode: "HTML" }); else await send(env, String(q.message.chat.id), String(d));
+      return true;
+    }
     if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر" }); return true; }
     const [, op, fid] = data.split(":");
     if (op === "t" && REGISTRY[fid]) {
@@ -339,7 +350,7 @@ export async function handleUpdate(update, env, ctx) {
     }
     if (out === null || out === undefined) return false;
     if (Array.isArray(out)) await send(env, chat, out[0], out[1] || kb);
-    else if (out && out.html) await send(env, chat, out.html, kb, { parse_mode: "HTML" });
+    else if (out && out.html) await send(env, chat, out.html, out.markup || kb, { parse_mode: "HTML" });
     else await send(env, chat, out, kb);
   } catch (e) {
     await send(env, chat, `❌ ${e.message}`).catch(() => {});
