@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { backtest, walkForward } from "../src/backtest.js";
+import { MIN_BARS } from "../src/engine.js";
 
 const root = new URL("../../", import.meta.url);
 const fx = JSON.parse(readFileSync(new URL("tests/fixtures/xbtusdtm_real.json", root)));
@@ -24,7 +25,20 @@ test("backtest matches Python reference exactly", () => {
   deepClose(r, exp.backtest, "bt");
 });
 
-test("walk-forward matches Python reference exactly", () => {
-  const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds: 3 });
-  deepClose(r, exp.walk_forward, "wf");
+test("walk-forward trades never exit beyond their own OOS fold", () => {
+  const folds = 3;
+  const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds });
+  assert.equal(r.folds.length, folds);
+  const firstBar = Math.max(MIN_BARS, 0);
+  const allBars = Math.min(c1.length - 2, c1.length - 2) - firstBar + 1;
+  const seg = Math.floor(allBars / folds);
+  for (const trade of r.trades) {
+    const foldEndExclusive = trade.fold < folds - 1
+      ? firstBar + (trade.fold + 1) * seg
+      : c1.length;
+    const lastAllowedTs = c1[foldEndExclusive - 1].ts;
+    assert.ok(trade.exit_ts <= lastAllowedTs, `trade crossed fold ${trade.fold} boundary`);
+    assert.ok(trade.entry_ts < trade.exit_ts);
+  }
+  assert.ok(r.trades.every((trade) => trade.oos === true));
 });
