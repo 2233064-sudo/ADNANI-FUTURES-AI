@@ -62,8 +62,20 @@ function curve(points) { // [[label, value]]
   return h("div", {}, svg, h("div", { class: "muted" }, `R تجمعی: ${fmt(vs[vs.length - 1], 2)} | کمینه ${fmt(Math.min(...vs), 2)} | بیشینه ${fmt(Math.max(...vs), 2)}`));
 }
 function metricsCards(m) {
-  return h("div", { class: "grid" }, kpi("تعداد معاملات", m.total_trades), kpi("Win rate", pct(m.win_rate)), kpi("Net R", fmt(m.net_r, 2), m.net_r >= 0 ? "ok" : "err"), kpi("Expectancy R", fmt(m.expectancy_r, 3)),
+  return h("div", { class: "grid" }, kpi("تعداد معاملات", m.total_trades), kpi("Win rate (R>0)", pct(m.win_rate)), kpi("Net R", fmt(m.net_r, 2), m.net_r >= 0 ? "ok" : "err"), kpi("Expectancy R", fmt(m.expectancy_r, 3)),
     kpi("Profit factor", fmt(m.profit_factor, 2)), kpi("Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi("Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)));
+}
+function outcomeCards(trades) {
+  const closed = (trades || []).filter((t) => t.result_r !== null && t.result_r !== undefined);
+  if (!closed.length) return null;
+  const has = (re) => closed.filter((t) => re.test(t.status));
+  const tp1 = has(/^TP1/).length, tp2 = has(/^(TP1_TP2|TP2)$/).length;
+  const expired = has(/EXPIRED/), posExpired = expired.filter((t) => t.result_r > 0);
+  const sl = closed.filter((t) => t.status === "SL").length;
+  const share = (n) => pct(n / closed.length);
+  return h("div", {}, h("h3", {}, "تفکیک خروج‌ها (وین‌ریت واقعی)"),
+    h("div", { class: "grid" }, kpi("نرخ رسیدن به TP1", share(tp1)), kpi("نرخ رسیدن به TP2", share(tp2)), kpi("حد ضرر", share(sl)), kpi("منقضی‌شده", share(expired.length)), kpi("منقضی مثبت", share(posExpired.length))),
+    h("p", { class: "muted" }, "Win rate (R>0) سهم معاملاتی است که با نتیجه مثبت بسته شده‌اند؛ معامله‌های EXPIRED مثبت هم در آن حساب می‌شوند. نرخ TP1/TP2 فقط معامله‌هایی را نشان می‌دهد که واقعاً به هدف رسیده‌اند."));
 }
 
 // ------------------------------------------------------------------ pages
@@ -150,7 +162,7 @@ pages.backtest = async () => {
   const sym = h("select", {}, st.values.symbols.map((s) => h("option", { value: s }, ds(s))));
   const tf = h("select", {}, ["15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"].map((t) => h("option", { value: t, selected: t === st.values.timeframes[0] }, t)));
   const days = h("input", { type: "number", min: 30, max: 400, value: 365, class: "ltr", style: "width:90px" });
-  const mode = h("select", {}, h("option", { value: "backtest" }, "Backtest (کل دوره)"), h("option", { value: "walkforward" }, "Walk-forward OOS"));
+  const mode = h("select", {}, h("option", { value: "walkforward" }, "Walk-forward OOS (اعتبارسنجی)"), h("option", { value: "backtest" }, "Backtest کل دوره (درون‌نمونه)"));
   const folds = h("input", { type: "number", min: 2, max: 8, value: 4, class: "ltr", style: "width:70px" });
   const bar = h("div", {}); const prog = h("div", { class: "progress" }, bar); const status = h("div", { class: "muted" }, ""); const result = h("div", {});
   const run = h("button", {}, "▶️ اجرا روی داده واقعی KuCoin");
@@ -166,7 +178,9 @@ pages.backtest = async () => {
       if (m.type === "error") { status.textContent = "❌ " + m.error; return; }
       bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده`;
       const r = m.result;
-      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics));
+      if (mode.value === "backtest") result.append(h("div", { class: "card" }, h("b", { class: "warn" }, "⚠️ این نتیجه درون‌نمونه است"), h("div", { class: "reason" }, "Backtest کل دوره برای اعتبارسنجی یا تخمین وین‌ریت واقعی قابل استناد نیست؛ تنظیمات و فیلترها روی همین داده انتخاب شده‌اند. برای آزمون بیرون از نمونه از Walk-forward OOS استفاده کنید.")));
+      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست درون‌نمونه (خوش‌بینانه)"), metricsCards(r.metrics));
+      const oc = outcomeCards(r.trades); if (oc) result.append(oc);
       if (r.overfitting) result.append(h("div", { class: "card" }, h("b", {}, "تشخیص Overfitting: "), r.overfitting.flags.length ? h("ul", {}, r.overfitting.flags.map((f) => h("li", { class: "warn" }, f))) : h("span", { class: "ok" }, "هشداری نیست"), h("div", { class: "reason" }, `میانگین expectancy درون‌نمونه ${fmt(r.overfitting.mean_is_expectancy, 3)} · برون‌نمونه ${fmt(r.overfitting.mean_oos_expectancy, 3)}`)),
         table([{ t: "Fold", f: (f) => f.fold }, { t: "IS/OOS bars", f: (f) => `${f.is_bars}/${f.oos_bars}` }, { t: "best params", f: (f) => h("span", { class: "ltr" }, JSON.stringify(f.best_params)) }, { t: "IS trades/exp", f: (f) => `${f.is.total_trades} / ${fmt(f.is.expectancy_r, 3)}` }, { t: "OOS trades/exp", f: (f) => `${f.oos.total_trades} / ${fmt(f.oos.expectancy_r, 3)}` }], r.folds));
       let eq = 0; result.append(h("h2", {}, "منحنی R"), curve(r.trades.map((t) => [t.exit_ts, (eq += t.result_r)])));
@@ -177,16 +191,16 @@ pages.backtest = async () => {
     w.postMessage({ symbol: sym.value, tf: tf.value, days: Number(days.value), mode: mode.value, folds: Number(folds.value), snapshot });
   });
   return [title("بک‌تست", "Backtesting"),
-    h("p", { class: "muted" }, "بک‌تست در مرورگر شما با همان موتور سیگنال (کد یکسان با سرور، تست‌شده با پیاده‌سازی مرجع) روی کندل‌های واقعی و بسته‌شده KuCoin اجرا می‌شود؛ بدون نگاه به آینده، با کارمزد، اسلیپیج و فاندینگ واقعی. فیلترهای Order-flow در بک‌تست NO_DATA هستند چون KuCoin تاریخچه عمومی آن‌ها را ندارد. نتایج تاریخی هستند، نه عملکرد واقعی."),
+    h("p", { class: "muted" }, "بک‌تست در مرورگر شما با همان موتور سیگنال (کد یکسان با سرور، تست‌شده با پیاده‌سازی مرجع) روی کندل‌های واقعی و بسته‌شده KuCoin اجرا می‌شود؛ بدون نگاه به آینده، با کارمزد، اسلیپیج و فاندینگ واقعی. فیلترهای Order-flow در بک‌تست NO_DATA هستند چون KuCoin تاریخچه عمومی آن‌ها را ندارد. نتایج تاریخی هستند، نه عملکرد واقعی. Backtest کل دوره درون‌نمونه و خوش‌بینانه است؛ فقط Walk-forward OOS برای اعتبارسنجی مناسب است. واک‌فوروارد پارامترها را در هر فولد دوباره بهینه می‌کند و لزوماً تنظیمات فعلی شما را آزمون نمی‌کند."),
     h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run), prog, status), result,
-    h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
+    h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => (r.kind === "walkforward" ? "WF-OOS" : "BT (درون‌نمونه)") }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
 };
 pages.performance = async () => {
   const p = await api("performance");
   return [title("عملکرد", "Performance"), h("p", { class: "muted" }, "فوروارد تست = سیگنال‌های واقعاً صادرشده و بسته‌شده روی بازار زنده (نه بک‌تست). تا قبل از ۳۰ معامله، آمار معنادار نیست و Confidence نمایش داده نمی‌شود."),
     h("h2", {}, "فوروارد تست (همه جفت‌ها)"), metricsCards(p.forward), curve(p.equity_curve),
     h("h2", {}, "به تفکیک جفت"), table([{ t: "جفت", f: ([k]) => k }, { t: "Trades", num: 1, f: ([, m]) => m.total_trades }, { t: "Win", num: 1, f: ([, m]) => pct(m.win_rate) }, { t: "Net R", num: 1, f: ([, m]) => fmt(m.net_r, 2) }, { t: "Exp", num: 1, f: ([, m]) => fmt(m.expectancy_r, 3) }], Object.entries(p.forward_by_pair)),
-    h("h2", {}, "بک‌تست‌ها (تاریخی)"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "جفت", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Win", num: 1, f: (r) => pct(r.metrics.win_rate) }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "MaxDD", num: 1, f: (r) => fmt(r.metrics.max_drawdown_r, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).join(" | ")) }], p.runs)];
+    h("h2", {}, "بک‌تست‌ها (تاریخی)"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => (r.kind === "walkforward" ? "WF-OOS" : "BT (درون‌نمونه)") }, { t: "جفت", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Win", num: 1, f: (r) => pct(r.metrics.win_rate) }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "MaxDD", num: 1, f: (r) => fmt(r.metrics.max_drawdown_r, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).join(" | ")) }], p.runs)];
 };
 pages.telegram = async () => {
   const t = await api("telegram");
