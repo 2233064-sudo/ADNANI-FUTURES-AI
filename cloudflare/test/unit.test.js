@@ -5,7 +5,7 @@ import { parse } from "../src/telegram.js";
 import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
-import { validateLevels, positionSize, RiskError } from "../src/risk.js";
+import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
 import { makeSignalId } from "../src/service.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
@@ -46,6 +46,19 @@ test("risk: level ordering and 1% cap", () => {
   assert.throws(() => positionSize(100, 99, 10000, 2, 0.0006, 2), RiskError);
   const ps = positionSize(100, 99, 10000, 1, 0.0006, 2, { multiplier: 0.01, lotSize: 1 });
   assert.ok(ps.actual_risk <= 100.0001 && ps.risk_amount === 100, JSON.stringify(ps));
+});
+test("portfolio gate caps correlated same-direction exposure and cools down after a losing streak", () => {
+  const s = { max_concurrent: 3, max_daily_loss_r: 3, max_drawdown_r: 10, max_same_direction: 1, max_consecutive_losses: 3, loss_streak_cooldown_hours: 12 };
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const st = portfolioState(2, [], "2026-12-15");
+  st.active_short = 2; st.active_long = 0;
+  assert.match(portfolioGate(st, s, { direction: "SHORT" }, now), /same-direction exposure cap/);
+  assert.equal(portfolioGate(st, s, { direction: "LONG" }, now), null);
+  const closed = [["2026-12-14T22:00:00Z", -1], ["2026-12-15T00:00:00Z", -1], ["2026-12-15T01:00:00Z", -1]];
+  const streak = portfolioState(0, closed, "2026-12-15");
+  assert.equal(streak.loss_streak, 3);
+  assert.match(portfolioGate(streak, s, { direction: "LONG" }, now), /loss-streak cooldown/);
+  assert.equal(portfolioGate(streak, s, { direction: "LONG" }, Date.parse("2026-12-15T16:00:00Z")), null);
 });
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");

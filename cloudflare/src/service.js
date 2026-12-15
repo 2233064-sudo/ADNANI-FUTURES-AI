@@ -70,9 +70,13 @@ export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "
 export async function getSignal(db, id) { const r = await db.prepare("SELECT * FROM af_signals WHERE id=?").bind(id).first(); return r ? rowOut(r) : null; }
 
 export async function portfolio(db) {
-  const a = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')").first();
+  const rows = (await db.prepare("SELECT direction, COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') GROUP BY direction").all()).results;
+  const active = rows.reduce((a, r) => a + Number(r.n), 0);
   const closed = (await db.prepare("SELECT closed_at,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results.map((r) => [r.closed_at, r.result_r]);
-  return rk.portfolioState(a.n, closed, new Date().toISOString().slice(0, 10));
+  const st = rk.portfolioState(active, closed, new Date().toISOString().slice(0, 10));
+  st.active_long = Number((rows.find((r) => r.direction === "LONG") || {}).n || 0);
+  st.active_short = Number((rows.find((r) => r.direction === "SHORT") || {}).n || 0);
+  return st;
 }
 
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
@@ -87,7 +91,7 @@ export async function issue(db, d, s, contract, fundingRate) {
   const step = tfMs(d.timeframe);
   const last = await db.prepare("SELECT bar_time FROM af_signals WHERE symbol=? AND timeframe=? ORDER BY bar_time DESC LIMIT 1").bind(d.symbol, d.timeframe).first();
   if (last && s.cooldown_bars && d.bar_time - last.bar_time < step * s.cooldown_bars) return [null, `cooldown: last signal ${Math.trunc((d.bar_time - last.bar_time) / step)} bars ago`];
-  const gate = rk.portfolioGate(await portfolio(db), s);
+  const gate = rk.portfolioGate(await portfolio(db), s, { direction: d.decision });
   if (gate) return [null, `risk gate: ${gate}`];
   const lv = d.levels, c = contract || {};
   let plan;
