@@ -30,7 +30,7 @@ test("walk-forward trades never exit beyond their own OOS fold", () => {
   const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds });
   assert.equal(r.folds.length, folds);
   const firstBar = Math.max(MIN_BARS, 0);
-  const allBars = Math.min(c1.length - 2, c1.length - 2) - firstBar + 1;
+  const allBars = c1.length - 2 - firstBar + 1;
   const seg = Math.floor(allBars / folds);
   for (const trade of r.trades) {
     const foldEndExclusive = trade.fold < folds - 1
