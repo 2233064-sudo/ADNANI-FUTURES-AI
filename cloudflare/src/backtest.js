@@ -34,7 +34,7 @@ export function precompute(symbol, tf, candles, htf, funding, filtersCfg, { wind
   return out;
 }
 
-export function simulateRun(candles, bars, s, funding, tf) {
+export function simulateRun(candles, bars, s, funding, tf, endIndexExclusive = candles.length) {
   const trades = [], dayR = {}, step = tfMs(tf);
   let busyUntil = -1;
   for (const b of bars) {
@@ -43,7 +43,7 @@ export function simulateRun(candles, bars, s, funding, tf) {
     const d = decide(b.ctx, b.results, s);
     if (d.decision === "NO_TRADE") continue;
     const lv = d.levels;
-    const r = simulate(d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, candles[b.i].ts + step, candles.slice(b.i + 1), s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
+    const r = simulate(d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, candles[b.i].ts + step, candles.slice(b.i + 1, endIndexExclusive), s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
     if (r.result_r === null) break; // ran out of data - not counted
     trades.push({ entry_ts: candles[b.i].ts + step, exit_ts: r.exit_ts, direction: d.decision, entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, status: r.status, result_r: r.result_r, bars: r.bars_held, score: d.setup_score, quality: d.quality, bar_index: b.i, agree: d.agree });
     const ed = day(r.exit_ts);
@@ -66,14 +66,14 @@ export function backtest(symbol, tf, candles, htf, funding, snapshot, opts = {})
 export const DEFAULT_GRID = { min_score: [30.0, 40.0, 50.0], min_agree: [3, 4], rr_tp1: [1.5, 2.0] };
 function product(lists) { return lists.reduce((acc, l) => acc.flatMap((a) => l.map((x) => [...a, x])), [[]]); }
 
-export function optimise(candles, bars, settings, funding, tf, grid = DEFAULT_GRID, minTrades = 10) {
+export function optimise(candles, bars, settings, funding, tf, grid = DEFAULT_GRID, minTrades = 10, endIndexExclusive = candles.length) {
   const keys = Object.keys(grid);
   let best = null;
   const tried = [];
   for (const combo of product(keys.map((k) => grid[k]))) {
     const params = Object.fromEntries(keys.map((k, j) => [k, combo[j]]));
     const s = { ...settings, ...params };
-    const m = metrics(simulateRun(candles, bars, s, funding, tf), s.account_equity, s.risk_pct);
+    const m = metrics(simulateRun(candles, bars, s, funding, tf, endIndexExclusive), s.account_equity, s.risk_pct);
     const score = m.total_trades >= minTrades && m.expectancy_r !== null ? m.expectancy_r : -Infinity;
     tried.push({ params, trades: m.total_trades, expectancy_r: m.expectancy_r, profit_factor: m.profit_factor });
     if (best === null || score > best[0]) best = [score, params, m];
@@ -92,9 +92,11 @@ export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds
     const chunk = k < folds - 1 ? all.slice(k * seg, (k + 1) * seg) : all.slice(k * seg);
     const cut = Math.trunc(chunk.length * isRatio);
     const isB = chunk.slice(0, cut), oosB = chunk.slice(cut);
-    const [best, tried] = optimise(candles, isB, base, funding, tf, grid, 5);
+    const foldEndExclusive = k < folds - 1 ? all[(k + 1) * seg].i : candles.length;
+    const isEndExclusive = oosB.length ? oosB[0].i : foldEndExclusive;
+    const [best, tried] = optimise(candles, isB, base, funding, tf, grid, 5, isEndExclusive);
     const params = best[1], s = { ...base, ...params };
-    const tOos = simulateRun(candles, oosB, s, funding, tf);
+    const tOos = simulateRun(candles, oosB, s, funding, tf, foldEndExclusive);
     for (const t of tOos) { t.oos = true; t.fold = k; }
     const mIs = best[2], mOos = metrics(tOos, s.account_equity, s.risk_pct);
     report.push({ fold: k, is_bars: isB.length, oos_bars: oosB.length, best_params: params, is: short(mIs), oos: short(mOos), combos_tested: tried.length });
