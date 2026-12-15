@@ -60,9 +60,10 @@ def precompute(symbol: str, tf: str, candles: list[Candle], htf: dict[str, list[
 
 
 def simulate_run(candles: list[Candle], bars: list[PrecomputedBar], settings: dict, funding: list[tuple[int, float]],
-                 tf: str) -> list[dict]:
+                 tf: str, end_index_exclusive: int | None = None) -> list[dict]:
     """Fast stage: apply engine settings to precomputed filter results and simulate trades."""
     trades: list[dict] = []
+    end_index_exclusive = len(candles) if end_index_exclusive is None else min(end_index_exclusive, len(candles))
     busy_until = -1
     day_r: dict[str, float] = {}
     step = tf_ms(tf)
@@ -76,7 +77,7 @@ def simulate_run(candles: list[Candle], bars: list[PrecomputedBar], settings: di
         if not d.is_signal:
             continue
         lv = d.levels
-        future = candles[b.i + 1:]
+        future = candles[b.i + 1:end_index_exclusive]
         r = simulate(d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, candles[b.i].ts + step, future,
                      settings["signal_expiry_bars"], settings["taker_fee"], settings["slippage_bps"], funding)
         if r.result_r is None:  # ran out of data: not counted (would need future info)
@@ -122,14 +123,15 @@ def _status_counts(bars: list[PrecomputedBar]) -> dict:
 DEFAULT_GRID = {"min_score": [30.0, 40.0, 50.0], "min_agree": [3, 4], "rr_tp1": [1.5, 2.0]}
 
 
-def optimise(candles, bars, settings, funding, tf, grid: dict | None = None, min_trades: int = 10):
+def optimise(candles, bars, settings, funding, tf, grid: dict | None = None, min_trades: int = 10,
+             end_index_exclusive: int | None = None):
     """Grid-search engine settings on in-sample bars. Objective: expectancy (R) with min trade count."""
     grid = grid or DEFAULT_GRID
     keys = list(grid)
     best, tried = None, []
     for combo in itertools.product(*[grid[k] for k in keys]):
         s = dict(settings, **dict(zip(keys, combo)))
-        trades = simulate_run(candles, bars, s, funding, tf)
+        trades = simulate_run(candles, bars, s, funding, tf, end_index_exclusive)
         m = metrics(trades, s["account_equity"], s["risk_pct"])
         score = m["expectancy_r"] if m["total_trades"] >= min_trades and m["expectancy_r"] is not None else float("-inf")
         tried.append({"params": dict(zip(keys, combo)), "trades": m["total_trades"], "expectancy_r": m["expectancy_r"],
@@ -152,12 +154,14 @@ def walk_forward(symbol: str, tf: str, candles: list[Candle], htf: dict, funding
         chunk = all_bars[k * seg:(k + 1) * seg] if k < folds - 1 else all_bars[k * seg:]
         cut = int(len(chunk) * is_ratio)
         is_bars, oos_bars = chunk[:cut], chunk[cut:]
-        best, tried = optimise(candles, is_bars, base, funding, tf, grid, min_trades=5)
+        fold_end_exclusive = all_bars[(k + 1) * seg].i if k < folds - 1 else len(candles)
+        is_end_exclusive = oos_bars[0].i if oos_bars else fold_end_exclusive
+        best, tried = optimise(candles, is_bars, base, funding, tf, grid, min_trades=5,
+                               end_index_exclusive=is_end_exclusive)
         params = best[1]
         s = dict(base, **params)
-        # OOS trades must not use candles beyond the fold for exit? They may run into the next
-        # fold - that is still data *after* entry, never before it, so it is not look-ahead.
-        t_oos = simulate_run(candles, oos_bars, s, funding, tf)
+        # A trade must resolve inside its own IS/OOS segment; never borrow candles from the next segment.
+        t_oos = simulate_run(candles, oos_bars, s, funding, tf, fold_end_exclusive)
         for t in t_oos:
             t["oos"], t["fold"] = True, k
         m_is, m_oos = best[2], metrics(t_oos, s["account_equity"], s["risk_pct"])
