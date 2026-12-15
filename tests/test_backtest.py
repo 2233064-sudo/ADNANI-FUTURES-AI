@@ -108,3 +108,33 @@ def test_simulate_run_respects_daily_loss(real):
         for t in ts[:-1]:
             running += t["result_r"]
         assert running > -0.5 - 1e-9 or len(ts) == 1
+
+
+def test_simulate_run_does_not_borrow_candles_past_segment(monkeypatch):
+    from types import SimpleNamespace
+    import adnani.backtest.engine as engine_module
+    from adnani.backtest.engine import PrecomputedBar
+
+    decision = SimpleNamespace(
+        is_signal=True, decision="LONG",
+        levels=SimpleNamespace(entry=100, stop_loss=98, tp1=102, tp2=104),
+        setup_score=80, quality="A", agree=3,
+    )
+    monkeypatch.setattr(engine_module, "decide", lambda *args: decision)
+    candles = [
+        C(0, 100, 100, 100, 100),
+        C(1, 100, 101, 99, 100),       # no exit level touched
+        C(2, 100, 105, 99, 104),       # TP1 and TP2 only beyond segment
+    ]
+    bars = [PrecomputedBar(0, None, [])]
+    settings = {
+        "max_daily_loss_r": 3, "signal_expiry_bars": 2,
+        "taker_fee": 0, "slippage_bps": 0, "cooldown_bars": 0,
+    }
+
+    bounded = simulate_run(candles, bars, settings, [], "1h", end_index_exclusive=2)
+    unbounded = simulate_run(candles, bars, settings, [], "1h")
+
+    assert bounded == []
+    assert len(unbounded) == 1
+    assert unbounded[0]["status"] == "TP1_TP2"
