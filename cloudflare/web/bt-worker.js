@@ -1,7 +1,7 @@
 // Browser Web Worker: downloads real closed KuCoin candles through the dashboard proxy and runs the
 // parity-tested engine (backtest or walk-forward). Never touches the exchange with credentials.
 import { backtest, walkForward, precompute } from "/assets/engine/backtest.js";
-import { parseKline, tfMs, findGaps } from "/assets/engine/kucoin.js";
+import { parseKline, tfMs, findGaps, normalizeFundingHistory } from "/assets/engine/kucoin.js";
 import { HTF_MAP } from "/assets/engine/filters.js";
 import { buildDataset, assertNoCandleGaps } from "/assets/dataset.js";
 
@@ -62,8 +62,13 @@ onmessage = async (ev) => {
     }
     const funding = new Map();
     for (let t = start; t < end; t += 30 * 86400000) {
-      const rows = (await getJson(`/api/market/funding?symbol=${symbol}&from=${t}&to=${Math.min(t + 30 * 86400000, end)}`)) || [];
-      for (const r of rows) funding.set(Number(r.timepoint), Number(r.fundingRate));
+      const to = Math.min(t + 30 * 86400000, end);
+      const rows = await getJson(`/api/market/funding?symbol=${symbol}&from=${t}&to=${to}`);
+      // Same validation as the cron tracker: malformed, out-of-range or conflicting rows abort the run.
+      for (const [ts, rate] of normalizeFundingHistory(rows || [], t, to)) {
+        if (funding.has(ts) && funding.get(ts) !== rate) throw new Error(`conflicting funding rates at ${ts}`);
+        funding.set(ts, rate);
+      }
     }
     const fund = [...funding.entries()].sort((a, b) => a[0] - b[0]);
     prog(0.5, `${fund.length} نرخ فاندینگ؛ اجرای موتور روی ${candles.length} کندل...`);
