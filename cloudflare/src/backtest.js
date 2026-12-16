@@ -83,8 +83,8 @@ export function optimise(candles, bars, settings, funding, tf, grid = DEFAULT_GR
 
 const short = (m) => Object.fromEntries(["total_trades", "win_rate", "profit_factor", "net_r", "expectancy_r", "max_drawdown_r"].map((k) => [k, m[k]]));
 
-export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds = 4, isRatio = 0.7, window = 300, grid = DEFAULT_GRID, progress = null, bars = null } = {}) {
-  const all = bars || precompute(symbol, tf, candles, htf, funding, snapshot.filters, { window, progress });
+export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds = 4, isRatio = 0.7, window = 300, grid = DEFAULT_GRID, progress = null, bars = null, start = null } = {}) {
+  const all = bars || precompute(symbol, tf, candles, htf, funding, snapshot.filters, { window, start, progress });
   if (all.length < folds * 50) throw new Error(`not enough bars for ${folds} folds (${all.length})`);
   const seg = Math.floor(all.length / folds), base = snapshot.settings;
   const report = [], oosTrades = [], isExp = [], oosExp = [];
