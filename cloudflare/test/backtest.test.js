@@ -48,6 +48,10 @@ test("walk-forward trades never exit beyond their own OOS fold", () => {
     assert.ok(trade.entry_ts < trade.exit_ts);
   }
   assert.ok(r.trades.every((trade) => trade.oos === true));
+  assert.equal(r.metrics.oos_bars_evaluated, r.folds.reduce((n, fold) => n + fold.oos_bars, 0));
+  assert.equal(r.metrics.max_drawdown_scope, "worst_single_oos_fold");
+  assert.equal(r.metrics.max_drawdown_r, Math.max(0, ...r.folds.map((fold) => fold.oos.max_drawdown_r || 0)));
+  assert.equal(r.metrics.sharpe_scope, "aggregate_oos_trades_across_disjoint_folds");
 });
 
 test("optimizer returns no candidate when every grid point misses minTrades", () => {
