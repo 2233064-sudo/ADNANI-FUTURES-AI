@@ -141,7 +141,7 @@ def decide(ctx: MarketContext, results: list[FilterResult], s: dict) -> Decision
         lv = rk.structural_levels(direction, ctx.last.close, ctx.candles, atr, s)
         d.levels = lv
         hold_h = s["signal_expiry_bars"] * (ctx.bar_close_ms - ctx.last.ts) / 3_600_000 / 2
-        fund = abs(ctx.funding_rate or 0) * lv.entry * hold_h / 8
+        fund = (ctx.funding_rate or 0) * lv.entry * hold_h / 8
         d.net_rr = round(rk.net_rr(direction, lv.entry, lv.stop_loss, (lv.tp1 + lv.tp2) / 2, s["taker_fee"], s["slippage_bps"], fund), 3)
         if d.net_rr < s["min_net_rr"]:
             rej.append(f"net RR {d.net_rr:.2f} after costs < minimum {s['min_net_rr']}")
