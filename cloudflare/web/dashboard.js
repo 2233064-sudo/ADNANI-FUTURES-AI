@@ -162,7 +162,7 @@ pages.backtest = async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "ADNANI-" + sym.value + "-" + tf.value + "-" + days.value + "d-dataset.json";
+    a.download = "ADNANI-" + lastDataset.symbol + "-" + lastDataset.timeframe + "-" + lastDataset.requested_days + "d-dataset.json";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   });
