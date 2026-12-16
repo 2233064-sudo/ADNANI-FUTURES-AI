@@ -1,0 +1,2200 @@
+{
+ "XBTUSDTM": {
+  "timeframe": "1h",
+  "days": 365,
+  "candles": 8758,
+  "data_source": "KuCoin Futures public REST (real klines + funding); OI/CVD history unavailable in backtest -> NO_DATA, never counted as confirmation",
+  "method": {
+   "folds": 4,
+   "is_ratio": 0.5,
+   "purge_bars": 27,
+   "embargo_bars": 27,
+   "costs": {
+    "taker_fee": 0.0006,
+    "slippage_bps": 3.0,
+    "funding": "historical, charged per settlement"
+   }
+  },
+  "oos": {
+   "total_trades": 88,
+   "win_rate": 0.3977,
+   "profit_factor": 0.724,
+   "net_r": -11.93,
+   "expectancy_r": -0.1356,
+   "max_drawdown_r": 20.279
+  },
+  "oos_full": {
+   "total_trades": 88,
+   "winning_trades": 35,
+   "losing_trades": 53,
+   "win_rate": 0.3977,
+   "profit_factor": 0.724,
+   "net_r": -11.93,
+   "net_profit_usdt": -1193.04,
+   "max_drawdown_r": 20.279,
+   "max_drawdown_usdt": 2027.91,
+   "expectancy_r": -0.1356,
+   "avg_win_r": 0.8933,
+   "avg_loss_r": -0.815,
+   "sharpe": -1.886,
+   "recovery_factor": -0.588,
+   "sortino": -2.609,
+   "max_consecutive_losses": 8,
+   "sample_status": "OK",
+   "min_sample_trades": 30,
+   "long": {
+    "trades": 35,
+    "win_rate": 0.2571428571428571,
+    "net_r": -14.814,
+    "expectancy_r": -0.4233
+   },
+   "short": {
+    "trades": 53,
+    "win_rate": 0.49056603773584906,
+    "net_r": 2.884,
+    "expectancy_r": 0.0544
+   },
+   "assumption": "fixed fractional risk 1.0% of 10000 USDT per trade, non-compounded"
+  },
+  "is_last_fold": {
+   "total_trades": 167,
+   "win_rate": 0.4311,
+   "profit_factor": 0.838,
+   "net_r": -13.969,
+   "expectancy_r": -0.0836,
+   "max_drawdown_r": 17.441
+  },
+  "folds": [
+   {
+    "fold": 0,
+    "is": {
+     "total_trades": 101,
+     "win_rate": 0.4851,
+     "profit_factor": 1.031,
+     "net_r": 1.567,
+     "expectancy_r": 0.0155,
+     "max_drawdown_r": 11.283
+    },
+    "oos": {
+     "total_trades": 25,
+     "win_rate": 0.28,
+     "profit_factor": 0.277,
+     "net_r": -11.277,
+     "expectancy_r": -0.4511,
+     "max_drawdown_r": 11.277
+    }
+   },
+   {
+    "fold": 1,
+    "is": {
+     "total_trades": 127,
+     "win_rate": 0.4488,
+     "profit_factor": 0.883,
+     "net_r": -7.819,
+     "expectancy_r": -0.0616,
+     "max_drawdown_r": 11.419
+    },
+    "oos": {
+     "total_trades": 18,
+     "win_rate": 0.3333,
+     "profit_factor": 0.504,
+     "net_r": -3.854,
+     "expectancy_r": -0.2141,
+     "max_drawdown_r": 6.438
+    }
+   },
+   {
+    "fold": 2,
+    "is": {
+     "total_trades": 145,
+     "win_rate": 0.4345,
+     "profit_factor": 0.834,
+     "net_r": -12.481,
+     "expectancy_r": -0.0861,
+     "max_drawdown_r": 16.522
+    },
+    "oos": {
+     "total_trades": 21,
+     "win_rate": 0.4286,
+     "profit_factor": 0.71,
+     "net_r": -3.12,
+     "expectancy_r": -0.1486,
+     "max_drawdown_r": 4.616
+    }
+   },
+   {
+    "fold": 3,
+    "is": {
+     "total_trades": 167,
+     "win_rate": 0.4311,
+     "profit_factor": 0.838,
+     "net_r": -13.969,
+     "expectancy_r": -0.0836,
+     "max_drawdown_r": 17.441
+    },
+    "oos": {
+     "total_trades": 24,
+     "win_rate": 0.5417,
+     "profit_factor": 1.697,
+     "net_r": 6.32,
+     "expectancy_r": 0.2633,
+     "max_drawdown_r": 2.997
+    }
+   }
+  ],
+  "verdict": {
+   "edge_proven": false,
+   "positive_folds": 1,
+   "folds_with_trades": 4,
+   "reasons": [
+    "OOS profit factor 0.724 <= 1",
+    "OOS expectancy -0.1356 <= 0",
+    "positive expectancy in only 1/4 OOS folds"
+   ]
+  },
+  "breakdowns": {
+   "by_direction": {
+    "LONG": {
+     "total_trades": 35,
+     "win_rate": 0.2571,
+     "profit_factor": 0.308,
+     "net_r": -14.814,
+     "expectancy_r": -0.4233,
+     "max_drawdown_r": 14.814
+    },
+    "SHORT": {
+     "total_trades": 53,
+     "win_rate": 0.4906,
+     "profit_factor": 1.132,
+     "net_r": 2.884,
+     "expectancy_r": 0.0544,
+     "max_drawdown_r": 7.619
+    }
+   },
+   "by_regime": {
+    "bear": {
+     "total_trades": 29,
+     "win_rate": 0.4828,
+     "profit_factor": 1.181,
+     "net_r": 2.133,
+     "expectancy_r": 0.0736,
+     "max_drawdown_r": 6.177
+    },
+    "bull": {
+     "total_trades": 15,
+     "win_rate": 0.1333,
+     "profit_factor": 0.248,
+     "net_r": -7.701,
+     "expectancy_r": -0.5134,
+     "max_drawdown_r": 8.241
+    },
+    "range": {
+     "total_trades": 44,
+     "win_rate": 0.4318,
+     "profit_factor": 0.699,
+     "net_r": -6.363,
+     "expectancy_r": -0.1446,
+     "max_drawdown_r": 9.127
+    }
+   },
+   "by_quality": {
+    "B": {
+     "total_trades": 12,
+     "win_rate": 0.25,
+     "profit_factor": 0.538,
+     "net_r": -3.168,
+     "expectancy_r": -0.264,
+     "max_drawdown_r": 3.168
+    },
+    "C": {
+     "total_trades": 76,
+     "win_rate": 0.4211,
+     "profit_factor": 0.759,
+     "net_r": -8.762,
+     "expectancy_r": -0.1153,
+     "max_drawdown_r": 17.46
+    }
+   },
+   "by_fold": {
+    "0": {
+     "total_trades": 25,
+     "win_rate": 0.28,
+     "profit_factor": 0.277,
+     "net_r": -11.277,
+     "expectancy_r": -0.4511,
+     "max_drawdown_r": 11.277
+    },
+    "1": {
+     "total_trades": 18,
+     "win_rate": 0.3333,
+     "profit_factor": 0.504,
+     "net_r": -3.854,
+     "expectancy_r": -0.2141,
+     "max_drawdown_r": 6.438
+    },
+    "2": {
+     "total_trades": 21,
+     "win_rate": 0.4286,
+     "profit_factor": 0.71,
+     "net_r": -3.12,
+     "expectancy_r": -0.1486,
+     "max_drawdown_r": 4.616
+    },
+    "3": {
+     "total_trades": 24,
+     "win_rate": 0.5417,
+     "profit_factor": 1.697,
+     "net_r": 6.32,
+     "expectancy_r": 0.2633,
+     "max_drawdown_r": 2.997
+    }
+   },
+   "status_counts": {
+    "SL": 36,
+    "TP1_EXPIRED": 9,
+    "EXPIRED": 30,
+    "TP1_BE": 7,
+    "TP1_TP2": 6
+   },
+   "median_bars_to_tp1_or_better": 20
+  },
+  "calibration": {
+   "buckets": [
+    {
+     "bucket": "0-39",
+     "is_n": 92,
+     "is_win_rate": 0.4239,
+     "oos_n": 48,
+     "oos_win_rate": 0.4583,
+     "reliable": true
+    },
+    {
+     "bucket": "40-49",
+     "is_n": 59,
+     "is_win_rate": 0.4915,
+     "oos_n": 28,
+     "oos_win_rate": 0.3571,
+     "reliable": true
+    },
+    {
+     "bucket": "50-59",
+     "is_n": 12,
+     "is_win_rate": 0.25,
+     "oos_n": 9,
+     "oos_win_rate": 0.3333,
+     "reliable": false
+    },
+    {
+     "bucket": "60-69",
+     "is_n": 4,
+     "is_win_rate": 0.25,
+     "oos_n": 3,
+     "oos_win_rate": 0.0,
+     "reliable": false
+    }
+   ],
+   "brier": 0.2446,
+   "brier_baseline": 0.2407,
+   "brier_skill": -0.0165,
+   "monotonic_reliable_buckets": false,
+   "note": "brier_skill > 0 means score buckets predict OOS wins better than the constant IS base rate. Quality labels may only be presented as calibrated if brier_skill > 0 and buckets are monotonic."
+  },
+  "monte_carlo": {
+   "runs": 5000,
+   "net_r_p05": -26.507,
+   "net_r_p50": -12.044,
+   "net_r_p95": 3.482,
+   "prob_net_r_le_0": 0.9004,
+   "max_dd_r_p50": 16.395,
+   "max_dd_r_p95": 28.867
+  },
+  "ablation": [
+   {
+    "filter": "ema",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4615,
+     "profit_factor": 0.993,
+     "net_r": -0.26,
+     "expectancy_r": -0.0029,
+     "max_drawdown_r": 8.925
+    },
+    "delta_expectancy_r": 0.1327,
+    "delta_trades": 3
+   },
+   {
+    "filter": "rsi",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3977,
+     "profit_factor": 0.769,
+     "net_r": -10.447,
+     "expectancy_r": -0.1187,
+     "max_drawdown_r": 17.452
+    },
+    "delta_expectancy_r": 0.0169,
+    "delta_trades": 0
+   },
+   {
+    "filter": "macd",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3864,
+     "profit_factor": 0.734,
+     "net_r": -11.51,
+     "expectancy_r": -0.1308,
+     "max_drawdown_r": 20.069
+    },
+    "delta_expectancy_r": 0.0048,
+    "delta_trades": 0
+   },
+   {
+    "filter": "stochastic",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3864,
+     "profit_factor": 0.738,
+     "net_r": -11.338,
+     "expectancy_r": -0.1288,
+     "max_drawdown_r": 19.551
+    },
+    "delta_expectancy_r": 0.0068,
+    "delta_trades": 0
+   },
+   {
+    "filter": "volume",
+    "oos_without": {
+     "total_trades": 92,
+     "win_rate": 0.4239,
+     "profit_factor": 0.903,
+     "net_r": -4.231,
+     "expectancy_r": -0.046,
+     "max_drawdown_r": 15.092
+    },
+    "delta_expectancy_r": 0.0896,
+    "delta_trades": 4
+   },
+   {
+    "filter": "market_structure",
+    "oos_without": {
+     "total_trades": 77,
+     "win_rate": 0.4156,
+     "profit_factor": 0.827,
+     "net_r": -6.183,
+     "expectancy_r": -0.0803,
+     "max_drawdown_r": 16.067
+    },
+    "delta_expectancy_r": 0.0553,
+    "delta_trades": -11
+   },
+   {
+    "filter": "bos_choch",
+    "oos_without": {
+     "total_trades": 86,
+     "win_rate": 0.407,
+     "profit_factor": 0.739,
+     "net_r": -10.963,
+     "expectancy_r": -0.1275,
+     "max_drawdown_r": 19.638
+    },
+    "delta_expectancy_r": 0.0081,
+    "delta_trades": -2
+   },
+   {
+    "filter": "liquidity_sweep",
+    "oos_without": {
+     "total_trades": 93,
+     "win_rate": 0.3978,
+     "profit_factor": 0.75,
+     "net_r": -11.494,
+     "expectancy_r": -0.1236,
+     "max_drawdown_r": 19.136
+    },
+    "delta_expectancy_r": 0.012,
+    "delta_trades": 5
+   },
+   {
+    "filter": "order_block",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4066,
+     "profit_factor": 0.74,
+     "net_r": -11.825,
+     "expectancy_r": -0.1299,
+     "max_drawdown_r": 21.233
+    },
+    "delta_expectancy_r": 0.0057,
+    "delta_trades": 3
+   },
+   {
+    "filter": "fvg",
+    "oos_without": {
+     "total_trades": 89,
+     "win_rate": 0.382,
+     "profit_factor": 0.666,
+     "net_r": -15.564,
+     "expectancy_r": -0.1749,
+     "max_drawdown_r": 23.07
+    },
+    "delta_expectancy_r": -0.0393,
+    "delta_trades": 1
+   },
+   {
+    "filter": "smc",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.3956,
+     "profit_factor": 0.721,
+     "net_r": -12.479,
+     "expectancy_r": -0.1371,
+     "max_drawdown_r": 22.003
+    },
+    "delta_expectancy_r": -0.0015,
+    "delta_trades": 3
+   },
+   {
+    "filter": "price_action",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.3846,
+     "profit_factor": 0.681,
+     "net_r": -14.894,
+     "expectancy_r": -0.1637,
+     "max_drawdown_r": 23.589
+    },
+    "delta_expectancy_r": -0.0281,
+    "delta_trades": 3
+   },
+   {
+    "filter": "support_resistance",
+    "oos_without": {
+     "total_trades": 108,
+     "win_rate": 0.3889,
+     "profit_factor": 0.712,
+     "net_r": -16.578,
+     "expectancy_r": -0.1535,
+     "max_drawdown_r": 26.583
+    },
+    "delta_expectancy_r": -0.0179,
+    "delta_trades": 20
+   },
+   {
+    "filter": "mathematical",
+    "oos_without": {
+     "total_trades": 97,
+     "win_rate": 0.4021,
+     "profit_factor": 0.701,
+     "net_r": -14.883,
+     "expectancy_r": -0.1534,
+     "max_drawdown_r": 25.98
+    },
+    "delta_expectancy_r": -0.0178,
+    "delta_trades": 9
+   },
+   {
+    "filter": "volatility",
+    "oos_without": {
+     "total_trades": 95,
+     "win_rate": 0.3895,
+     "profit_factor": 0.676,
+     "net_r": -15.151,
+     "expectancy_r": -0.1595,
+     "max_drawdown_r": 23.239
+    },
+    "delta_expectancy_r": -0.0239,
+    "delta_trades": 7
+   },
+   {
+    "filter": "htf",
+    "oos_without": {
+     "total_trades": 83,
+     "win_rate": 0.3855,
+     "profit_factor": 0.746,
+     "net_r": -10.021,
+     "expectancy_r": -0.1207,
+     "max_drawdown_r": 18.607
+    },
+    "delta_expectancy_r": 0.0149,
+    "delta_trades": -5
+   },
+   {
+    "filter": "volume_delta",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3977,
+     "profit_factor": 0.724,
+     "net_r": -11.93,
+     "expectancy_r": -0.1356,
+     "max_drawdown_r": 20.279
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "cvd",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3977,
+     "profit_factor": 0.724,
+     "net_r": -11.93,
+     "expectancy_r": -0.1356,
+     "max_drawdown_r": 20.279
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "open_interest",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3977,
+     "profit_factor": 0.724,
+     "net_r": -11.93,
+     "expectancy_r": -0.1356,
+     "max_drawdown_r": 20.279
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "funding_rate",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.3977,
+     "profit_factor": 0.732,
+     "net_r": -11.575,
+     "expectancy_r": -0.1315,
+     "max_drawdown_r": 19.924
+    },
+    "delta_expectancy_r": 0.0041,
+    "delta_trades": 0
+   }
+  ],
+  "proposal": {
+   "status": "REJECTED",
+   "applied": false,
+   "candidate": {
+    "min_score": 50.0,
+    "min_agree": 3,
+    "rr_tp1": 2.0
+   },
+   "candidate_oos": {
+    "total_trades": 41,
+    "win_rate": 0.2683,
+    "profit_factor": 0.532,
+    "net_r": -12.273,
+    "expectancy_r": -0.2993,
+    "max_drawdown_r": 16.382
+   },
+   "baseline_oos": {
+    "total_trades": 88,
+    "win_rate": 0.3977,
+    "profit_factor": 0.724,
+    "net_r": -11.93,
+    "expectancy_r": -0.1356,
+    "max_drawdown_r": 20.279
+   },
+   "folds": [
+    {
+     "fold": 0,
+     "chosen": {
+      "min_score": 50.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 34,
+      "win_rate": 0.5,
+      "profit_factor": 1.879,
+      "net_r": 10.49,
+      "expectancy_r": 0.3085,
+      "max_drawdown_r": 4.352
+     },
+     "candidate_oos": {
+      "total_trades": 11,
+      "win_rate": 0.2727,
+      "profit_factor": 0.378,
+      "net_r": -4.072,
+      "expectancy_r": -0.3702,
+      "max_drawdown_r": 4.525
+     },
+     "baseline_oos": {
+      "total_trades": 25,
+      "win_rate": 0.28,
+      "profit_factor": 0.277,
+      "net_r": -11.277,
+      "expectancy_r": -0.4511,
+      "max_drawdown_r": 11.277
+     }
+    },
+    {
+     "fold": 1,
+     "chosen": {
+      "min_score": 50.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 46,
+      "win_rate": 0.4348,
+      "profit_factor": 1.271,
+      "net_r": 5.301,
+      "expectancy_r": 0.1152,
+      "max_drawdown_r": 5.642
+     },
+     "candidate_oos": {
+      "total_trades": 5,
+      "win_rate": 0.0,
+      "profit_factor": 0.0,
+      "net_r": -4.37,
+      "expectancy_r": -0.874,
+      "max_drawdown_r": 4.37
+     },
+     "baseline_oos": {
+      "total_trades": 18,
+      "win_rate": 0.3333,
+      "profit_factor": 0.504,
+      "net_r": -3.854,
+      "expectancy_r": -0.2141,
+      "max_drawdown_r": 6.438
+     }
+    },
+    {
+     "fold": 2,
+     "chosen": {
+      "min_score": 50.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 51,
+      "win_rate": 0.3922,
+      "profit_factor": 1.039,
+      "net_r": 0.931,
+      "expectancy_r": 0.0183,
+      "max_drawdown_r": 9.559
+     },
+     "candidate_oos": {
+      "total_trades": 9,
+      "win_rate": 0.1111,
+      "profit_factor": 0.288,
+      "net_r": -5.475,
+      "expectancy_r": -0.6083,
+      "max_drawdown_r": 7.69
+     },
+     "baseline_oos": {
+      "total_trades": 21,
+      "win_rate": 0.4286,
+      "profit_factor": 0.71,
+      "net_r": -3.12,
+      "expectancy_r": -0.1486,
+      "max_drawdown_r": 4.616
+     }
+    },
+    {
+     "fold": 3,
+     "chosen": {
+      "min_score": 40.0,
+      "min_agree": 3,
+      "rr_tp1": 1.5
+     },
+     "is": {
+      "total_trades": 114,
+      "win_rate": 0.4386,
+      "profit_factor": 0.91,
+      "net_r": -5.173,
+      "expectancy_r": -0.0454,
+      "max_drawdown_r": 17.93
+     },
+     "candidate_oos": {
+      "total_trades": 16,
+      "win_rate": 0.4375,
+      "profit_factor": 1.216,
+      "net_r": 1.644,
+      "expectancy_r": 0.1027,
+      "max_drawdown_r": 2.465
+     },
+     "baseline_oos": {
+      "total_trades": 24,
+      "win_rate": 0.5417,
+      "profit_factor": 1.697,
+      "net_r": 6.32,
+      "expectancy_r": 0.2633,
+      "max_drawdown_r": 2.997
+     }
+    }
+   ],
+   "reasons": [
+    "candidate OOS PF/expectancy not positive",
+    "beats baseline OOS in only 1/4 folds"
+   ],
+   "next_steps": "If APPROVABLE: save as a configuration version, run it in SHADOW mode, re-check OOS after new data, then an admin may restore it (a rollback version is created automatically)."
+  },
+  "runtime_sec": 124.3
+ },
+ "ETHUSDTM": {
+  "timeframe": "1h",
+  "days": 365,
+  "candles": 8758,
+  "data_source": "KuCoin Futures public REST (real klines + funding); OI/CVD history unavailable in backtest -> NO_DATA, never counted as confirmation",
+  "method": {
+   "folds": 4,
+   "is_ratio": 0.5,
+   "purge_bars": 27,
+   "embargo_bars": 27,
+   "costs": {
+    "taker_fee": 0.0006,
+    "slippage_bps": 3.0,
+    "funding": "historical, charged per settlement"
+   }
+  },
+  "oos": {
+   "total_trades": 94,
+   "win_rate": 0.4362,
+   "profit_factor": 0.748,
+   "net_r": -13.103,
+   "expectancy_r": -0.1394,
+   "max_drawdown_r": 22.809
+  },
+  "oos_full": {
+   "total_trades": 94,
+   "winning_trades": 41,
+   "losing_trades": 53,
+   "win_rate": 0.4362,
+   "profit_factor": 0.748,
+   "net_r": -13.103,
+   "net_profit_usdt": -1310.33,
+   "max_drawdown_r": 22.809,
+   "max_drawdown_usdt": 2280.9,
+   "expectancy_r": -0.1394,
+   "avg_win_r": 0.9505,
+   "avg_loss_r": -0.9826,
+   "sharpe": -1.78,
+   "recovery_factor": -0.574,
+   "sortino": -2.564,
+   "max_consecutive_losses": 6,
+   "sample_status": "OK",
+   "min_sample_trades": 30,
+   "long": {
+    "trades": 47,
+    "win_rate": 0.3617021276595745,
+    "net_r": -17.132,
+    "expectancy_r": -0.3645
+   },
+   "short": {
+    "trades": 47,
+    "win_rate": 0.5106382978723404,
+    "net_r": 4.029,
+    "expectancy_r": 0.0857
+   },
+   "assumption": "fixed fractional risk 1.0% of 10000 USDT per trade, non-compounded"
+  },
+  "is_last_fold": {
+   "total_trades": 170,
+   "win_rate": 0.3882,
+   "profit_factor": 0.752,
+   "net_r": -22.338,
+   "expectancy_r": -0.1314,
+   "max_drawdown_r": 32.581
+  },
+  "folds": [
+   {
+    "fold": 0,
+    "is": {
+     "total_trades": 99,
+     "win_rate": 0.3939,
+     "profit_factor": 0.999,
+     "net_r": -0.063,
+     "expectancy_r": -0.0006,
+     "max_drawdown_r": 16.672
+    },
+    "oos": {
+     "total_trades": 25,
+     "win_rate": 0.36,
+     "profit_factor": 0.37,
+     "net_r": -10.212,
+     "expectancy_r": -0.4085,
+     "max_drawdown_r": 10.212
+    }
+   },
+   {
+    "fold": 1,
+    "is": {
+     "total_trades": 124,
+     "win_rate": 0.3871,
+     "profit_factor": 0.851,
+     "net_r": -9.401,
+     "expectancy_r": -0.0758,
+     "max_drawdown_r": 19.644
+    },
+    "oos": {
+     "total_trades": 19,
+     "win_rate": 0.3684,
+     "profit_factor": 0.452,
+     "net_r": -6.126,
+     "expectancy_r": -0.3224,
+     "max_drawdown_r": 8.126
+    }
+   },
+   {
+    "fold": 2,
+    "is": {
+     "total_trades": 144,
+     "win_rate": 0.375,
+     "profit_factor": 0.771,
+     "net_r": -17.335,
+     "expectancy_r": -0.1204,
+     "max_drawdown_r": 27.578
+    },
+    "oos": {
+     "total_trades": 25,
+     "win_rate": 0.44,
+     "profit_factor": 0.621,
+     "net_r": -5.404,
+     "expectancy_r": -0.2162,
+     "max_drawdown_r": 8.039
+    }
+   },
+   {
+    "fold": 3,
+    "is": {
+     "total_trades": 170,
+     "win_rate": 0.3882,
+     "profit_factor": 0.752,
+     "net_r": -22.338,
+     "expectancy_r": -0.1314,
+     "max_drawdown_r": 32.581
+    },
+    "oos": {
+     "total_trades": 25,
+     "win_rate": 0.56,
+     "profit_factor": 1.828,
+     "net_r": 8.639,
+     "expectancy_r": 0.3456,
+     "max_drawdown_r": 4.68
+    }
+   }
+  ],
+  "verdict": {
+   "edge_proven": false,
+   "positive_folds": 1,
+   "folds_with_trades": 4,
+   "reasons": [
+    "OOS profit factor 0.748 <= 1",
+    "OOS expectancy -0.1394 <= 0",
+    "positive expectancy in only 1/4 OOS folds"
+   ]
+  },
+  "breakdowns": {
+   "by_direction": {
+    "LONG": {
+     "total_trades": 47,
+     "win_rate": 0.3617,
+     "profit_factor": 0.439,
+     "net_r": -17.132,
+     "expectancy_r": -0.3645,
+     "max_drawdown_r": 20.405
+    },
+    "SHORT": {
+     "total_trades": 47,
+     "win_rate": 0.5106,
+     "profit_factor": 1.187,
+     "net_r": 4.029,
+     "expectancy_r": 0.0857,
+     "max_drawdown_r": 8.202
+    }
+   },
+   "by_regime": {
+    "bear": {
+     "total_trades": 33,
+     "win_rate": 0.5758,
+     "profit_factor": 1.649,
+     "net_r": 8.316,
+     "expectancy_r": 0.252,
+     "max_drawdown_r": 3.239
+    },
+    "bull": {
+     "total_trades": 24,
+     "win_rate": 0.375,
+     "profit_factor": 0.279,
+     "net_r": -11.25,
+     "expectancy_r": -0.4687,
+     "max_drawdown_r": 12.36
+    },
+    "range": {
+     "total_trades": 37,
+     "win_rate": 0.3514,
+     "profit_factor": 0.57,
+     "net_r": -10.169,
+     "expectancy_r": -0.2748,
+     "max_drawdown_r": 15.435
+    }
+   },
+   "by_quality": {
+    "B": {
+     "total_trades": 15,
+     "win_rate": 0.4,
+     "profit_factor": 0.875,
+     "net_r": -1.09,
+     "expectancy_r": -0.0727,
+     "max_drawdown_r": 4.196
+    },
+    "C": {
+     "total_trades": 79,
+     "win_rate": 0.443,
+     "profit_factor": 0.723,
+     "net_r": -12.013,
+     "expectancy_r": -0.1521,
+     "max_drawdown_r": 22.42
+    }
+   },
+   "by_fold": {
+    "0": {
+     "total_trades": 25,
+     "win_rate": 0.36,
+     "profit_factor": 0.37,
+     "net_r": -10.212,
+     "expectancy_r": -0.4085,
+     "max_drawdown_r": 10.212
+    },
+    "1": {
+     "total_trades": 19,
+     "win_rate": 0.3684,
+     "profit_factor": 0.452,
+     "net_r": -6.126,
+     "expectancy_r": -0.3224,
+     "max_drawdown_r": 8.126
+    },
+    "2": {
+     "total_trades": 25,
+     "win_rate": 0.44,
+     "profit_factor": 0.621,
+     "net_r": -5.404,
+     "expectancy_r": -0.2162,
+     "max_drawdown_r": 8.039
+    },
+    "3": {
+     "total_trades": 25,
+     "win_rate": 0.56,
+     "profit_factor": 1.828,
+     "net_r": 8.639,
+     "expectancy_r": 0.3456,
+     "max_drawdown_r": 4.68
+    }
+   },
+   "status_counts": {
+    "SL": 46,
+    "EXPIRED": 23,
+    "TP1_EXPIRED": 4,
+    "TP1_TP2": 11,
+    "TP1_BE": 10
+   },
+   "median_bars_to_tp1_or_better": 11
+  },
+  "calibration": {
+   "buckets": [
+    {
+     "bucket": "0-39",
+     "is_n": 84,
+     "is_win_rate": 0.4048,
+     "oos_n": 43,
+     "oos_win_rate": 0.4884,
+     "reliable": true
+    },
+    {
+     "bucket": "40-49",
+     "is_n": 60,
+     "is_win_rate": 0.3667,
+     "oos_n": 36,
+     "oos_win_rate": 0.3889,
+     "reliable": true
+    },
+    {
+     "bucket": "50-59",
+     "is_n": 23,
+     "is_win_rate": 0.3913,
+     "oos_n": 11,
+     "oos_win_rate": 0.3636,
+     "reliable": true
+    },
+    {
+     "bucket": "60-69",
+     "is_n": 3,
+     "is_win_rate": 0.3333,
+     "oos_n": 4,
+     "oos_win_rate": 0.5,
+     "reliable": false
+    }
+   ],
+   "brier": 0.247,
+   "brier_baseline": 0.2482,
+   "brier_skill": 0.0048,
+   "monotonic_reliable_buckets": false,
+   "note": "brier_skill > 0 means score buckets predict OOS wins better than the constant IS base rate. Quality labels may only be presented as calibrated if brier_skill > 0 and buckets are monotonic."
+  },
+  "monte_carlo": {
+   "runs": 5000,
+   "net_r_p05": -30.038,
+   "net_r_p50": -13.081,
+   "net_r_p95": 4.617,
+   "prob_net_r_le_0": 0.8934,
+   "max_dd_r_p50": 18.453,
+   "max_dd_r_p95": 32.761
+  },
+  "ablation": [
+   {
+    "filter": "ema",
+    "oos_without": {
+     "total_trades": 99,
+     "win_rate": 0.4444,
+     "profit_factor": 0.82,
+     "net_r": -9.8,
+     "expectancy_r": -0.099,
+     "max_drawdown_r": 24.285
+    },
+    "delta_expectancy_r": 0.0404,
+    "delta_trades": 5
+   },
+   {
+    "filter": "rsi",
+    "oos_without": {
+     "total_trades": 93,
+     "win_rate": 0.4624,
+     "profit_factor": 0.921,
+     "net_r": -3.884,
+     "expectancy_r": -0.0418,
+     "max_drawdown_r": 13.339
+    },
+    "delta_expectancy_r": 0.0976,
+    "delta_trades": -1
+   },
+   {
+    "filter": "macd",
+    "oos_without": {
+     "total_trades": 96,
+     "win_rate": 0.4375,
+     "profit_factor": 0.784,
+     "net_r": -11.522,
+     "expectancy_r": -0.12,
+     "max_drawdown_r": 21.11
+    },
+    "delta_expectancy_r": 0.0194,
+    "delta_trades": 2
+   },
+   {
+    "filter": "stochastic",
+    "oos_without": {
+     "total_trades": 96,
+     "win_rate": 0.4479,
+     "profit_factor": 0.793,
+     "net_r": -10.658,
+     "expectancy_r": -0.111,
+     "max_drawdown_r": 20.317
+    },
+    "delta_expectancy_r": 0.0284,
+    "delta_trades": 2
+   },
+   {
+    "filter": "volume",
+    "oos_without": {
+     "total_trades": 102,
+     "win_rate": 0.4314,
+     "profit_factor": 0.787,
+     "net_r": -11.934,
+     "expectancy_r": -0.117,
+     "max_drawdown_r": 22.796
+    },
+    "delta_expectancy_r": 0.0224,
+    "delta_trades": 8
+   },
+   {
+    "filter": "market_structure",
+    "oos_without": {
+     "total_trades": 86,
+     "win_rate": 0.4302,
+     "profit_factor": 0.764,
+     "net_r": -11.445,
+     "expectancy_r": -0.1331,
+     "max_drawdown_r": 22.506
+    },
+    "delta_expectancy_r": 0.0063,
+    "delta_trades": -8
+   },
+   {
+    "filter": "bos_choch",
+    "oos_without": {
+     "total_trades": 92,
+     "win_rate": 0.413,
+     "profit_factor": 0.726,
+     "net_r": -14.748,
+     "expectancy_r": -0.1603,
+     "max_drawdown_r": 22.7
+    },
+    "delta_expectancy_r": -0.0209,
+    "delta_trades": -2
+   },
+   {
+    "filter": "liquidity_sweep",
+    "oos_without": {
+     "total_trades": 101,
+     "win_rate": 0.4257,
+     "profit_factor": 0.751,
+     "net_r": -14.096,
+     "expectancy_r": -0.1396,
+     "max_drawdown_r": 23.1
+    },
+    "delta_expectancy_r": -0.0002,
+    "delta_trades": 7
+   },
+   {
+    "filter": "order_block",
+    "oos_without": {
+     "total_trades": 95,
+     "win_rate": 0.4421,
+     "profit_factor": 0.766,
+     "net_r": -12.222,
+     "expectancy_r": -0.1287,
+     "max_drawdown_r": 23.177
+    },
+    "delta_expectancy_r": 0.0107,
+    "delta_trades": 1
+   },
+   {
+    "filter": "fvg",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4468,
+     "profit_factor": 0.861,
+     "net_r": -6.994,
+     "expectancy_r": -0.0744,
+     "max_drawdown_r": 18.595
+    },
+    "delta_expectancy_r": 0.065,
+    "delta_trades": 0
+   },
+   {
+    "filter": "smc",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.763,
+     "net_r": -12.166,
+     "expectancy_r": -0.1294,
+     "max_drawdown_r": 21.825
+    },
+    "delta_expectancy_r": 0.01,
+    "delta_trades": 0
+   },
+   {
+    "filter": "price_action",
+    "oos_without": {
+     "total_trades": 96,
+     "win_rate": 0.4271,
+     "profit_factor": 0.76,
+     "net_r": -12.801,
+     "expectancy_r": -0.1333,
+     "max_drawdown_r": 21.145
+    },
+    "delta_expectancy_r": 0.0061,
+    "delta_trades": 2
+   },
+   {
+    "filter": "support_resistance",
+    "oos_without": {
+     "total_trades": 103,
+     "win_rate": 0.4563,
+     "profit_factor": 0.932,
+     "net_r": -3.469,
+     "expectancy_r": -0.0337,
+     "max_drawdown_r": 17.027
+    },
+    "delta_expectancy_r": 0.1057,
+    "delta_trades": 9
+   },
+   {
+    "filter": "mathematical",
+    "oos_without": {
+     "total_trades": 111,
+     "win_rate": 0.4685,
+     "profit_factor": 0.786,
+     "net_r": -12.394,
+     "expectancy_r": -0.1117,
+     "max_drawdown_r": 21.164
+    },
+    "delta_expectancy_r": 0.0277,
+    "delta_trades": 17
+   },
+   {
+    "filter": "volatility",
+    "oos_without": {
+     "total_trades": 103,
+     "win_rate": 0.4175,
+     "profit_factor": 0.707,
+     "net_r": -16.642,
+     "expectancy_r": -0.1616,
+     "max_drawdown_r": 23.978
+    },
+    "delta_expectancy_r": -0.0222,
+    "delta_trades": 9
+   },
+   {
+    "filter": "htf",
+    "oos_without": {
+     "total_trades": 85,
+     "win_rate": 0.4353,
+     "profit_factor": 0.859,
+     "net_r": -6.545,
+     "expectancy_r": -0.077,
+     "max_drawdown_r": 18.708
+    },
+    "delta_expectancy_r": 0.0624,
+    "delta_trades": -9
+   },
+   {
+    "filter": "volume_delta",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.748,
+     "net_r": -13.103,
+     "expectancy_r": -0.1394,
+     "max_drawdown_r": 22.809
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "cvd",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.748,
+     "net_r": -13.103,
+     "expectancy_r": -0.1394,
+     "max_drawdown_r": 22.809
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "open_interest",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.748,
+     "net_r": -13.103,
+     "expectancy_r": -0.1394,
+     "max_drawdown_r": 22.809
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "funding_rate",
+    "oos_without": {
+     "total_trades": 95,
+     "win_rate": 0.4316,
+     "profit_factor": 0.737,
+     "net_r": -14.003,
+     "expectancy_r": -0.1474,
+     "max_drawdown_r": 23.708
+    },
+    "delta_expectancy_r": -0.008,
+    "delta_trades": 1
+   }
+  ],
+  "proposal": {
+   "status": "REJECTED",
+   "applied": false,
+   "candidate": {
+    "min_score": 40.0,
+    "min_agree": 3,
+    "rr_tp1": 2.0
+   },
+   "candidate_oos": {
+    "total_trades": 68,
+    "win_rate": 0.3529,
+    "profit_factor": 0.691,
+    "net_r": -12.615,
+    "expectancy_r": -0.1855,
+    "max_drawdown_r": 22.389
+   },
+   "baseline_oos": {
+    "total_trades": 94,
+    "win_rate": 0.4362,
+    "profit_factor": 0.748,
+    "net_r": -13.103,
+    "expectancy_r": -0.1394,
+    "max_drawdown_r": 22.809
+   },
+   "folds": [
+    {
+     "fold": 0,
+     "chosen": {
+      "min_score": 40.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 69,
+      "win_rate": 0.4203,
+      "profit_factor": 1.331,
+      "net_r": 10.174,
+      "expectancy_r": 0.1474,
+      "max_drawdown_r": 10.22
+     },
+     "candidate_oos": {
+      "total_trades": 18,
+      "win_rate": 0.2222,
+      "profit_factor": 0.414,
+      "net_r": -7.869,
+      "expectancy_r": -0.4372,
+      "max_drawdown_r": 7.869
+     },
+     "baseline_oos": {
+      "total_trades": 25,
+      "win_rate": 0.36,
+      "profit_factor": 0.37,
+      "net_r": -10.212,
+      "expectancy_r": -0.4085,
+      "max_drawdown_r": 10.212
+     }
+    },
+    {
+     "fold": 1,
+     "chosen": {
+      "min_score": 40.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 87,
+      "win_rate": 0.3793,
+      "profit_factor": 1.074,
+      "net_r": 3.206,
+      "expectancy_r": 0.0369,
+      "max_drawdown_r": 12.366
+     },
+     "candidate_oos": {
+      "total_trades": 16,
+      "win_rate": 0.375,
+      "profit_factor": 0.435,
+      "net_r": -5.255,
+      "expectancy_r": -0.3285,
+      "max_drawdown_r": 5.786
+     },
+     "baseline_oos": {
+      "total_trades": 19,
+      "win_rate": 0.3684,
+      "profit_factor": 0.452,
+      "net_r": -6.126,
+      "expectancy_r": -0.3224,
+      "max_drawdown_r": 8.126
+     }
+    },
+    {
+     "fold": 2,
+     "chosen": {
+      "min_score": 40.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 103,
+      "win_rate": 0.3689,
+      "profit_factor": 0.934,
+      "net_r": -3.517,
+      "expectancy_r": -0.0341,
+      "max_drawdown_r": 19.089
+     },
+     "candidate_oos": {
+      "total_trades": 19,
+      "win_rate": 0.2105,
+      "profit_factor": 0.36,
+      "net_r": -8.198,
+      "expectancy_r": -0.4315,
+      "max_drawdown_r": 8.198
+     },
+     "baseline_oos": {
+      "total_trades": 25,
+      "win_rate": 0.44,
+      "profit_factor": 0.621,
+      "net_r": -5.404,
+      "expectancy_r": -0.2162,
+      "max_drawdown_r": 8.039
+     }
+    },
+    {
+     "fold": 3,
+     "chosen": {
+      "min_score": 40.0,
+      "min_agree": 3,
+      "rr_tp1": 1.5
+     },
+     "is": {
+      "total_trades": 120,
+      "win_rate": 0.3917,
+      "profit_factor": 0.872,
+      "net_r": -7.624,
+      "expectancy_r": -0.0635,
+      "max_drawdown_r": 21.352
+     },
+     "candidate_oos": {
+      "total_trades": 15,
+      "win_rate": 0.6667,
+      "profit_factor": 2.655,
+      "net_r": 8.707,
+      "expectancy_r": 0.5805,
+      "max_drawdown_r": 2.069
+     },
+     "baseline_oos": {
+      "total_trades": 25,
+      "win_rate": 0.56,
+      "profit_factor": 1.828,
+      "net_r": 8.639,
+      "expectancy_r": 0.3456,
+      "max_drawdown_r": 4.68
+     }
+    }
+   ],
+   "reasons": [
+    "candidate OOS PF/expectancy not positive",
+    "beats baseline OOS in only 1/4 folds"
+   ],
+   "next_steps": "If APPROVABLE: save as a configuration version, run it in SHADOW mode, re-check OOS after new data, then an admin may restore it (a rollback version is created automatically)."
+  },
+  "runtime_sec": 125.6
+ },
+ "SOLUSDTM": {
+  "timeframe": "1h",
+  "days": 365,
+  "candles": 8758,
+  "data_source": "KuCoin Futures public REST (real klines + funding); OI/CVD history unavailable in backtest -> NO_DATA, never counted as confirmation",
+  "method": {
+   "folds": 4,
+   "is_ratio": 0.5,
+   "purge_bars": 27,
+   "embargo_bars": 27,
+   "costs": {
+    "taker_fee": 0.0006,
+    "slippage_bps": 3.0,
+    "funding": "historical, charged per settlement"
+   }
+  },
+  "oos": {
+   "total_trades": 91,
+   "win_rate": 0.4396,
+   "profit_factor": 1.006,
+   "net_r": 0.249,
+   "expectancy_r": 0.0027,
+   "max_drawdown_r": 8.984
+  },
+  "oos_full": {
+   "total_trades": 91,
+   "winning_trades": 40,
+   "losing_trades": 51,
+   "win_rate": 0.4396,
+   "profit_factor": 1.006,
+   "net_r": 0.249,
+   "net_profit_usdt": 24.88,
+   "max_drawdown_r": 8.984,
+   "max_drawdown_usdt": 898.42,
+   "expectancy_r": 0.0027,
+   "avg_win_r": 1.1184,
+   "avg_loss_r": -0.8723,
+   "sharpe": 0.033,
+   "recovery_factor": 0.028,
+   "sortino": 0.054,
+   "max_consecutive_losses": 7,
+   "sample_status": "OK",
+   "min_sample_trades": 30,
+   "long": {
+    "trades": 38,
+    "win_rate": 0.2894736842105263,
+    "net_r": -7.612,
+    "expectancy_r": -0.2003
+   },
+   "short": {
+    "trades": 53,
+    "win_rate": 0.5471698113207547,
+    "net_r": 7.861,
+    "expectancy_r": 0.1483
+   },
+   "assumption": "fixed fractional risk 1.0% of 10000 USDT per trade, non-compounded"
+  },
+  "is_last_fold": {
+   "total_trades": 170,
+   "win_rate": 0.3941,
+   "profit_factor": 0.843,
+   "net_r": -13.589,
+   "expectancy_r": -0.0799,
+   "max_drawdown_r": 17.279
+  },
+  "folds": [
+   {
+    "fold": 0,
+    "is": {
+     "total_trades": 102,
+     "win_rate": 0.3824,
+     "profit_factor": 0.813,
+     "net_r": -9.659,
+     "expectancy_r": -0.0947,
+     "max_drawdown_r": 15.907
+    },
+    "oos": {
+     "total_trades": 24,
+     "win_rate": 0.3333,
+     "profit_factor": 0.695,
+     "net_r": -3.939,
+     "expectancy_r": -0.1641,
+     "max_drawdown_r": 6.286
+    }
+   },
+   {
+    "fold": 1,
+    "is": {
+     "total_trades": 126,
+     "win_rate": 0.381,
+     "profit_factor": 0.803,
+     "net_r": -12.485,
+     "expectancy_r": -0.0991,
+     "max_drawdown_r": 17.279
+    },
+    "oos": {
+     "total_trades": 23,
+     "win_rate": 0.4783,
+     "profit_factor": 1.617,
+     "net_r": 6.381,
+     "expectancy_r": 0.2774,
+     "max_drawdown_r": 3.289
+    }
+   },
+   {
+    "fold": 2,
+    "is": {
+     "total_trades": 149,
+     "win_rate": 0.396,
+     "profit_factor": 0.906,
+     "net_r": -7.005,
+     "expectancy_r": -0.047,
+     "max_drawdown_r": 17.279
+    },
+    "oos": {
+     "total_trades": 21,
+     "win_rate": 0.381,
+     "profit_factor": 0.449,
+     "net_r": -6.678,
+     "expectancy_r": -0.318,
+     "max_drawdown_r": 6.678
+    }
+   },
+   {
+    "fold": 3,
+    "is": {
+     "total_trades": 170,
+     "win_rate": 0.3941,
+     "profit_factor": 0.843,
+     "net_r": -13.589,
+     "expectancy_r": -0.0799,
+     "max_drawdown_r": 17.279
+    },
+    "oos": {
+     "total_trades": 23,
+     "win_rate": 0.5652,
+     "profit_factor": 1.493,
+     "net_r": 4.485,
+     "expectancy_r": 0.195,
+     "max_drawdown_r": 3.619
+    }
+   }
+  ],
+  "verdict": {
+   "edge_proven": false,
+   "positive_folds": 2,
+   "folds_with_trades": 4,
+   "reasons": [
+    "positive expectancy in only 2/4 OOS folds"
+   ]
+  },
+  "breakdowns": {
+   "by_direction": {
+    "LONG": {
+     "total_trades": 38,
+     "win_rate": 0.2895,
+     "profit_factor": 0.678,
+     "net_r": -7.612,
+     "expectancy_r": -0.2003,
+     "max_drawdown_r": 11.353
+    },
+    "SHORT": {
+     "total_trades": 53,
+     "win_rate": 0.5472,
+     "profit_factor": 1.377,
+     "net_r": 7.861,
+     "expectancy_r": 0.1483,
+     "max_drawdown_r": 5.618
+    }
+   },
+   "by_regime": {
+    "bear": {
+     "total_trades": 36,
+     "win_rate": 0.5278,
+     "profit_factor": 1.243,
+     "net_r": 3.619,
+     "expectancy_r": 0.1005,
+     "max_drawdown_r": 5.809
+    },
+    "bull": {
+     "total_trades": 23,
+     "win_rate": 0.2609,
+     "profit_factor": 0.607,
+     "net_r": -6.062,
+     "expectancy_r": -0.2635,
+     "max_drawdown_r": 8.951
+    },
+    "range": {
+     "total_trades": 32,
+     "win_rate": 0.4688,
+     "profit_factor": 1.19,
+     "net_r": 2.691,
+     "expectancy_r": 0.0841,
+     "max_drawdown_r": 4.578
+    }
+   },
+   "by_quality": {
+    "B": {
+     "total_trades": 12,
+     "win_rate": 0.3333,
+     "profit_factor": 0.555,
+     "net_r": -3.206,
+     "expectancy_r": -0.2672,
+     "max_drawdown_r": 4.263
+    },
+    "C": {
+     "total_trades": 79,
+     "win_rate": 0.4557,
+     "profit_factor": 1.093,
+     "net_r": 3.455,
+     "expectancy_r": 0.0437,
+     "max_drawdown_r": 9.044
+    }
+   },
+   "by_fold": {
+    "0": {
+     "total_trades": 24,
+     "win_rate": 0.3333,
+     "profit_factor": 0.695,
+     "net_r": -3.939,
+     "expectancy_r": -0.1641,
+     "max_drawdown_r": 6.286
+    },
+    "1": {
+     "total_trades": 23,
+     "win_rate": 0.4783,
+     "profit_factor": 1.617,
+     "net_r": 6.381,
+     "expectancy_r": 0.2774,
+     "max_drawdown_r": 3.289
+    },
+    "2": {
+     "total_trades": 21,
+     "win_rate": 0.381,
+     "profit_factor": 0.449,
+     "net_r": -6.678,
+     "expectancy_r": -0.318,
+     "max_drawdown_r": 6.678
+    },
+    "3": {
+     "total_trades": 23,
+     "win_rate": 0.5652,
+     "profit_factor": 1.493,
+     "net_r": 4.485,
+     "expectancy_r": 0.195,
+     "max_drawdown_r": 3.619
+    }
+   },
+   "status_counts": {
+    "SL": 38,
+    "EXPIRED": 27,
+    "TP1_EXPIRED": 9,
+    "TP1_TP2": 12,
+    "TP1_BE": 5
+   },
+   "median_bars_to_tp1_or_better": 20
+  },
+  "calibration": {
+   "buckets": [
+    {
+     "bucket": "0-39",
+     "is_n": 90,
+     "is_win_rate": 0.3778,
+     "oos_n": 51,
+     "oos_win_rate": 0.4118,
+     "reliable": true
+    },
+    {
+     "bucket": "40-49",
+     "is_n": 55,
+     "is_win_rate": 0.4364,
+     "oos_n": 28,
+     "oos_win_rate": 0.5357,
+     "reliable": true
+    },
+    {
+     "bucket": "50-59",
+     "is_n": 20,
+     "is_win_rate": 0.35,
+     "oos_n": 11,
+     "oos_win_rate": 0.3636,
+     "reliable": true
+    },
+    {
+     "bucket": "60-69",
+     "is_n": 5,
+     "is_win_rate": 0.4,
+     "oos_n": 1,
+     "oos_win_rate": 0.0,
+     "reliable": false
+    }
+   ],
+   "brier": 0.2457,
+   "brier_baseline": 0.2484,
+   "brier_skill": 0.0111,
+   "monotonic_reliable_buckets": false,
+   "note": "brier_skill > 0 means score buckets predict OOS wins better than the constant IS base rate. Quality labels may only be presented as calibrated if brier_skill > 0 and buckets are monotonic."
+  },
+  "monte_carlo": {
+   "runs": 5000,
+   "net_r_p05": -17.569,
+   "net_r_p50": 0.186,
+   "net_r_p95": 18.639,
+   "prob_net_r_le_0": 0.494,
+   "max_dd_r_p50": 11.019,
+   "max_dd_r_p95": 22.401
+  },
+  "ablation": [
+   {
+    "filter": "ema",
+    "oos_without": {
+     "total_trades": 95,
+     "win_rate": 0.3789,
+     "profit_factor": 0.788,
+     "net_r": -10.962,
+     "expectancy_r": -0.1154,
+     "max_drawdown_r": 16.922
+    },
+    "delta_expectancy_r": -0.1181,
+    "delta_trades": 4
+   },
+   {
+    "filter": "rsi",
+    "oos_without": {
+     "total_trades": 90,
+     "win_rate": 0.4444,
+     "profit_factor": 1.026,
+     "net_r": 1.123,
+     "expectancy_r": 0.0125,
+     "max_drawdown_r": 8.334
+    },
+    "delta_expectancy_r": 0.0098,
+    "delta_trades": -1
+   },
+   {
+    "filter": "macd",
+    "oos_without": {
+     "total_trades": 93,
+     "win_rate": 0.4409,
+     "profit_factor": 0.994,
+     "net_r": -0.283,
+     "expectancy_r": -0.003,
+     "max_drawdown_r": 9.352
+    },
+    "delta_expectancy_r": -0.0057,
+    "delta_trades": 2
+   },
+   {
+    "filter": "stochastic",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4396,
+     "profit_factor": 0.99,
+     "net_r": -0.463,
+     "expectancy_r": -0.0051,
+     "max_drawdown_r": 9.936
+    },
+    "delta_expectancy_r": -0.0078,
+    "delta_trades": 0
+   },
+   {
+    "filter": "volume",
+    "oos_without": {
+     "total_trades": 103,
+     "win_rate": 0.4466,
+     "profit_factor": 1.066,
+     "net_r": 3.344,
+     "expectancy_r": 0.0325,
+     "max_drawdown_r": 10.87
+    },
+    "delta_expectancy_r": 0.0298,
+    "delta_trades": 12
+   },
+   {
+    "filter": "market_structure",
+    "oos_without": {
+     "total_trades": 85,
+     "win_rate": 0.4353,
+     "profit_factor": 0.981,
+     "net_r": -0.799,
+     "expectancy_r": -0.0094,
+     "max_drawdown_r": 11.155
+    },
+    "delta_expectancy_r": -0.0121,
+    "delta_trades": -6
+   },
+   {
+    "filter": "bos_choch",
+    "oos_without": {
+     "total_trades": 88,
+     "win_rate": 0.4205,
+     "profit_factor": 0.949,
+     "net_r": -2.251,
+     "expectancy_r": -0.0256,
+     "max_drawdown_r": 13.499
+    },
+    "delta_expectancy_r": -0.0283,
+    "delta_trades": -3
+   },
+   {
+    "filter": "liquidity_sweep",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4574,
+     "profit_factor": 1.082,
+     "net_r": 3.648,
+     "expectancy_r": 0.0388,
+     "max_drawdown_r": 9.892
+    },
+    "delta_expectancy_r": 0.0361,
+    "delta_trades": 3
+   },
+   {
+    "filter": "order_block",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.981,
+     "net_r": -0.872,
+     "expectancy_r": -0.0093,
+     "max_drawdown_r": 9.685
+    },
+    "delta_expectancy_r": -0.012,
+    "delta_trades": 3
+   },
+   {
+    "filter": "fvg",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.963,
+     "net_r": -1.719,
+     "expectancy_r": -0.0183,
+     "max_drawdown_r": 10.068
+    },
+    "delta_expectancy_r": -0.021,
+    "delta_trades": 3
+   },
+   {
+    "filter": "smc",
+    "oos_without": {
+     "total_trades": 94,
+     "win_rate": 0.4362,
+     "profit_factor": 0.999,
+     "net_r": -0.025,
+     "expectancy_r": -0.0003,
+     "max_drawdown_r": 9.17
+    },
+    "delta_expectancy_r": -0.003,
+    "delta_trades": 3
+   },
+   {
+    "filter": "price_action",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4286,
+     "profit_factor": 0.953,
+     "net_r": -2.107,
+     "expectancy_r": -0.0232,
+     "max_drawdown_r": 9.582
+    },
+    "delta_expectancy_r": -0.0259,
+    "delta_trades": 0
+   },
+   {
+    "filter": "support_resistance",
+    "oos_without": {
+     "total_trades": 108,
+     "win_rate": 0.4537,
+     "profit_factor": 0.982,
+     "net_r": -1.008,
+     "expectancy_r": -0.0093,
+     "max_drawdown_r": 14.514
+    },
+    "delta_expectancy_r": -0.012,
+    "delta_trades": 17
+   },
+   {
+    "filter": "mathematical",
+    "oos_without": {
+     "total_trades": 106,
+     "win_rate": 0.3774,
+     "profit_factor": 0.757,
+     "net_r": -14.763,
+     "expectancy_r": -0.1393,
+     "max_drawdown_r": 19.144
+    },
+    "delta_expectancy_r": -0.142,
+    "delta_trades": 15
+   },
+   {
+    "filter": "volatility",
+    "oos_without": {
+     "total_trades": 107,
+     "win_rate": 0.4486,
+     "profit_factor": 0.974,
+     "net_r": -1.367,
+     "expectancy_r": -0.0128,
+     "max_drawdown_r": 11.289
+    },
+    "delta_expectancy_r": -0.0155,
+    "delta_trades": 16
+   },
+   {
+    "filter": "htf",
+    "oos_without": {
+     "total_trades": 86,
+     "win_rate": 0.4767,
+     "profit_factor": 1.052,
+     "net_r": 2.11,
+     "expectancy_r": 0.0245,
+     "max_drawdown_r": 10.081
+    },
+    "delta_expectancy_r": 0.0218,
+    "delta_trades": -5
+   },
+   {
+    "filter": "volume_delta",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4396,
+     "profit_factor": 1.006,
+     "net_r": 0.249,
+     "expectancy_r": 0.0027,
+     "max_drawdown_r": 8.984
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "cvd",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4396,
+     "profit_factor": 1.006,
+     "net_r": 0.249,
+     "expectancy_r": 0.0027,
+     "max_drawdown_r": 8.984
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "open_interest",
+    "oos_without": {
+     "total_trades": 91,
+     "win_rate": 0.4396,
+     "profit_factor": 1.006,
+     "net_r": 0.249,
+     "expectancy_r": 0.0027,
+     "max_drawdown_r": 8.984
+    },
+    "delta_expectancy_r": 0.0,
+    "delta_trades": 0
+   },
+   {
+    "filter": "funding_rate",
+    "oos_without": {
+     "total_trades": 92,
+     "win_rate": 0.4348,
+     "profit_factor": 0.982,
+     "net_r": -0.799,
+     "expectancy_r": -0.0087,
+     "max_drawdown_r": 10.032
+    },
+    "delta_expectancy_r": -0.0114,
+    "delta_trades": 1
+   }
+  ],
+  "proposal": {
+   "status": "REJECTED",
+   "applied": false,
+   "candidate": {
+    "min_score": 60.0,
+    "min_agree": 3,
+    "rr_tp1": 1.5
+   },
+   "candidate_oos": {
+    "total_trades": 27,
+    "win_rate": 0.3333,
+    "profit_factor": 0.642,
+    "net_r": -5.358,
+    "expectancy_r": -0.1985,
+    "max_drawdown_r": 6.642
+   },
+   "baseline_oos": {
+    "total_trades": 91,
+    "win_rate": 0.4396,
+    "profit_factor": 1.006,
+    "net_r": 0.249,
+    "expectancy_r": 0.0027,
+    "max_drawdown_r": 8.984
+   },
+   "folds": [
+    {
+     "fold": 0,
+     "chosen": {
+      "min_score": 30.0,
+      "min_agree": 3,
+      "rr_tp1": 2.0
+     },
+     "is": {
+      "total_trades": 105,
+      "win_rate": 0.3524,
+      "profit_factor": 0.828,
+      "net_r": -9.652,
+      "expectancy_r": -0.0919,
+      "max_drawdown_r": 18.372
+     },
+     "candidate_oos": {
+      "total_trades": 24,
+      "win_rate": 0.375,
+      "profit_factor": 0.81,
+      "net_r": -2.252,
+      "expectancy_r": -0.0938,
+      "max_drawdown_r": 6.642
+     },
+     "baseline_oos": {
+      "total_trades": 24,
+      "win_rate": 0.3333,
+      "profit_factor": 0.695,
+      "net_r": -3.939,
+      "expectancy_r": -0.1641,
+      "max_drawdown_r": 6.286
+     }
+    },
+    {
+     "fold": 1,
+     "chosen": {
+      "min_score": 60.0,
+      "min_agree": 3,
+      "rr_tp1": 1.5
+     },
+     "is": {
+      "total_trades": 10,
+      "win_rate": 0.7,
+      "profit_factor": 1.937,
+      "net_r": 2.917,
+      "expectancy_r": 0.2917,
+      "max_drawdown_r": 1.056
+     },
+     "candidate_oos": {
+      "total_trades": 0,
+      "win_rate": null,
+      "profit_factor": null,
+      "net_r": 0,
+      "expectancy_r": null,
+      "max_drawdown_r": 0.0
+     },
+     "baseline_oos": {
+      "total_trades": 23,
+      "win_rate": 0.4783,
+      "profit_factor": 1.617,
+      "net_r": 6.381,
+      "expectancy_r": 0.2774,
+      "max_drawdown_r": 3.289
+     }
+    },
+    {
+     "fold": 2,
+     "chosen": {
+      "min_score": 60.0,
+      "min_agree": 3,
+      "rr_tp1": 1.5
+     },
+     "is": {
+      "total_trades": 10,
+      "win_rate": 0.7,
+      "profit_factor": 1.937,
+      "net_r": 2.917,
+      "expectancy_r": 0.2917,
+      "max_drawdown_r": 1.056
+     },
+     "candidate_oos": {
+      "total_trades": 3,
+      "win_rate": 0.0,
+      "profit_factor": 0.0,
+      "net_r": -3.106,
+      "expectancy_r": -1.0354,
+      "max_drawdown_r": 3.106
+     },
+     "baseline_oos": {
+      "total_trades": 21,
+      "win_rate": 0.381,
+      "profit_factor": 0.449,
+      "net_r": -6.678,
+      "expectancy_r": -0.318,
+      "max_drawdown_r": 6.678
+     }
+    },
+    {
+     "fold": 3,
+     "chosen": {
+      "min_score": 60.0,
+      "min_agree": 3,
+      "rr_tp1": 1.5
+     },
+     "is": {
+      "total_trades": 13,
+      "win_rate": 0.5385,
+      "profit_factor": 0.97,
+      "net_r": -0.189,
+      "expectancy_r": -0.0145,
+      "max_drawdown_r": 3.943
+     },
+     "candidate_oos": {
+      "total_trades": 0,
+      "win_rate": null,
+      "profit_factor": null,
+      "net_r": 0,
+      "expectancy_r": null,
+      "max_drawdown_r": 0.0
+     },
+     "baseline_oos": {
+      "total_trades": 23,
+      "win_rate": 0.5652,
+      "profit_factor": 1.493,
+      "net_r": 4.485,
+      "expectancy_r": 0.195,
+      "max_drawdown_r": 3.619
+     }
+    }
+   ],
+   "reasons": [
+    "only 27 OOS trades",
+    "candidate OOS PF/expectancy not positive",
+    "beats baseline OOS in only 1/4 folds"
+   ],
+   "next_steps": "If APPROVABLE: save as a configuration version, run it in SHADOW mode, re-check OOS after new data, then an admin may restore it (a rollback version is created automatically)."
+  },
+  "runtime_sec": 123.3
+ }
+}
