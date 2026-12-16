@@ -14,17 +14,19 @@ export async function initDefaults(db, force = false) {
   initialized = true;
 }
 
-export async function allSettings(db) {
-  const rows = (await db.prepare("SELECT key,value FROM af_settings").all()).results;
+function settingsFromRows(rows) {
   const m = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
   const out = defaultSettings();
   for (const k of Object.keys(out)) if (k in m) out[k] = m[k];
   out.risk_pct = Math.min(out.risk_pct, 1.0); // hard cap, even if the DB was edited by hand
   return out;
 }
+export async function allSettings(db) {
+  const rows = (await db.prepare("SELECT key,value FROM af_settings").all()).results;
+  return settingsFromRows(rows);
+}
 
-export async function filtersState(db) {
-  const rows = (await db.prepare("SELECT filter_id,enabled,params,version,updated_at,updated_by FROM af_filter_settings").all()).results;
+function filtersFromRows(rows) {
   const m = Object.fromEntries(rows.map((r) => [r.filter_id, r]));
   const out = {};
   for (const [fid, spec] of Object.entries(REGISTRY)) {
@@ -35,12 +37,24 @@ export async function filtersState(db) {
   }
   return out;
 }
+export async function filtersState(db) {
+  const rows = (await db.prepare("SELECT filter_id,enabled,params,version,updated_at,updated_by FROM af_filter_settings").all()).results;
+  return filtersFromRows(rows);
+}
 function pruneUnknown(spec, p) { const keys = new Set(["weight", "required", ...Object.keys(spec.schema)]); return Object.fromEntries(Object.entries(p || {}).filter(([k]) => keys.has(k))); }
 
 export async function snapshot(db) {
   await initDefaults(db);
-  const [settings, filters] = await Promise.all([allSettings(db), filtersState(db)]);
-  return { settings, filters };
+  // D1 batch executes these reads sequentially in one transaction, so a scan
+  // cannot combine settings from before an admin edit with filters from after it.
+  const [settingsResult, filtersResult] = await db.batch([
+    db.prepare("SELECT key,value FROM af_settings"),
+    db.prepare("SELECT filter_id,enabled,params,version,updated_at,updated_by FROM af_filter_settings"),
+  ]);
+  return {
+    settings: settingsFromRows(settingsResult.results || []),
+    filters: filtersFromRows(filtersResult.results || []),
+  };
 }
 
 export async function setSetting(db, key, value, actor) {
