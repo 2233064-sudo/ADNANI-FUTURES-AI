@@ -67,7 +67,7 @@ export function decide(ctx, results, s) {
     const lv = rk.structuralLevels(direction, ctx.last.close, ctx.candles, atr, s);
     d.levels = lv;
     const holdH = (s.signal_expiry_bars * (ctx.barCloseMs - ctx.last.ts)) / 3600000 / 2;
-    const fund = (Math.abs(ctx.fundingRate || 0) * lv.entry * holdH) / 8;
+    const fund = ((ctx.fundingRate || 0) * lv.entry * holdH) / 8;
     d.net_rr = round(rk.netRr(direction, lv.entry, lv.stop_loss, (lv.tp1 + lv.tp2) / 2, s.taker_fee, s.slippage_bps, fund), 3);
     if (d.net_rr < s.min_net_rr) rej.push(`net RR ${fixed(d.net_rr, 2)} after costs < minimum ${fstr(s.min_net_rr)}`);
   } catch (e) {
