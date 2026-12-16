@@ -1,6 +1,6 @@
 import pytest
 
-from adnani.backtest.engine import backtest, precompute, simulate_run, walk_forward
+from adnani.backtest.engine import backtest, optimise, precompute, simulate_run, walk_forward
 from adnani.backtest.metrics import metrics
 from adnani.backtest.sim import simulate
 from adnani.exchange.kucoin import Candle
@@ -17,6 +17,23 @@ def C(i, o, h, l, c):
 def test_stop_first_when_both_touched():
     r = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 100, 103, 97, 101)], 10, 0, 0)
     assert r.status == "SL" and r.result_r == pytest.approx(-1.0)
+
+
+def test_stop_market_gap_fills_at_worse_candle_open():
+    long_gap = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 95, 97, 94, 96)], 10, 0, 0)
+    short_gap = simulate("SHORT", 100, 102, 98, 96, 0, [C(1, 105, 106, 104, 105)], 10, 0, 0)
+    assert long_gap.status == "SL" and long_gap.exit_price == pytest.approx(95)
+    assert short_gap.status == "SL" and short_gap.exit_price == pytest.approx(105)
+    assert long_gap.result_r == pytest.approx(-2.5)
+    assert short_gap.result_r == pytest.approx(-2.5)
+
+
+def test_breakeven_stop_after_tp1_respects_gap_open():
+    future = [C(1, 100, 102.5, 99.5, 102), C(2, 95, 101, 94, 96)]
+    result = simulate("LONG", 100, 98, 102, 104, 0, future, 10, 0, 0)
+    assert result.status == "TP1_BE"
+    assert result.exit_price == pytest.approx((102 * 0.5) + (95 * 0.5))
+    assert result.result_r == pytest.approx(-0.75)
 
 
 def test_tp1_then_breakeven():
@@ -85,10 +102,14 @@ def test_backtest_runs_on_real_data(real):
 def test_walk_forward_flags(real):
     snap = default_snapshot()
     rep = walk_forward("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, folds=2,
-                       grid={"min_score": [15.0, 25.0], "min_agree": [2]})
+                       grid={"min_score": [15.0, 25.0], "min_agree": [2]}, start=300)
     assert len(rep["folds"]) == 2
     assert all(t["oos"] for t in rep["trades"])
     assert "flags" in rep["overfitting"]
+    assert rep["metrics"]["oos_bars_evaluated"] == sum(f["oos_bars"] for f in rep["folds"])
+    assert rep["metrics"]["max_drawdown_scope"] == "worst_single_oos_fold"
+    assert rep["metrics"]["max_drawdown_r"] == max(f["oos"]["max_drawdown_r"] or 0 for f in rep["folds"])
+    assert rep["metrics"]["sharpe_scope"] == "aggregate_oos_trades_across_disjoint_folds"
     if rep["metrics"]["total_trades"] < 30:
         assert any("LOW SAMPLE" in f for f in rep["overfitting"]["flags"])
 
@@ -108,3 +129,55 @@ def test_simulate_run_respects_daily_loss(real):
         for t in ts[:-1]:
             running += t["result_r"]
         assert running > -0.5 - 1e-9 or len(ts) == 1
+
+
+def test_300_bar_warmup_is_excluded_from_python_backtest_evaluation(real):
+    snap = default_snapshot()
+    warmup = 300
+    bars = precompute("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap["filters"], start=warmup)
+    assert bars[0].i == warmup
+    report = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, start=warmup)
+    assert report["metrics"]["bars_evaluated"] == len(bars)
+
+
+def test_simulate_run_does_not_borrow_candles_past_segment(monkeypatch):
+    from types import SimpleNamespace
+    import adnani.backtest.engine as engine_module
+    from adnani.backtest.engine import PrecomputedBar
+
+    decision = SimpleNamespace(
+        is_signal=True, decision="LONG",
+        levels=SimpleNamespace(entry=100, stop_loss=98, tp1=102, tp2=104),
+        setup_score=80, quality="A", agree=3,
+    )
+    monkeypatch.setattr(engine_module, "decide", lambda *args: decision)
+    candles = [
+        C(0, 100, 100, 100, 100),
+        C(1, 100, 101, 99, 100),       # no exit level touched
+        C(2, 100, 105, 99, 104),       # TP1 and TP2 only beyond segment
+    ]
+    bars = [PrecomputedBar(0, None, [])]
+    settings = {
+        "max_daily_loss_r": 3, "signal_expiry_bars": 2,
+        "taker_fee": 0, "slippage_bps": 0, "cooldown_bars": 0,
+    }
+
+    bounded = simulate_run(candles, bars, settings, [], "1h", end_index_exclusive=2)
+    unbounded = simulate_run(candles, bars, settings, [], "1h")
+
+    assert bounded == []
+    assert len(unbounded) == 1
+    assert unbounded[0]["status"] == "TP1_TP2"
+
+
+def test_optimizer_returns_no_candidate_when_every_combo_is_below_minimum(monkeypatch):
+    import adnani.backtest.engine as engine_module
+    from adnani.backtest.engine import optimise
+
+    monkeypatch.setattr(engine_module, "simulate_run", lambda *args, **kwargs: [])
+    candles, bars, funding = [], [], []
+    settings = {"account_equity": 10_000, "risk_pct": 1}
+    best, tried = optimise(candles, bars, settings, funding, "1h",
+                           grid={"min_score": [10, 20]}, min_trades=5)
+    assert best is None
+    assert len(tried) == 2
