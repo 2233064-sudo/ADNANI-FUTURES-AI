@@ -3,7 +3,7 @@
 import { backtest, walkForward, precompute } from "/assets/engine/backtest.js";
 import { parseKline, tfMs, findGaps } from "/assets/engine/kucoin.js";
 import { HTF_MAP } from "/assets/engine/filters.js";
-import { buildDataset } from "/assets/dataset.js";
+import { buildDataset, assertNoCandleGaps } from "/assets/dataset.js";
 
 const prog = (p, text) => postMessage({ type: "progress", p, text });
 // KuCoin public quota is per egress IP and Cloudflare IPs are shared, so pace requests and honour reset hints.
@@ -49,6 +49,8 @@ onmessage = async (ev) => {
     const start = end - Math.round((days * 86400000) / step) * step - warm * step;
     const candles = await klines(symbol, tf, start, end, `${symbol} ${tf}`, 0, 0.35);
     if (candles.length < 400) throw new Error(`کندل کافی نیست (${candles.length})`);
+    const gaps = findGaps(candles, tf);
+    assertNoCandleGaps(gaps);
     const htf = {};
     const hp = snapshot.filters.htf;
     if (hp && hp.enabled) {
@@ -74,7 +76,6 @@ onmessage = async (ev) => {
     }
     const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
     const endMs = candles[candles.length - 1].ts;
-    const gaps = findGaps(candles, tf);
     const dataset = await buildDataset({
       symbol, timeframe: tf, startMs, endMs, runMode: mode,
       folds: mode === "walkforward" ? folds : null,
