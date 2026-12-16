@@ -2,7 +2,7 @@
 // Images are embedded at build time (brand.gen.js) and uploaded once; the banner file_id is cached in af_kv.
 import { BANNER_JPG, PROFILE_JPG } from "./brand.gen.js";
 
-export const BRAND_VERSION = "2";
+export const BRAND_VERSION = "3"; // 3: admin commands /cleanup and /groups
 /** A Bot API token looks like <digits>:<35+ chars>; anything else would produce 404 Not Found. */
 export const telegramConfigured = (env) => /^\d{5,}:[A-Za-z0-9_-]{30,}$/.test(String((env && env.TELEGRAM_BOT_TOKEN) || ""));
 const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -73,6 +73,7 @@ const ADMIN_EXTRA = [
   ["report", "🗓 گزارش روزانه"], ["status", "🧭 وضعیت ارزها و موتور"], ["scan", "🔎 اسکن اکنون"], ["watchlist", "🎯 فهرست پایش"],
   ["performance", "📈 عملکرد ثبت‌شده"], ["filters", "🧪 فیلترها"], ["settings", "⚙️ تنظیمات"],
   ["symbols", "🪙 مدیریت ارزها"], ["dashboard", "🖥 داشبورد وب"], ["errors", "🧯 خطاهای اخیر"],
+  ["cleanup", "🧹 پاک‌سازی سیگنال‌ها"], ["groups", "👥 گروه‌ها"],
 ];
 const cmds = (a) => a.map(([command, description]) => ({ command, description }));
 

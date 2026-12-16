@@ -231,3 +231,18 @@ test("api: server-side permission checks on extension endpoints (no UI-only gati
   const q = await (await call(viewer, "quality")).json();
   assert.equal(q.ok, true);
 });
+
+test("migrations: 0006 rollback restores the 0005 schema and keeps pre-existing signals", { skip }, async () => {
+  const { readdirSync } = await import("node:fs");
+  const db = makeD1({ migrate: false });
+  const dir = new URL("../migrations/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+  for (const f of files.filter((x) => x < "0006")) db.raw.exec(readFileSync(new URL(f, dir), "utf8"));
+  const schema = () => db.raw.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all().map((r) => `${r.type}:${r.name}:${r.sql}`);
+  const before = schema();
+  sig(db, { id: "KEEP1", status: "SL" });
+  db.raw.exec(readFileSync(new URL("0006_lifecycle_groups_cleanup.sql", dir), "utf8"));
+  db.raw.exec(readFileSync(new URL("rollback/0006_down.sql", dir), "utf8"));
+  assert.deepEqual(schema(), before);
+  assert.equal(db.raw.prepare("SELECT status FROM af_signals WHERE id='KEEP1'").get().status, "SL");
+});

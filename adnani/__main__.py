@@ -20,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("backtest", help="historical backtest / walk-forward on real KuCoin data")
     b.add_argument("symbol"); b.add_argument("timeframe"); b.add_argument("--days", type=int, default=180)
     b.add_argument("--walkforward", action="store_true"); b.add_argument("--folds", type=int, default=4)
+    rs = sub.add_parser("research", help="OOS research report: purged walk-forward, ablation, calibration, Monte Carlo (proposals only)")
+    rs.add_argument("symbol"); rs.add_argument("timeframe"); rs.add_argument("--days", type=int, default=365)
+    rs.add_argument("--folds", type=int, default=4); rs.add_argument("--is-ratio", type=float, default=0.5)
+    rs.add_argument("--embargo", type=int, default=None); rs.add_argument("--quick", action="store_true", help="skip ablation and grid")
+    rs.add_argument("--out", default=None, help="output directory (default: <home>/research)")
     sub.add_parser("backup", help="online database backup")
     sub.add_parser("status", help="database & configuration status")
     f = sub.add_parser("filters", help="list / enable / disable / set / reset filters")
@@ -56,6 +61,15 @@ def main(argv: list[str] | None = None) -> int:
         if a.walkforward:
             out["folds"], out["overfitting"] = rep["folds"], rep["overfitting"]
         print(json.dumps(out, indent=2, default=str))
+    elif a.cmd == "research":
+        from pathlib import Path
+        from .exchange.kucoin import KuCoinFuturesClient
+        from .research.runner import research, write
+        rep = research(cfg.db_path, KuCoinFuturesClient(), a.symbol.upper(), a.timeframe, a.days, a.folds, a.is_ratio, a.embargo,
+                       with_ablation=not a.quick, with_grid=not a.quick, progress=lambda i, n: print(f"  {i}/{n} bars", file=sys.stderr))
+        path = write(rep, Path(a.out) if a.out else cfg.home / "research")
+        print(json.dumps({"file": str(path), "oos": rep["oos"], "verdict": rep["verdict"], "calibration_brier_skill": rep["calibration"].get("brier_skill"),
+                          "proposal": (rep.get("proposal") or {}).get("status")}, indent=2, default=str))
     elif a.cmd == "backup":
         from . import db
         print(db.backup(cfg.db_path, cfg.backup_dir))
