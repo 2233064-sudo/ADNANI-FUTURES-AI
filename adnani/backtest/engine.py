@@ -137,7 +137,7 @@ def optimise(candles, bars, settings, funding, tf, grid: dict | None = None, min
         score = m["expectancy_r"] if m["total_trades"] >= min_trades and m["expectancy_r"] is not None else float("-inf")
         tried.append({"params": dict(zip(keys, combo)), "trades": m["total_trades"], "expectancy_r": m["expectancy_r"],
                       "profit_factor": m["profit_factor"]})
-        if best is None or score > best[0]:
+        if score != float("-inf") and (best is None or score > best[0]):
             best = (score, dict(zip(keys, combo)), m)
     return best, tried
 
@@ -160,14 +160,26 @@ def walk_forward(symbol: str, tf: str, candles: list[Candle], htf: dict, funding
         is_end_exclusive = oos_bars[0].i if oos_bars else fold_end_exclusive
         best, tried = optimise(candles, is_bars, base, funding, tf, grid, min_trades=5,
                                end_index_exclusive=is_end_exclusive)
-        params = best[1]
-        s = dict(base, **params)
+        if best is None:
+            # No parameter set met min_trades. Use the unmodified baseline for OOS,
+            # and label the fold as insufficient rather than inventing an "optimum".
+            params = {}
+            s = dict(base)
+            m_is = metrics(simulate_run(candles, is_bars, s, funding, tf, is_end_exclusive),
+                           s["account_equity"], s["risk_pct"])
+            optimization_status = "INSUFFICIENT_TRADES"
+        else:
+            params = best[1]
+            s = dict(base, **params)
+            m_is = best[2]
+            optimization_status = "OPTIMIZED"
         # A trade must resolve inside its own IS/OOS segment; never borrow candles from the next segment.
         t_oos = simulate_run(candles, oos_bars, s, funding, tf, fold_end_exclusive)
         for t in t_oos:
             t["oos"], t["fold"] = True, k
-        m_is, m_oos = best[2], metrics(t_oos, s["account_equity"], s["risk_pct"])
-        report.append({"fold": k, "is_bars": len(is_bars), "oos_bars": len(oos_bars), "best_params": params,
+        m_oos = metrics(t_oos, s["account_equity"], s["risk_pct"])
+        report.append({"fold": k, "is_bars": len(is_bars), "oos_bars": len(oos_bars),
+                       "best_params": params if best is not None else None, "optimization_status": optimization_status,
                        "is": _short(m_is), "oos": _short(m_oos), "combos_tested": len(tried)})
         oos_trades += t_oos
         if m_is["expectancy_r"] is not None:
@@ -183,6 +195,8 @@ def walk_forward(symbol: str, tf: str, candles: list[Candle], htf: dict, funding
             flags.append("OVERFIT: in-sample positive but out-of-sample expectancy <= 0")
         elif mis > 0 and moos < 0.5 * mis:
             flags.append("DEGRADATION: OOS expectancy < 50% of in-sample")
+    if any(f["optimization_status"] == "INSUFFICIENT_TRADES" for f in report):
+        flags.append("INSUFFICIENT IS SAMPLE: one or more folds had no eligible optimizer candidate; baseline parameters used")
     if agg["total_trades"] < 30:
         flags.append(f"LOW SAMPLE: only {agg['total_trades']} OOS trades - not statistically meaningful")
     params_seen = {str(f["best_params"]) for f in report}
