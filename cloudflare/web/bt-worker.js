@@ -75,10 +75,13 @@ onmessage = async (ev) => {
     }
     const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
     const endMs = candles[candles.length - 1].ts;
-    const digest = await sha256(candles);
-    const evaluationDigest = await sha256(candles.slice(warm));
+    const candleRows = candles.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0]);
+    const digest = await sha256(candleRows);
+    const evaluationDigest = await sha256(candleRows.slice(warm));
     const dataset = {
       format: "adnani-backtest-dataset-v1",
+      hash_algorithm: "SHA-256",
+      dataset_hash_scope: "JSON.stringify of all dataset fields except dataset_sha256",
       symbol, timeframe: tf, start_ms: startMs, end_ms: endMs,
       requested_days: days,
       requested_start_ms: start + warm * step,
@@ -88,9 +91,9 @@ onmessage = async (ev) => {
       evaluation_start_ms: startMs,
       evaluation_end_ms: endMs,
       warmup_bars: warm,
-      data_candle_count: candles.length,
-      evaluation_candle_count: Math.max(0, candles.length - warm),
-      candles: candles.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0]),
+      data_candle_count: candleRows.length,
+      evaluation_candle_count: Math.max(0, candleRows.length - warm),
+      candles: candleRows,
       htf: Object.fromEntries(Object.entries(htf).map(([key, rows]) => [key, rows.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0])])),
       funding: fund,
       settings: snapshot.settings,
