@@ -25,6 +25,14 @@ test("funding history rejects missing rate/timepoint rather than introducing NaN
     () => normalizeFundingHistory([{ symbol: "XBTUSDTM", fundingRate: 0.0001 }], 0, 8 * H),
     /incomplete funding history row/,
   );
+  assert.throws(
+    () => normalizeFundingHistory([{ timepoint: " ", fundingRate: 0.0001 }], 0, 8 * H),
+    /incomplete funding history row/,
+  );
+  assert.throws(
+    () => normalizeFundingHistory([{ timepoint: 8 * H, fundingRate: "" }], 0, 8 * H),
+    /incomplete funding history row/,
+  );
 });
 
 test("funding history rejects invalid, out-of-range and conflicting rows", () => {
