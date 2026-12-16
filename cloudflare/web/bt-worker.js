@@ -3,6 +3,7 @@
 import { backtest, walkForward, precompute } from "/assets/engine/backtest.js";
 import { parseKline, tfMs, findGaps } from "/assets/engine/kucoin.js";
 import { HTF_MAP } from "/assets/engine/filters.js";
+import { buildDataset } from "/assets/dataset.js";
 
 const prog = (p, text) => postMessage({ type: "progress", p, text });
 // KuCoin public quota is per egress IP and Cloudflare IPs are shared, so pace requests and honour reset hints.
@@ -39,8 +40,6 @@ async function klines(sym, tf, start, end, label, p0, p1) {
   const now = Date.now();
   return [...out.keys()].sort((a, b) => a - b).map((x) => out.get(x)).filter((c) => c.ts + step <= now);
 }
-async function sha256(obj) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(obj))); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
-
 onmessage = async (ev) => {
   const { symbol, tf, days, mode, folds, snapshot } = ev.data;
   const t0 = performance.now();
@@ -75,36 +74,14 @@ onmessage = async (ev) => {
     }
     const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
     const endMs = candles[candles.length - 1].ts;
-    const candleRows = candles.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0]);
-    const digest = await sha256(candleRows);
-    const evaluationDigest = await sha256(candleRows.slice(warm));
-    const dataset = {
-      format: "adnani-backtest-dataset-v1",
-      hash_algorithm: "SHA-256",
-      dataset_hash_scope: "JSON.stringify of all dataset fields except dataset_sha256",
-      symbol, timeframe: tf, start_ms: startMs, end_ms: endMs,
-      run_mode: mode,
+    const gaps = findGaps(candles, tf);
+    const dataset = await buildDataset({
+      symbol, timeframe: tf, startMs, endMs, runMode: mode,
       folds: mode === "walkforward" ? folds : null,
-      run_result: result,
-      requested_days: days,
-      requested_start_ms: start + warm * step,
-      requested_end_ms: end,
-      data_start_ms: candles[0].ts,
-      data_end_ms: endMs,
-      evaluation_start_ms: startMs,
-      evaluation_end_ms: endMs,
-      warmup_bars: warm,
-      data_candle_count: candleRows.length,
-      evaluation_candle_count: Math.max(0, candleRows.length - warm),
-      candles: candleRows,
-      htf: Object.fromEntries(Object.entries(htf).map(([key, rows]) => [key, rows.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0])])),
-      funding: fund,
-      settings: snapshot.settings,
-      filters: snapshot.filters,
-      candles_sha256: digest,
-      evaluation_candles_sha256: evaluationDigest
-    };
-    dataset.dataset_sha256 = await sha256(dataset);
-    postMessage({ type: "done", result, candles: candles.length, gaps: findGaps(candles, tf).length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: digest, dataset, seconds: (performance.now() - t0) / 1000 });
+      requestedDays: days, requestedStartMs: start + warm * step, requestedEndMs: end,
+      warmupBars: warm, candles, htf, funding: fund,
+      settings: snapshot.settings, filters: snapshot.filters, result, gaps,
+    });
+    postMessage({ type: "done", result, candles: candles.length, gaps: gaps.length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: dataset.candles_sha256, dataset, seconds: (performance.now() - t0) / 1000 });
   } catch (e) { postMessage({ type: "error", error: e.message || String(e) }); }
 };
