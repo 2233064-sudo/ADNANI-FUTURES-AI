@@ -101,12 +101,12 @@ export async function handleApi(request, env, ctx, url) {
     let m;
     if ((m = path.match(/^filters\/([a-z_]+)$/)) && method === "POST") {
       const b = await body(request);
-      const r = await store.setFilter(db, m[1], { enabled: b.enabled, params: b.params }, actor, b.version ?? null);
+      const r = await store.setFilter(db, m[1], { enabled: b.enabled, params: b.params }, actor, b.version ?? null, b.reason);
       return J({ ok: true, state: r });
     }
     if ((m = path.match(/^filters\/([a-z_]+)\/reset$/)) && method === "POST") return J({ ok: true, state: await store.resetFilter(db, m[1], actor) });
     if (path === "settings" && method === "GET") return J({ ok: true, schema: GLOBAL_SCHEMA, values: (await store.snapshot(db)).settings });
-    if (path === "settings" && method === "POST") { const b = await body(request); return J({ ok: true, key: b.key, value: await store.setSetting(db, String(b.key), b.value, actor) }); }
+    if (path === "settings" && method === "POST") { const b = await body(request); return J({ ok: true, key: b.key, value: await store.setSetting(db, String(b.key), b.value, actor, b.reason) }); }
     if (path === "reset-all" && method === "POST") { await store.resetAll(db, actor); return J({ ok: true }); }
     if (path === "audit") return J({ ok: true, audit: await store.audit(db, 200) });
     // ---------------------------------------------------------------- performance / backtests

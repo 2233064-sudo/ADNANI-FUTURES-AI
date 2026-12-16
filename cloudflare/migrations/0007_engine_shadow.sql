@@ -1,4 +1,5 @@
--- 0007: multi-engine shadow competition. Additive only (two new tables); nothing existing is altered or deleted.
+-- 0007: multi-engine shadow competition + reason for settings changes. Additive only: two new tables and one new
+-- nullable column; nothing existing is altered or deleted.
 -- Rollback: migrations/rollback/0007_down.sql (drops only these two tables).
 
 -- One row per engine per evaluated closed candle. Hypothetical only: never issued, never delivered, no portfolio
@@ -50,3 +51,6 @@ CREATE TABLE IF NOT EXISTS af_engine_reports (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS af_engine_reports_k ON af_engine_reports(engine, symbol, timeframe, id);
+
+-- Change history: the reason given by the admin for a setting / filter change (old/new value and user already exist).
+ALTER TABLE af_settings_audit ADD COLUMN reason TEXT;

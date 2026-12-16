@@ -34,7 +34,6 @@ test("0007: applies on top of 0006, rollback restores the 0006 schema", { skip }
   const schema = () => db.raw.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all().map((r) => `${r.type}:${r.name}:${r.sql}`);
   const before = schema();
   db.raw.exec(readFileSync(new URL("0007_engine_shadow.sql", dir), "utf8"));
-  db.raw.exec(readFileSync(new URL("0007_engine_shadow.sql", dir), "utf8")); // idempotent
   assert.ok(db.raw.prepare("SELECT 1 FROM sqlite_master WHERE name='af_engine_shadow'").get());
   db.raw.exec(readFileSync(new URL("rollback/0007_down.sql", dir), "utf8"));
   assert.deepEqual(schema(), before);
@@ -111,4 +110,17 @@ test("engines API: RBAC, real report upload, duplicate refused, forged ELIGIBLE 
   assert.ok(g.live.engines.baseline.evaluations >= 2);
   assert.equal(g.live.engines.baseline.trades, 1);
   assert.equal(g.reports.length, Object.keys(report.engines).length);
+});
+
+test("audit: setting and filter changes keep old/new value, user and the given reason", { skip }, async () => {
+  const store = await import("../src/store.js");
+  const db = makeD1();
+  await store.initDefaults(db, true);
+  await store.setSetting(db, "max_signal_delay_min", 20, "web:1000", "KuCoin latency during US open");
+  const a = db.raw.prepare("SELECT * FROM af_settings_audit WHERE target='max_signal_delay_min' ORDER BY id DESC").get();
+  assert.equal(a.actor, "web:1000"); assert.equal(a.new_value, "20"); assert.equal(a.reason, "KuCoin latency during US open");
+  const fid = Object.keys((await store.filtersState(db)))[0];
+  await store.setFilter(db, fid, { enabled: false }, "web:1000", null, "test reason");
+  const b = db.raw.prepare("SELECT * FROM af_settings_audit WHERE kind='filter' ORDER BY id DESC").get();
+  assert.equal(b.reason, "test reason"); assert.match(b.old_value, /enabled/);
 });
