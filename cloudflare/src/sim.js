@@ -14,7 +14,7 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     realized += part * sg * (fill - fillEntry); fees += part * fill * fee; pxW += part * fill; remaining -= part;
     events.push({ ts, event: why, price: fill, part });
   };
-  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid });
+  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" });
   const n = Math.min(future.length, expiryBars);
   for (let i = 0; i < n; i++) {
     const c = future[i];

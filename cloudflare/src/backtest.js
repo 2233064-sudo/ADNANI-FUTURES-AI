@@ -45,7 +45,7 @@ export function simulateRun(candles, bars, s, funding, tf, endIndexExclusive = c
     const lv = d.levels;
     const r = simulate(d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, candles[b.i].ts + step, candles.slice(b.i + 1, endIndexExclusive), s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
     if (r.result_r === null) break; // ran out of data - not counted
-    trades.push({ entry_ts: candles[b.i].ts + step, exit_ts: r.exit_ts, direction: d.decision, entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, status: r.status, result_r: r.result_r, bars: r.bars_held, score: d.setup_score, quality: d.quality, bar_index: b.i, agree: d.agree });
+    trades.push({ entry_ts: candles[b.i].ts + step, exit_ts: r.exit_ts, direction: d.decision, entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, status: r.status, result_r: r.result_r, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars: r.bars_held, score: d.setup_score, quality: d.quality, bar_index: b.i, agree: d.agree });
     const ed = day(r.exit_ts);
     dayR[ed] = (dayR[ed] || 0) + r.result_r;
     busyUntil = b.i + r.bars_held + s.cooldown_bars;
