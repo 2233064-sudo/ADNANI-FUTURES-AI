@@ -107,7 +107,18 @@ export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds
     if (mIs.expectancy_r !== null) isExp.push(mIs.expectancy_r);
     if (mOos.expectancy_r !== null) oosExp.push(mOos.expectancy_r);
   }
-  const agg = metrics(oosTrades, base.account_equity, base.risk_pct, barsPerYear(tf), all.length);
+  const oosSpanBars = report.reduce((n, f) => n + f.oos_bars, 0);
+  const agg = metrics(oosTrades, base.account_equity, base.risk_pct, barsPerYear(tf), oosSpanBars);
+  // Folds are independent test windows with reset portfolio state. A single
+  // concatenated drawdown would falsely imply one continuous OOS equity curve.
+  const worstFoldDd = Math.max(0, ...report.map((f) => f.oos.max_drawdown_r || 0));
+  const riskAmt = base.account_equity * base.risk_pct / 100;
+  agg.max_drawdown_r = round(worstFoldDd, 3);
+  agg.max_drawdown_usdt = round(worstFoldDd * riskAmt, 2);
+  agg.recovery_factor = worstFoldDd > 0 ? round(agg.net_r / worstFoldDd, 3) : null;
+  agg.oos_bars_evaluated = oosSpanBars;
+  agg.max_drawdown_scope = "worst_single_oos_fold";
+  agg.sharpe_scope = "aggregate_oos_trades_across_disjoint_folds";
   const mis = isExp.length ? isExp.reduce((a, b) => a + b, 0) / isExp.length : null;
   const moos = oosExp.length ? oosExp.reduce((a, b) => a + b, 0) / oosExp.length : null;
   const flags = [];
