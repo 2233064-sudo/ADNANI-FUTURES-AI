@@ -186,7 +186,18 @@ def walk_forward(symbol: str, tf: str, candles: list[Candle], htf: dict, funding
             is_exp.append(m_is["expectancy_r"])
         if m_oos["expectancy_r"] is not None:
             oos_exp.append(m_oos["expectancy_r"])
-    agg = metrics(oos_trades, base["account_equity"], base["risk_pct"], BARS_PER_YEAR(tf), len(all_bars))
+    oos_span_bars = sum(f["oos_bars"] for f in report)
+    agg = metrics(oos_trades, base["account_equity"], base["risk_pct"], BARS_PER_YEAR(tf), oos_span_bars)
+    # Folds are independent test windows with reset portfolio state. A single
+    # concatenated drawdown would falsely imply one continuous OOS equity curve.
+    worst_fold_dd = max((f["oos"]["max_drawdown_r"] or 0.0) for f in report)
+    risk_amt = base["account_equity"] * base["risk_pct"] / 100
+    agg["max_drawdown_r"] = round(worst_fold_dd, 3)
+    agg["max_drawdown_usdt"] = round(worst_fold_dd * risk_amt, 2)
+    agg["recovery_factor"] = round(agg["net_r"] / worst_fold_dd, 3) if worst_fold_dd > 0 else None
+    agg["oos_bars_evaluated"] = oos_span_bars
+    agg["max_drawdown_scope"] = "worst_single_oos_fold"
+    agg["sharpe_scope"] = "aggregate_oos_trades_across_disjoint_folds"
     mis = sum(is_exp) / len(is_exp) if is_exp else None
     moos = sum(oos_exp) / len(oos_exp) if oos_exp else None
     flags = []
