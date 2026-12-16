@@ -11,10 +11,10 @@
 - Worker secrets are intentionally not read or exported.
 
 ## Confirmed source findings
-1. `cloudflare/src/engine.js` defines `MIN_BARS = 60`; the requested 720-bar warm-up is not implemented.
+1. `cloudflare/src/engine.js` defines `MIN_BARS = 60`; the requested 300-bar warm-up is not implemented.
 2. `qualityLabel()` can return A, B, or C. `decide()` does not reject B or enforce an A/C allow-list.
 3. `cloudflare/src/settings.js` defaults are risk 1%, daily loss 3R, concurrent signals 3, max drawdown 10R. There is no weekly loss setting.
-4. `cloudflare/src/backtest.js` uses `MIN_BARS` for precompute; no explicit 720 warm-up or date-range validation is present there.
+4. `cloudflare/src/backtest.js` uses `MIN_BARS` for precompute; no explicit 300 warm-up or date-range validation is present there.
 5. Critical validation defect: `walkForward()` passes only `isB` to `optimise()`, but `optimise()` calls `simulateRun(candles, bars,...)`; `simulateRun()` evaluates entries from IS bars against `candles.slice(b.i + 1)` without an IS boundary. Trades opened near the IS/OOS boundary can therefore exit using candles from the OOS period and influence IS parameter selection. This is cross-boundary leakage and invalidates the current walk-forward estimate until fixed and retested.
 6. `simulateRun()` has a daily realized-R gate but no weekly loss gate and no explicit portfolio max-drawdown gate. The live portfolio risk gate is a separate path and must be audited independently.
 7. `cloudflare/src/metrics.js` computes drawdown from a sequential cumulative trade-R curve. It is not intrabar/equity-path drawdown and does not model concurrent positions or mark-to-market excursions.
@@ -25,13 +25,13 @@
 ## Required next implementation sequence (feature branch only)
 1. Add deterministic tests that reproduce the IS/OOS boundary leakage before fixing it.
 2. Add explicit simulation end-boundary handling so an IS trade cannot consume OOS bars; define how open-at-boundary trades are censored or excluded.
-3. Add a configurable warm-up (target 720) without removing history needed for indicators; distinguish warm-up bars from eligible evaluation bars.
+3. Keep the configured 300-bar warm-up separate from eligible evaluation bars; expose the boundary in every backtest snapshot and preserve the prehistory needed by indicators.
 4. Add grade allow-list/rejection (A and C only; B rejected) behind a disabled-by-default research feature flag.
 5. Add risk configuration for 0.5% per trade, one concurrent position, daily 2R and weekly 5R; make backtest and forward risk gates share one definition.
 6. Add a data-integrity audit for UTC timestamps, duplicate/out-of-range candles, incomplete bars, gaps, funding alignment and historical order-flow availability.
 7. Align trade outcome categories, Net USDT calculation, drawdown definitions and config-version snapshots.
 8. Run Python/JS parity, unit, integration, look-ahead, boundary, restart/idempotency, timeout, timezone, and dry-run tests.
-9. Re-run a 365-day BTC-USDT 1h test with enough prehistory for the 720-bar warm-up, four chronological OOS folds, realistic fees/slippage/funding, and a locked config hash. No tuning on the final holdout.
+9. Re-run a 365-day BTC-USDT 1h test with enough prehistory for the 300-bar warm-up, four chronological OOS folds, realistic fees/slippage/funding, and a locked config hash. No tuning on the final holdout.
 10. Stop on any regression or acceptance failure; do not merge or deploy automatically.
 
 ## Acceptance guardrails
