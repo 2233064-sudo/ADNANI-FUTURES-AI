@@ -87,18 +87,19 @@ export async function resetAll(db, actor) {
  * Active signals are deliberately excluded so the forward monitor keeps tracking them.
  */
 export async function archiveAllSignals(db, actor) {
-  const result = await db.prepare(
-    "INSERT OR IGNORE INTO af_signal_archive(signal_id,archived_by) " +
-    "SELECT s.id,? FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS " +
-    "(SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)"
-  ).bind(String(actor)).run();
-  const count = Number(result.meta && result.meta.changes || 0);
-  if (count) {
-    await db.prepare(
-      "INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('signal_archive','all',NULL,?,?)"
-    ).bind(JSON.stringify({ archived_count: count }), String(actor)).run();
-  }
-  return count;
+  // Archive + audit are one D1 transaction: never leave an unaudited archive if the second write fails.
+  const results = await db.batch([
+    db.prepare(
+      "INSERT OR IGNORE INTO af_signal_archive(signal_id,archived_by) " +
+      "SELECT s.id,? FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS " +
+      "(SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)"
+    ).bind(String(actor)),
+    db.prepare(
+      "INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) " +
+      "SELECT 'signal_archive','all',NULL,json_object('archived_count',changes()),? WHERE changes()>0"
+    ).bind(String(actor)),
+  ]);
+  return Number(results[0]?.meta?.changes || 0);
 }
 
 export async function audit(db, limit = 50) {
