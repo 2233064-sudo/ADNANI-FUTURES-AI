@@ -7,6 +7,7 @@ import { MIN_BARS, computeResults, decide } from "./engine.js";
 import { tfMs } from "./kucoin.js";
 import { metrics } from "./metrics.js";
 import { simulate } from "./sim.js";
+import { round } from "./pyfmt.js";
 
 const bisectRight = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (x < a[m]) hi = m; else lo = m + 1; } return lo; };
 export const day = (ms) => new Date(ms).toISOString().slice(0, 10);
