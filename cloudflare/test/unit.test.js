@@ -6,7 +6,7 @@ import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
 import { validateLevels, positionSize, RiskError } from "../src/risk.js";
-import { makeSignalId, activeSignals } from "../src/service.js";
+import { makeSignalId, activeSignals, getSignal } from "../src/service.js";
 import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
@@ -92,5 +92,17 @@ test("archived signals are excluded from active tracking", async () => {
     }
   };
   await activeSignals(db);
+  assert.match(sql, /af_signal_archive/);
+});
+
+test("archived signal detail lookup is hidden", async () => {
+  let sql = "";
+  const db = {
+    prepare(q) {
+      sql = q;
+      return { bind() { return this; }, async first() { return null; } };
+    }
+  };
+  assert.equal(await getSignal(db, "old-signal"), null);
   assert.match(sql, /af_signal_archive/);
 });
