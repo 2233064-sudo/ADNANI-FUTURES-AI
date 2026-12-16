@@ -9,6 +9,7 @@ import { simulate } from "./sim.js";
 import { confidence } from "./confidence.js";
 import { round } from "./pyfmt.js";
 import { snapshot, log } from "./store.js";
+import { shadowVersion } from "./versions.js";
 
 export async function sha1Hex(s) {
   const b = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
@@ -60,8 +61,13 @@ export class DataLoader {
   }
 }
 
-export async function activeSignals(db, sym = null, tf = null) {
-  let q = "SELECT s.* FROM af_signals s WHERE s.status IN ('ACTIVE','TP1_OPEN')"; const a = [];
+/**
+ * Open signals. By default administratively CANCELLED / INVALIDATED signals are excluded (they leave every active
+ * list, gate and delivery). The outcome tracker passes { tracking: true }: it keeps measuring them so cancelling a
+ * signal can never remove its real result from performance statistics.
+ */
+export async function activeSignals(db, sym = null, tf = null, { tracking = false } = {}) {
+  let q = "SELECT s.* FROM af_signals s WHERE s.status IN ('ACTIVE','TP1_OPEN')" + (tracking ? "" : " AND s.admin_state IS NULL"); const a = [];
   if (sym) { q += " AND symbol=?"; a.push(sym); }
   if (tf) { q += " AND timeframe=?"; a.push(tf); }
   return (await db.prepare(q + " ORDER BY created_at DESC").bind(...a).all()).results.map(rowOut);
@@ -70,7 +76,7 @@ export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "
 export async function getSignal(db, id) { const r = await db.prepare("SELECT s.* FROM af_signals s WHERE s.id=? AND (s.status IN ('ACTIVE','TP1_OPEN') OR NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id))").bind(id).first(); return r ? rowOut(r) : null; }
 
 export async function portfolio(db) {
-  const rows = (await db.prepare("SELECT direction, COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') GROUP BY direction").all()).results;
+  const rows = (await db.prepare("SELECT direction, COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL GROUP BY direction").all()).results;
   const active = rows.reduce((a, r) => a + Number(r.n), 0);
   const closed = (await db.prepare("SELECT closed_at,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results.map((r) => [r.closed_at, r.result_r]);
   const st = rk.portfolioState(active, closed, new Date().toISOString().slice(0, 10));
@@ -110,15 +116,16 @@ export async function issue(db, d, s, contract, fundingRate) {
     await db.batch([
       db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,expiry_bars,valid_until,status,last_tracked_bar) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?)")
         .bind(id, d.symbol, d.timeframe, d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, rr, d.setup_score, JSON.stringify(conf), d.quality, JSON.stringify(d.reasons), JSON.stringify(filters), JSON.stringify(risk), d.bar_time, expiryBars, validUntil, d.bar_time),
-      db.prepare("INSERT INTO af_signal_events(signal_id,event,details) VALUES (?, 'ISSUED', ?)").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil })),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?, 'ISSUED', ?, ?, ?, ?, 'engine')").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil }), `${id}:ISSUED`, lv.entry, `engine ${d.decision} score ${d.setup_score} quality ${d.quality}`),
     ]);
   } catch (e) { return [null, `duplicate: ${e.message}`]; }
   return [await getSignal(db, id), "issued"];
 }
 
 /** Update outcomes of active signals for a pair with closed candles after the signal bar. Levels are never touched. */
+const EVENT_REASON = { TP1_OPEN: "TP1 reached; 50% closed, stop moved to break-even", SL: "stop loss hit", TP1_BE: "TP1 then break-even stop", TP1_TP2: "TP1 and TP2 reached", EXPIRED: "expiry reached without TP1 or SL", TP1_EXPIRED: "TP1 reached, remainder expired" };
 export async function track(db, kc, sym, tf, s, now = Date.now()) {
-  const act = await activeSignals(db, sym, tf);
+  const act = await activeSignals(db, sym, tf, { tracking: true });
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
   const expiryBarsOf = (a) => {
@@ -152,9 +159,11 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
     const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z") : null;
     await db.batch([
       db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=?").bind(st, closed, r.result_r !== null ? r.exit_price : null, r.result_r, lastBar, a.id),
-      db.prepare("INSERT INTO af_signal_events(signal_id,event,details) VALUES (?,?,?)").bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events })),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?,?,?,?,?,?,'tracker')").bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events }),
+        `${a.id}:${st}`, r.result_r !== null ? r.exit_price : st === "TP1_OPEN" ? a.tp1 : null, EVENT_REASON[st] || st),
     ]);
-    changed.push(await getSignal(db, a.id));
+    // cancelled / invalidated signals are still measured, but never announced again
+    if (!a.admin_state) changed.push(await getSignal(db, a.id));
   }
   return changed;
 }
@@ -166,10 +175,18 @@ function compactDecision(d) {
 
 /** Evaluate one pair at its latest closed bar, log it, issue a signal if all gates pass. */
 export const MAX_SIGNAL_DELAY_MIN = 15;
-export async function scanPair(env, loader, snap, sym, tf, source = "cron") {
+/** Filters whose data must be loaded: live ones plus those the shadow version enables (shadow never changes live data use). */
+export function loadFilters(snap, shadow) {
+  if (!shadow) return snap.filters;
+  const out = {};
+  for (const [id, f] of Object.entries(snap.filters)) out[id] = { ...f, enabled: !!(f.enabled || (shadow.snap.filters[id] && shadow.snap.filters[id].enabled)) };
+  return out;
+}
+
+export async function scanPair(env, loader, snap, sym, tf, source = "cron", shadow = null) {
   const db = env.DB, s = snap.settings, t0 = Date.now();
   let res;
-  try { res = await loader.context(sym, tf, snap.filters); }
+  try { res = await loader.context(sym, tf, loadFilters(snap, shadow)); }
   catch (e) {
     await db.prepare("INSERT INTO af_pair_state(symbol,timeframe,last_error,last_eval_at) VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(symbol,timeframe) DO UPDATE SET last_error=excluded.last_error,last_eval_at=excluded.last_eval_at").bind(sym, tf, String(e.message).slice(0, 300)).run();
     await log(db, "ERROR", "scan", `${sym} ${tf}: market data unavailable: ${e.message}`);
@@ -189,7 +206,19 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron") {
   let signal = null, msg = "no trade";
   if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate); if (!signal) d.rejections.push(`not issued: ${msg}`); }
   const det = compactDecision(d); det.source = source; det.issue = msg; det.data_errors = ctx.dataErrors; det.bars = ctx.candles.length;
+  // SHADOW: the candidate configuration is evaluated on the very same candles; it is only logged, never issued or sent.
+  let shadowStmt = null;
+  if (shadow && shadow.snap) {
+    try {
+      const sd = evaluate(ctx, { settings: { ...s, ...shadow.snap.settings }, filters: shadow.snap.filters });
+      const blocked = d.rejections.filter((r) => /^(latest closed candle missing|data gaps|stale)/.test(r));
+      const sdec = blocked.length || sd.rejections.length ? "NO_TRADE" : sd.decision;
+      shadowStmt = db.prepare("INSERT OR IGNORE INTO af_shadow_log(version_id,symbol,timeframe,bar_time,decision,live_decision,score,details) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(shadow.id, sym, tf, d.bar_time, sdec, signal ? d.decision : "NO_TRADE", sd.setup_score, JSON.stringify({ rejections: [...blocked, ...sd.rejections].slice(0, 20), quality: sd.quality || null }));
+    } catch (e) { await log(db, "WARN", "shadow", `${sym} ${tf}: ${e.message}`); }
+  }
   await db.batch([
+    ...(shadowStmt ? [shadowStmt] : []),
     db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)").bind(sym, tf, d.bar_time, signal ? d.decision : "NO_TRADE", d.setup_score, JSON.stringify(det), d.elapsed_ms),
     db.prepare("INSERT INTO af_pair_state(symbol,timeframe,last_bar,last_eval_at,last_decision,last_error) VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?,NULL) ON CONFLICT(symbol,timeframe) DO UPDATE SET last_bar=excluded.last_bar,last_eval_at=excluded.last_eval_at,last_decision=excluded.last_decision,last_error=NULL")
       .bind(sym, tf, ctx.candles.length && ctx.last.ts === expected ? expected : null, signal ? d.decision : "NO_TRADE"),
@@ -233,7 +262,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
-    const act = await activeSignals(db);
+    const act = await activeSignals(db, null, null, { tracking: true });
     const seen = new Set();
     for (const a of act) {
       const key = `${a.symbol}|${a.timeframe}`;
@@ -252,8 +281,9 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
         .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
         .slice(0, maxPairs);
       const loader = new DataLoader(kc, db, s, now);
+      const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
       for (const [sym, tf] of due) {
-        const r = await scanPair(env, loader, snap, sym, tf, "cron");
+        const r = await scanPair(env, loader, snap, sym, tf, "cron", shadow);
         out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
         if (r.signal) await notify("signal", r.signal);
       }
@@ -280,6 +310,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const loader = new DataLoader(kc, db, snap.settings, now);
   const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
+  const shadow = await shadowVersion(db).catch(() => null);
   for (const [sym, tf] of pairs(snap.settings)) {
     const lc = lastClosedBar(tf, now), p = st[`${sym}|${tf}`];
     if (p && p.last_bar === lc && !p.last_error) {
@@ -291,7 +322,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     }
     if (budget <= 0 || now - (lc + tfMs(tf)) < 20000) { out.push({ symbol: sym, timeframe: tf, pending: true }); continue; }
     budget--;
-    const r = await scanPair(env, loader, snap, sym, tf, source);
+    const r = await scanPair(env, loader, snap, sym, tf, source, shadow);
     out.push(r);
     if (r.signal) await notify("signal", r.signal);
   }

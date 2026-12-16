@@ -2,6 +2,8 @@
 import { handleTelegramUpdate, notifySignalSubscribers } from "./legacy/telegram-ui.mjs";
 import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade, adminEnv, adminChats } from "./telegram.js";
 import { applyBranding } from "./brand.js";
+import { principal } from "./groups.js";
+import { maybeAutoCleanup } from "./cleanup.js";
 import { checkAlerts, maybeDailyReport } from "./market.js";
 import { handleApi } from "./api.js";
 import { consumeLogin, logout, session, baseUrl } from "./auth.js";
@@ -81,7 +83,7 @@ async function login(request, env, url) {
   if (!(await store.rateLimit(env.DB, `login:${request.headers.get("cf-connecting-ip") || "?"}`, 10, 600000))) return html(page("خطا", "<p>تلاش‌های زیاد؛ بعداً امتحان کنید.</p>"), 429);
   const form = await request.formData().catch(() => null);
   const r = form ? await consumeLogin(env, String(form.get("t") || "")) : null;
-  if (!r || !(await isAdmin(env, r.uid))) { await store.log(env.DB, "WARN", "auth", "invalid or expired dashboard login token"); return html(page("خطا", `<h1>لینک نامعتبر یا منقضی</h1><p class="muted">دوباره در ربات /dashboard را بفرستید. Link invalid or expired.</p>`), 403); }
+  if (!r || !(await principal(env.DB, r.uid, adminEnv(env)))) { await store.log(env.DB, "WARN", "auth", "invalid or expired dashboard login token"); return html(page("خطا", `<h1>لینک نامعتبر یا منقضی</h1><p class="muted">دوباره در ربات /dashboard را بفرستید. Link invalid or expired.</p>`), 403); }
   await store.log(env.DB, "INFO", "auth", `dashboard login ${r.uid}`);
   const nx = String(form.get("next") || "").replace(/[^a-z_\/A-Z0-9.-]/g, "").slice(0, 60);
   return new Response(null, { status: 303, headers: { location: `/dashboard${nx ? "#" + nx : ""}`, "set-cookie": r.cookie, "cache-control": "no-store", ...SEC } });
@@ -112,7 +114,7 @@ export default {
       }
       if (p === "/dashboard" || p === "/dashboard/") {
         const s = await session(env, request);
-        if (!s || !(await isAdmin(env, s.uid))) return Response.redirect(`${url.origin}/dashboard/login`, 302);
+        if (!s || !(await principal(env.DB, s.uid, adminEnv(env)))) return Response.redirect(`${url.origin}/dashboard/login`, 302);
         return asset("/dashboard.html");
       }
       if (p.startsWith("/api/")) return await handleApi(request, env, ctx, url);
@@ -132,6 +134,8 @@ export default {
         await checkAlerts(env, (chat, html, markup) => send(env, chat, html, markup, { parse_mode: "HTML" })).catch((e) => store.log(env.DB, "WARN", "alerts", e.message));
         await maybeDailyReport(env, async (html) => { for (const id of await adminChats(env)) await send(env, id, html, undefined, { parse_mode: "HTML" }).catch((e) => store.log(env.DB, "WARN", "report", e.message)); }).catch((e) => store.log(env.DB, "WARN", "report", e.message));
         await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
+        await store.snapshot(env.DB).then((snap) => maybeAutoCleanup(env.DB, snap.settings, { now: event.scheduledTime }))
+          .then((r) => r && store.log(env.DB, "INFO", "cleanup", `auto cleanup #${r.run_id}: ${JSON.stringify(r.actions)}`)).catch((e) => store.log(env.DB, "WARN", "cleanup", `auto cleanup: ${e.message}`));
       } catch (e) { await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {}); }
     })());
   },

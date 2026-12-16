@@ -8,12 +8,14 @@ import { activeSignals, getSignal, portfolio, pairs, rowOut, scanAll } from "./s
 import { metrics } from "./metrics.js";
 import { KuCoin, TIMEFRAMES, tfMs, BASE_URL } from "./kucoin.js";
 import { deliver } from "./telegram.js";
+import { principal, has } from "./groups.js";
+import { handleExt, legacyPermission } from "./api_ext.js";
 
 const J = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const bad = (msg, status = 400) => J({ ok: false, error: msg }, status);
 const SYM = /^[A-Z0-9]{2,26}USDTM$/;
 const LEGACY_TABLES = ["admin_audit_log", "admin_broadcasts", "bot_admins", "bot_users", "broadcast_deliveries", "latest_watchlist", "membership_requests", "scan_cursor", "scan_items", "scan_locks", "scan_runs", "signal_events", "signal_shadow_observations", "signal_shadow_outcomes", "subscription_plans", "telegram_ui_state", "user_subscriptions"];
-const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_rate"];
+const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_groups", "af_group_settings_history", "af_group_members", "af_user_roles", "af_delivery_log", "af_cleanup_runs", "af_config_versions", "af_shadow_log", "af_rate"];
 
 /** Regular dashboard lists hide soft-archived closed signals; performance queries intentionally do not. */
 export function archivedAwareSignalsSql(status = "all") {
@@ -33,7 +35,8 @@ export async function handleApi(request, env, ctx, url) {
   const db = env.DB, path = url.pathname.slice("/api/".length), method = request.method;
   const sess = await session(env, request);
   if (!sess) return bad("not logged in", 401);
-  if (!(await isAdmin(env, sess.uid))) return bad("admin only", 403);
+  const pr = await principal(db, sess.uid, adminEnv(env));
+  if (!pr) return bad("no role assigned", 403);
   if (method !== "GET") {
     const origin = request.headers.get("origin");
     if (origin && origin !== url.origin) return bad("bad origin", 403);
@@ -43,8 +46,15 @@ export async function handleApi(request, env, ctx, url) {
   if (!(await store.rateLimit(db, `api:${sess.hash}:${proxy ? "p" : "a"}`, proxy ? 240 : 180, 60000))) return bad("rate limit exceeded", 429);
   const actor = `web:${sess.uid}`;
   try {
+    // ---------------------------------------------------------------- role-scoped extension endpoints
+    let cached;
+    const ext = await handleExt({ db, env, url, path, method, pr, actor, envAdmins: adminEnv(env), readBody: async () => (cached ??= await body(request)) });
+    if (ext) return ext;
+    // pre-existing endpoints: server-side permission per path/method
+    const perm = legacyPermission(path, method);
+    if (!has(pr.role, perm)) return bad(`forbidden: ${pr.role} lacks ${perm}`, 403);
     // ---------------------------------------------------------------- session
-    if (path === "session") return J({ ok: true, uid: sess.uid, csrf: sess.csrf });
+    if (path === "session") return J({ ok: true, uid: sess.uid, csrf: sess.csrf, role: pr.role });
     // ---------------------------------------------------------------- overview / health
     if (path === "overview") {
       const snap = await store.snapshot(db);
