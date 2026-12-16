@@ -6,6 +6,7 @@ import * as versions from "./versions.js";
 import * as lifecycle from "./lifecycle.js";
 import { rowOut } from "./service.js";
 import { snapshot } from "./store.js";
+import { handleEngines } from "./api_engines.js";
 
 const J = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
@@ -133,6 +134,7 @@ export async function handleExt(ctxt) {
       return J({ ok: true, cron: { last_at: h ? h.at : null, healthy: !!h && Date.now() - h.at < 180000, kucoin_calls: h ? h.kucoin_calls : null, kucoin_429: h ? h.kucoin_429 : null, scanned: h ? h.scanned : [] },
         kucoin: { last_minute_rate_limited: h ? (h.kucoin_429 || 0) > 0 : null }, counts: c, last_errors: errs, last_backtest: bt, telegram: { configured: telegramConfigured(env) }, trading: "disabled (research signals only)" });
     }
+    if (path.startsWith("engines")) { const r = await handleEngines({ db, path, method, need, readBody, actor, J }); if (r) return r; }
     return null;
   } catch (e) {
     if (/^forbidden/.test(e.message)) return J({ ok: false, error: e.message }, 403);

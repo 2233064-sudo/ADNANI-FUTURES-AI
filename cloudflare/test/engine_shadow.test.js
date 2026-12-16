@@ -80,3 +80,35 @@ test("settings: shadow_engines only accepts known engines; max_signal_delay_min 
   assert.throws(() => validateSetting("max_signal_delay_min", 500));
   assert.equal(validateSetting("max_signal_delay_min", 20), 20);
 });
+
+import { handleExt } from "../src/api_ext.js";
+import { parseReport } from "../src/api_engines.js";
+const report = JSON.parse(readFileSync(new URL("./fixtures/compete_XBTUSDTM_1h_365d.json", import.meta.url)));
+const SUPER = { uid: "1000", role: "SUPER_ADMIN", scopes: [] };
+const VIEWER = { uid: "2005", role: "VIEWER", scopes: [] };
+const ANALYST = { uid: "2006", role: "ANALYST", scopes: [] };
+
+test("engines API: RBAC, real report upload, duplicate refused, forged ELIGIBLE downgraded, live stats", { skip }, async () => {
+  const db = makeD1();
+  const call = (pr, path, method = "GET", body = {}) => handleExt({ db, env: { DB: db }, url: new URL("https://x/api/" + path), path, method, pr, actor: `web:${pr.uid}`, envAdmins: new Set(["1000"]), readBody: async () => body });
+  assert.equal((await call(VIEWER, "engines")).status, 403);
+  assert.equal((await call(ANALYST, "engines/reports", "POST", { report })).status, 403);
+  assert.equal((await call(SUPER, "engines/reports", "POST", { report: { symbol: "x" } })).status, 400);
+  const up = await (await call(SUPER, "engines/reports", "POST", { report })).json();
+  assert.equal(up.ok, true);
+  assert.equal(up.inserted, Object.keys(report.engines).length);
+  for (const [e, st] of Object.entries(up.statuses)) assert.equal(st, e === "baseline" ? "BASELINE" : report.engines[e].verdict.status);
+  assert.equal((await call(SUPER, "engines/reports", "POST", { report })).status, 400, "same file twice");
+  // a hand-edited report claiming ELIGIBLE without the evidence is stored as REJECTED
+  const forged = structuredClone(report); forged.engines.B_smc.verdict.status = "ELIGIBLE_FOR_SHADOW_PROMOTION";
+  assert.equal(parseReport(forged).find((r) => r.engine === "B_smc").status, "REJECTED");
+  // live statistics from real shadow rows
+  const i = findBar(); await run(db, i, "LONG"); await run(db, i + S.signal_expiry_bars + 2, "LONG");
+  const g = await (await call(ANALYST, "engines")).json();
+  assert.equal(g.ok, true);
+  assert.equal(g.live_engine, "baseline");
+  assert.deepEqual(g.eligible, []);
+  assert.ok(g.live.engines.baseline.evaluations >= 2);
+  assert.equal(g.live.engines.baseline.trades, 1);
+  assert.equal(g.reports.length, Object.keys(report.engines).length);
+});
