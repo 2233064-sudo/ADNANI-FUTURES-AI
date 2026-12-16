@@ -6,6 +6,7 @@ Only unauthenticated GET endpoints are used. No keys, no orders, no withdrawals.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -44,6 +45,33 @@ class Candle:
 
 class ExchangeError(RuntimeError):
     """Raised when market data can not be obtained or is invalid."""
+
+
+def normalize_funding_history(rows: Any, start_ms: int, end_ms: int) -> list[tuple[int, float]]:
+    """Validate KuCoin funding rows; reject malformed data instead of recording NaN or zero costs."""
+    if not isinstance(rows, list):
+        raise ExchangeError("invalid funding history response")
+    out: dict[int, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ExchangeError("incomplete funding history row")
+        raw_ts, raw_rate = row.get("timepoint"), row.get("fundingRate")
+        if (raw_ts is None or raw_rate is None or isinstance(raw_ts, bool) or isinstance(raw_rate, bool)
+                or (isinstance(raw_ts, str) and not raw_ts.strip())
+                or (isinstance(raw_rate, str) and not raw_rate.strip())):
+            raise ExchangeError("incomplete funding history row")
+        try:
+            ts_num, rate = float(raw_ts), float(raw_rate)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ExchangeError("invalid funding history timestamp or rate") from exc
+        if (not math.isfinite(ts_num) or not ts_num.is_integer() or abs(ts_num) > 2**53
+                or ts_num < start_ms or ts_num > end_ms or not math.isfinite(rate)):
+            raise ExchangeError("invalid funding history timestamp or rate")
+        ts = int(ts_num)
+        if ts in out and out[ts] != rate:
+            raise ExchangeError(f"conflicting funding rates at {ts}")
+        out[ts] = rate
+    return sorted(out.items())
 
 
 class RateLimiter:
@@ -132,9 +160,11 @@ class KuCoinFuturesClient:
         t = start_ms
         while t < end_ms:
             e = min(t + step, end_ms)
-            rows = self._get("/api/v1/contract/funding-rates", {"symbol": symbol, "from": t, "to": e}) or []
-            for row in rows:
-                out[int(row["timepoint"])] = float(row["fundingRate"])
+            rows = self._get("/api/v1/contract/funding-rates", {"symbol": symbol, "from": t, "to": e})
+            for ts, rate in normalize_funding_history(rows, t, e):
+                if ts in out and out[ts] != rate:
+                    raise ExchangeError(f"conflicting funding rates at {ts}")
+                out[ts] = rate
             t = e
         return sorted(out.items())
 

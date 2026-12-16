@@ -5,7 +5,7 @@ import { parse } from "../src/telegram.js";
 import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
-import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
+import { validateLevels, positionSize, portfolioState, portfolioGate, netRr, RiskError } from "../src/risk.js";
 import { makeSignalId, acquireScanLease, releaseScanLease, portfolio, activeSignals, getSignal } from "../src/service.js";
 import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
@@ -128,6 +128,18 @@ test("shared scan lease blocks overlap and only its owner can release it", async
   assert.equal(lock.token, "manual-C", "an expired invocation cannot clear a newer lease");
 });
 
+
+test("net RR charges funding to the payer and credits the receiver", () => {
+  const baseLong = netRr("LONG", 100, 99, 102, 0, 0);
+  const baseShort = netRr("SHORT", 100, 101, 98, 0, 0);
+  const positiveLong = netRr("LONG", 100, 99, 102, 0, 0, 0.05);
+  const positiveShort = netRr("SHORT", 100, 101, 98, 0, 0, 0.05);
+  const negativeLong = netRr("LONG", 100, 99, 102, 0, 0, -0.05);
+  const negativeShort = netRr("SHORT", 100, 101, 98, 0, 0, -0.05);
+  assert.ok(positiveLong < baseLong && baseLong < positiveShort);
+  assert.ok(negativeShort < baseShort && baseShort < negativeLong);
+  assert.throws(() => netRr("SIDEWAYS", 100, 99, 102, 0, 0, 0.05), RiskError);
+});
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");
   assert.equal(a, b); assert.match(a, /^ADN-XBT-1H-2612141200-S[0-9A-F]{4}$/);

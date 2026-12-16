@@ -72,8 +72,12 @@ def net_rr(direction: str, entry: float, sl: float, tp: float, taker_fee: float,
            funding_cost_per_unit: float = 0.0) -> float:
     gross_reward = abs(tp - entry)
     gross_risk = abs(entry - sl)
-    reward = gross_reward - round_trip_cost(entry, tp, taker_fee, slippage_bps) - funding_cost_per_unit
-    risk = gross_risk + round_trip_cost(entry, sl, taker_fee, slippage_bps) + funding_cost_per_unit
+    if direction not in ("LONG", "SHORT"):
+        raise RiskError(f"bad direction {direction}")
+    # Positive funding means longs pay and shorts receive; negative funding reverses it.
+    signed_funding_cost = funding_cost_per_unit if direction == "LONG" else -funding_cost_per_unit
+    reward = gross_reward - round_trip_cost(entry, tp, taker_fee, slippage_bps) - signed_funding_cost
+    risk = gross_risk + round_trip_cost(entry, sl, taker_fee, slippage_bps) + signed_funding_cost
     return reward / risk if risk > 0 else 0.0
 
 

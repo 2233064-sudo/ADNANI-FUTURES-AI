@@ -26,8 +26,11 @@ export function structuralLevels(dir, entry, candles, atr, s) {
 
 export const roundTripCost = (entry, exit, fee, slipBps) => (entry + exit) * (fee + slipBps / 10000);
 export function netRr(dir, entry, sl, tp, fee, slipBps, fundingPerUnit = 0) {
-  const reward = Math.abs(tp - entry) - roundTripCost(entry, tp, fee, slipBps) - fundingPerUnit;
-  const risk = Math.abs(entry - sl) + roundTripCost(entry, sl, fee, slipBps) + fundingPerUnit;
+  if (dir !== "LONG" && dir !== "SHORT") throw new RiskError(`bad direction ${dir}`);
+  // Positive funding means longs pay and shorts receive; negative funding reverses it.
+  const signedFundingCost = dir === "LONG" ? fundingPerUnit : -fundingPerUnit;
+  const reward = Math.abs(tp - entry) - roundTripCost(entry, tp, fee, slipBps) - signedFundingCost;
+  const risk = Math.abs(entry - sl) + roundTripCost(entry, sl, fee, slipBps) + signedFundingCost;
   return risk > 0 ? reward / risk : 0;
 }
 
