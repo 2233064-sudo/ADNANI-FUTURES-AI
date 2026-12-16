@@ -6,7 +6,7 @@ import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
 import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
-import { makeSignalId, acquireScanLease, releaseScanLease } from "../src/service.js";
+import { makeSignalId, acquireScanLease, releaseScanLease, portfolio } from "../src/service.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
@@ -67,6 +67,31 @@ test("portfolio gate caps correlated same-direction exposure and cools down afte
   assert.equal(simultaneous.loss_streak, 1, "same-candle wins and losses must be netted before streak calculation");
   assert.equal(simultaneous.equity_r, -1);
 });
+test("portfolio query supplies real LONG and SHORT counts to the issuance gate", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("GROUP BY direction")) return { results: [
+            { direction: "LONG", n: 2 },
+            { direction: "SHORT", n: 1 },
+          ] };
+          if (sql.includes("SELECT closed_at,result_r")) return { results: [] };
+          throw new Error("unexpected portfolio query");
+        },
+      };
+    },
+  };
+  const st = await portfolio(db);
+  assert.equal(st.active, 3);
+  assert.equal(st.active_long, 2);
+  assert.equal(st.active_short, 1);
+  const s = { max_concurrent: 5, max_daily_loss_r: 3, max_drawdown_r: 10,
+    max_same_direction: 1, max_consecutive_losses: 0 };
+  assert.match(portfolioGate(st, s, { direction: "LONG" }), /same-direction exposure cap/);
+  assert.equal(portfolioGate(st, s, { direction: "SHORT" }), null);
+});
+
 test("shared scan lease blocks overlap and only its owner can release it", async () => {
   let lock = null;
   const db = {
