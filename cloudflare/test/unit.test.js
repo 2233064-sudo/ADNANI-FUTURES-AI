@@ -79,11 +79,12 @@ test("signal archive is soft, idempotent and audit logged", async () => {
   const n = await archiveAllSignals(db, "1729032800");
   assert.equal(n, 3);
   assert.match(calls[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
+  assert.match(calls[0].sql, /s\.status NOT IN \('ACTIVE','TP1_OPEN'\)/);
   assert.doesNotMatch(calls[0].sql, /DELETE\s+FROM\s+af_signals/i);
   assert.equal(calls[1].args[0], "signal_archive");
 });
 
-test("archived signals are excluded from active tracking", async () => {
+test("archiving closed signals never removes active signals from monitoring", async () => {
   let sql = "";
   const db = {
     prepare(q) {
@@ -92,7 +93,8 @@ test("archived signals are excluded from active tracking", async () => {
     }
   };
   await activeSignals(db);
-  assert.match(sql, /af_signal_archive/);
+  assert.match(sql, /status IN \('ACTIVE','TP1_OPEN'\)/);
+  assert.doesNotMatch(sql, /af_signal_archive/);
 });
 
 test("archived signal detail lookup is hidden", async () => {
