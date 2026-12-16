@@ -5,8 +5,8 @@ import { parse } from "../src/telegram.js";
 import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
-import { validateLevels, positionSize, RiskError } from "../src/risk.js";
-import { makeSignalId } from "../src/service.js";
+import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
+import { makeSignalId, acquireScanLease, releaseScanLease, portfolio } from "../src/service.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
@@ -47,6 +47,85 @@ test("risk: level ordering and 1% cap", () => {
   const ps = positionSize(100, 99, 10000, 1, 0.0006, 2, { multiplier: 0.01, lotSize: 1 });
   assert.ok(ps.actual_risk <= 100.0001 && ps.risk_amount === 100, JSON.stringify(ps));
 });
+test("portfolio gate caps correlated same-direction exposure and cools down after a losing streak", () => {
+  const s = { max_concurrent: 3, max_daily_loss_r: 3, max_drawdown_r: 10, max_same_direction: 1, max_consecutive_losses: 3, loss_streak_cooldown_hours: 12 };
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const st = portfolioState(2, [], "2026-12-15");
+  st.active_short = 2; st.active_long = 0;
+  assert.match(portfolioGate(st, s, { direction: "SHORT" }, now), /same-direction exposure cap/);
+  assert.equal(portfolioGate(st, s, { direction: "LONG" }, now), null);
+  const closed = [["2026-12-14T22:00:00Z", -1], ["2026-12-15T00:00:00Z", -1], ["2026-12-15T01:00:00Z", -1]];
+  const streak = portfolioState(0, closed, "2026-12-15");
+  assert.equal(streak.loss_streak, 3);
+  assert.match(portfolioGate(streak, s, { direction: "LONG" }, now), /loss-streak cooldown/);
+  assert.equal(portfolioGate(streak, s, { direction: "LONG" }, Date.parse("2026-12-15T16:00:00Z")), null);
+  const simultaneous = portfolioState(0, [
+    ["2026-12-15T02:00:00Z", -1],
+    ["2026-12-15T02:00:00Z", 1],
+    ["2026-12-15T03:00:00Z", -1],
+  ], "2026-12-15");
+  assert.equal(simultaneous.loss_streak, 1, "same-candle wins and losses must be netted before streak calculation");
+  assert.equal(simultaneous.equity_r, -1);
+});
+test("portfolio query supplies real LONG and SHORT counts to the issuance gate", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("GROUP BY direction")) return { results: [
+            { direction: "LONG", n: 2 },
+            { direction: "SHORT", n: 1 },
+          ] };
+          if (sql.includes("SELECT closed_at,result_r")) return { results: [] };
+          throw new Error("unexpected portfolio query");
+        },
+      };
+    },
+  };
+  const st = await portfolio(db);
+  assert.equal(st.active, 3);
+  assert.equal(st.active_long, 2);
+  assert.equal(st.active_short, 1);
+  const s = { max_concurrent: 5, max_daily_loss_r: 3, max_drawdown_r: 10,
+    max_same_direction: 2, max_consecutive_losses: 0 };
+  assert.match(portfolioGate(st, s, { direction: "LONG" }), /same-direction exposure cap/);
+  assert.equal(portfolioGate(st, s, { direction: "SHORT" }), null);
+});
+
+test("shared scan lease blocks overlap and only its owner can release it", async () => {
+  let lock = null;
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async run() {
+          if (sql.startsWith("INSERT INTO af_kv")) {
+            const next = JSON.parse(args[0]);
+            const now = args[1];
+            if (!lock || Number(lock.until) < now) { lock = next; return { meta: { changes: 1 } }; }
+            return { meta: { changes: 0 } };
+          }
+          if (sql.startsWith("UPDATE af_kv") && sql.includes("json_extract(value,'$.token')")) {
+            if (lock && lock.token === args[1]) { lock = JSON.parse(args[0]); return { meta: { changes: 1 } }; }
+            return { meta: { changes: 0 } };
+          }
+          throw new Error("unexpected SQL in lease test");
+        },
+      };
+    },
+  };
+  assert.equal(await acquireScanLease(db, { now: 1000, ttl: 170000, token: "cron-A" }), "cron-A");
+  assert.equal(await acquireScanLease(db, { now: 1001, ttl: 170000, token: "manual-B" }), null);
+  await releaseScanLease(db, "wrong-owner");
+  assert.equal(lock.token, "cron-A", "a different invocation must not release the current lease");
+  await releaseScanLease(db, "cron-A");
+  assert.equal(lock.until, 0);
+  assert.equal(await acquireScanLease(db, { now: 1002, ttl: 170000, token: "manual-C" }), "manual-C");
+  await releaseScanLease(db, "cron-A");
+  assert.equal(lock.token, "manual-C", "an expired invocation cannot clear a newer lease");
+});
+
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");
   assert.equal(a, b); assert.match(a, /^ADN-XBT-1H-2612141200-S[0-9A-F]{4}$/);

@@ -70,9 +70,13 @@ export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "
 export async function getSignal(db, id) { const r = await db.prepare("SELECT * FROM af_signals WHERE id=?").bind(id).first(); return r ? rowOut(r) : null; }
 
 export async function portfolio(db) {
-  const a = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')").first();
+  const rows = (await db.prepare("SELECT direction, COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') GROUP BY direction").all()).results;
+  const active = rows.reduce((a, r) => a + Number(r.n), 0);
   const closed = (await db.prepare("SELECT closed_at,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results.map((r) => [r.closed_at, r.result_r]);
-  return rk.portfolioState(a.n, closed, new Date().toISOString().slice(0, 10));
+  const st = rk.portfolioState(active, closed, new Date().toISOString().slice(0, 10));
+  st.active_long = Number((rows.find((r) => r.direction === "LONG") || {}).n || 0);
+  st.active_short = Number((rows.find((r) => r.direction === "SHORT") || {}).n || 0);
+  return st;
 }
 
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
@@ -87,7 +91,7 @@ export async function issue(db, d, s, contract, fundingRate) {
   const step = tfMs(d.timeframe);
   const last = await db.prepare("SELECT bar_time FROM af_signals WHERE symbol=? AND timeframe=? ORDER BY bar_time DESC LIMIT 1").bind(d.symbol, d.timeframe).first();
   if (last && s.cooldown_bars && d.bar_time - last.bar_time < step * s.cooldown_bars) return [null, `cooldown: last signal ${Math.trunc((d.bar_time - last.bar_time) / step)} bars ago`];
-  const gate = rk.portfolioGate(await portfolio(db), s);
+  const gate = rk.portfolioGate(await portfolio(db), s, { direction: d.decision });
   if (gate) return [null, `risk gate: ${gate}`];
   const lv = d.levels, c = contract || {};
   let plan;
@@ -184,12 +188,22 @@ export async function snapshotOI(db, kc, sym) {
   return oi;
 }
 
+/** Shared D1 lease serializes cron and Telegram manual scans, so portfolio read/check/insert cannot race. */
+export async function acquireScanLease(db, { now = Date.now(), ttl = 170000, token = crypto.randomUUID() } = {}) {
+  const r = await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('lock:tick',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ?")
+    .bind(JSON.stringify({ until: now + ttl, token }), now).run();
+  return r.meta.changes ? token : null;
+}
+export async function releaseScanLease(db, token) {
+  await db.prepare("UPDATE af_kv SET value=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key='lock:tick' AND json_extract(value,'$.token')=?")
+    .bind(JSON.stringify({ until: 0 }), token).run();
+}
+
 /** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
 export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = 4, notify = async () => {} } = {}) {
   const db = env.DB;
-  const lease = await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('lock:tick',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ?")
-    .bind(JSON.stringify({ until: now + 170000 }), now).run();
-  if (!lease.meta.changes) return { skipped: "locked" };
+  const leaseToken = await acquireScanLease(db, { now });
+  if (!leaseToken) return { skipped: "locked" };
   const out = { scanned: [], tracked: 0, oi: null };
   try {
     const snap = await snapshot(db);
@@ -231,7 +245,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();
     return out;
   } finally {
-    await db.prepare("UPDATE af_kv SET value=? WHERE key='lock:tick'").bind(JSON.stringify({ until: 0 })).run();
+    await releaseScanLease(db, leaseToken);
   }
 }
 
@@ -242,6 +256,9 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
  */
 export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual", budget = 6 } = {}) {
   const db = env.DB, snap = await snapshot(db);
+  const leaseToken = await acquireScanLease(db, { now });
+  if (!leaseToken) return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
+  try {
   const loader = new DataLoader(kc, db, snap.settings, now);
   const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
@@ -261,6 +278,9 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     if (r.signal) await notify("signal", r.signal);
   }
   return out;
+  } finally {
+    await releaseScanLease(db, leaseToken);
+  }
 }
 export { MIN_BARS };
 
