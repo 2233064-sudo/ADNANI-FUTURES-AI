@@ -85,7 +85,7 @@ def test_backtest_runs_on_real_data(real):
 def test_walk_forward_flags(real):
     snap = default_snapshot()
     rep = walk_forward("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, folds=2,
-                       grid={"min_score": [15.0, 25.0], "min_agree": [2]})
+                       grid={"min_score": [15.0, 25.0], "min_agree": [2]}, start=300)
     assert len(rep["folds"]) == 2
     assert all(t["oos"] for t in rep["trades"])
     assert "flags" in rep["overfitting"]
@@ -108,6 +108,15 @@ def test_simulate_run_respects_daily_loss(real):
         for t in ts[:-1]:
             running += t["result_r"]
         assert running > -0.5 - 1e-9 or len(ts) == 1
+
+
+def test_300_bar_warmup_is_excluded_from_python_backtest_evaluation(real):
+    snap = default_snapshot()
+    warmup = 300
+    bars = precompute("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap["filters"], start=warmup)
+    assert bars[0].i == warmup
+    report = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, start=warmup)
+    assert report["metrics"]["bars_evaluated"] == len(bars)
 
 
 def test_simulate_run_does_not_borrow_candles_past_segment(monkeypatch):
