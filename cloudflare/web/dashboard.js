@@ -61,9 +61,9 @@ function curve(points) { // [[label, value]]
   svg.append(zero, pl);
   return h("div", {}, svg, h("div", { class: "muted" }, `R تجمعی: ${fmt(vs[vs.length - 1], 2)} | کمینه ${fmt(Math.min(...vs), 2)} | بیشینه ${fmt(Math.max(...vs), 2)}`));
 }
-function metricsCards(m) {
+function metricsCards(m, walkForward = false) {
   return h("div", { class: "grid" }, kpi("تعداد معاملات", m.total_trades), kpi("Win rate", pct(m.win_rate)), kpi("Net R", fmt(m.net_r, 2), m.net_r >= 0 ? "ok" : "err"), kpi("Expectancy R", fmt(m.expectancy_r, 3)),
-    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi("Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi("Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)));
+    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi(walkForward ? "بیشترین DD در یک Fold OOS" : "Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi(walkForward ? "Sharpe تقریبی OOS" : "Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)));
 }
 
 // ------------------------------------------------------------------ pages
@@ -166,10 +166,11 @@ pages.backtest = async () => {
       if (m.type === "error") { status.textContent = "❌ " + m.error; return; }
       bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده`;
       const r = m.result;
-      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics));
+      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics, mode.value === "walkforward"));
       if (r.overfitting) result.append(h("div", { class: "card" }, h("b", {}, "تشخیص Overfitting: "), r.overfitting.flags.length ? h("ul", {}, r.overfitting.flags.map((f) => h("li", { class: "warn" }, f))) : h("span", { class: "ok" }, "هشداری نیست"), h("div", { class: "reason" }, `میانگین expectancy درون‌نمونه ${fmt(r.overfitting.mean_is_expectancy, 3)} · برون‌نمونه ${fmt(r.overfitting.mean_oos_expectancy, 3)}`)),
         table([{ t: "Fold", f: (f) => f.fold }, { t: "Optimizer", f: (f) => f.optimization_status === "INSUFFICIENT_TRADES" ? "نمونه ناکافی؛ پارامتر پایه" : "بهینه‌سازی معتبر" }, { t: "IS/OOS bars", f: (f) => `${f.is_bars}/${f.oos_bars}` }, { t: "best params", f: (f) => h("span", { class: "ltr" }, JSON.stringify(f.best_params)) }, { t: "IS trades/exp", f: (f) => `${f.is.total_trades} / ${fmt(f.is.expectancy_r, 3)}` }, { t: "OOS trades/exp", f: (f) => `${f.oos.total_trades} / ${fmt(f.oos.expectancy_r, 3)}` }], r.folds));
-      let eq = 0; result.append(h("h2", {}, "منحنی R"), curve(r.trades.map((t) => [t.exit_ts, (eq += t.result_r)])));
+      let eq = 0; result.append(h("h2", {}, mode.value === "walkforward" ? "R تجمعی معاملات OOS (تجمیعی)" : "منحنی R"), curve(r.trades.map((t) => [t.exit_ts, (eq += t.result_r)])));
+      if (mode.value === "walkforward") result.append(h("p", { class: "muted" }, "هشدار روش‌شناسی: هر Fold یک پنجره آزمون مستقل است و وضعیت پورتفو در مرز Fold ریست می‌شود. نمودار R فقط جمع معاملات OOS را به‌ترتیب نشان می‌دهد و منحنی سرمایه پیوسته نیست. Max DD برابر بیشترین افت در یک Fold است؛ Sharpe نیز از معاملات OOS در پنجره‌های جداگانه به‌صورت تجمیعی برآورد شده است."));
       result.append(h("h2", {}, "معاملات"), table([{ t: "ورود", f: (t) => ts(t.entry_ts) }, { t: "جهت", f: (t) => dir(t.direction) }, { t: "Entry", num: 1, f: (t) => price(t.entry) }, { t: "SL", num: 1, f: (t) => price(t.stop_loss) }, { t: "وضعیت", f: (t) => t.status }, { t: "R", num: 1, f: (t) => fmt(t.result_r, 2) }, { t: "Q", f: (t) => t.quality }], r.trades.slice(-300)));
       try { const sv = await post("backtests", { kind: mode.value, symbol: sym.value, timeframe: tf.value, start_ms: m.start_ms, end_ms: m.end_ms, bars: r.metrics.bars_evaluated || m.bars, settings: snapshot.settings, trades: r.trades, overfitting: r.overfitting || null, folds: r.folds || null, gaps: m.gaps, candles: m.candles, data_sha256: m.sha256 }); toast(`نتیجه با شناسه ${sv.id} ذخیره شد (برای Confidence استفاده می‌شود).`); } catch (e) { toast("ذخیره نشد: " + e.message, true); }
     };
