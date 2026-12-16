@@ -118,12 +118,19 @@ test("live view preserves the issued expiry after the global setting changes", a
         async all() { return { results: [] }; },
       };
     },
-    async batch() { return []; },
+    // D1 batch returns one result object per prepared statement (used by the atomic config snapshot).
+    async batch(stmts) { return stmts.map(() => ({ results: [] })); },
   };
   const kc = {
     async ticker() { return { price: 100, bestBidPrice: 99, bestAskPrice: 101, ts: now * 1_000_000 }; },
     async markPrice() { return null; },
-    async klines(...args) { klineArgs = args; return []; },
+    async klines(...args) {
+      klineArgs = args;
+      // Flat candles that never touch SL (90) or TP1 (110): only expiry can close the trade.
+      const out = [];
+      for (let t = args[2]; t <= args[3]; t += H) out.push({ ts: t, open: 100, high: 101, low: 99, close: 100, volume: 1 });
+      return out;
+    },
   };
   const view = await liveView(db, signal.id, { kc, now });
   assert.equal(klineArgs[3], base + 12 * H);
