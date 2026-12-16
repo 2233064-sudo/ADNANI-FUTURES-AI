@@ -55,7 +55,10 @@ onmessage = async (ev) => {
     const hp = snapshot.filters.htf;
     if (hp && hp.enabled) {
       const htfTf = hp.params.timeframe === "auto" ? HTF_MAP[tf] : hp.params.timeframe;
-      if (htfTf) htf[htfTf] = await klines(symbol, htfTf, start - 400 * tfMs(htfTf), end, `HTF ${htfTf}`, 0.35, 0.45);
+      if (htfTf) {
+        htf[htfTf] = await klines(symbol, htfTf, start - 400 * tfMs(htfTf), end, `HTF ${htfTf}`, 0.35, 0.45);
+        assertNoCandleGaps(findGaps(htf[htfTf], htfTf));
+      }
     }
     const funding = new Map();
     for (let t = start; t < end; t += 30 * 86400000) {
