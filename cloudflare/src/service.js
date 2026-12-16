@@ -116,14 +116,23 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
   const oldest = Math.min(...act.map((a) => a.bar_time));
-  const candles = await kc.klines(sym, tf, oldest + step, Math.min(end, oldest + step * s.signal_expiry_bars), { nowMs: now });
+  const expiryEnd = Math.min(end, oldest + step * s.signal_expiry_bars);
+  const candles = await kc.klines(sym, tf, oldest + step, expiryEnd, { nowMs: now });
   const changed = [];
+  let funding = [];
+  if (expiryEnd > oldest + step) {
+    try { funding = await kc.fundingHistory(sym, oldest + step, expiryEnd); }
+    catch (e) {
+      await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
+      return changed;
+    }
+  }
   for (const a of act) {
     const future = candles.filter((c) => c.ts > a.bar_time);
     if (!future.length) continue;
     // continuity check: never evaluate an outcome across missing bars
     if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding: [] });
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, s.signal_expiry_bars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
     const lastBar = future[future.length - 1].ts;
     if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
