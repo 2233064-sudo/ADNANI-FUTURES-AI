@@ -25,6 +25,12 @@ test("backtest matches Python reference exactly", () => {
   deepClose(r, exp.backtest, "bt");
 });
 
+test("backtest excludes the first 300 warm-up candles from evaluation", () => {
+  const r = backtest("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { window: 300, start: 300 });
+  assert.equal(r.metrics.bars_evaluated, c1.length - 301);
+  assert.ok(r.trades.every((trade) => trade.bar_index >= 300));
+});
+
 test("walk-forward trades never exit beyond their own OOS fold", () => {
   const folds = 3;
   const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds, start: 300 });
