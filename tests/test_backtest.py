@@ -1,6 +1,6 @@
 import pytest
 
-from adnani.backtest.engine import backtest, precompute, simulate_run, walk_forward
+from adnani.backtest.engine import backtest, optimise, precompute, simulate_run, walk_forward
 from adnani.backtest.metrics import metrics
 from adnani.backtest.sim import simulate
 from adnani.exchange.kucoin import Candle
@@ -147,3 +147,16 @@ def test_simulate_run_does_not_borrow_candles_past_segment(monkeypatch):
     assert bounded == []
     assert len(unbounded) == 1
     assert unbounded[0]["status"] == "TP1_TP2"
+
+
+def test_optimizer_returns_no_candidate_when_every_combo_is_below_minimum(monkeypatch):
+    import adnani.backtest.engine as engine_module
+    from adnani.backtest.engine import optimise
+
+    monkeypatch.setattr(engine_module, "simulate_run", lambda *args, **kwargs: [])
+    candles, bars, funding = [], [], []
+    settings = {"account_equity": 10_000, "risk_pct": 1}
+    best, tried = optimise(candles, bars, settings, funding, "1h",
+                           grid={"min_score": [10, 20]}, min_trades=5)
+    assert best is None
+    assert len(tried) == 2
