@@ -37,3 +37,14 @@ def test_deploy_runs_both_test_suites_before_any_remote_mutation():
     assert py < migration
     assert js < migration
     assert migration < deploy
+
+
+def test_isolated_worker_does_not_reuse_production_telegram_bot():
+    config = CONFIG.read_text(encoding="utf-8")
+    source = (ROOT / "cloudflare" / "src" / "index.js").read_text(encoding="utf-8")
+    docs = (ROOT / "docs" / "ISOLATED_RESEARCH_DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert "TELEGRAM_BOT_TOKEN =" not in config
+    assert "WEBHOOK_SECRET =" not in config
+    assert "TELEGRAM_BOT_TOKEN" in source and "setWebhook" in source
+    assert "Never attach the production Telegram bot token" in docs
+    assert "separate test bot" in docs
