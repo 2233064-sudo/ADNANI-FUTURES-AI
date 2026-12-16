@@ -64,7 +64,13 @@ export function parseReport(rep) {
   return out;
 }
 
-export async function handleEngines({ db, path, method, need, readBody, actor, J }) {
+export async function handleEngines({ db, path, method, need, readBody, actor, J, url }) {
+  if (path === "engines/regime" && method === "GET") {
+    need("read.basic");
+    const q = url ? url.searchParams : new URLSearchParams();
+    const r = await db.prepare("SELECT regime FROM af_engine_shadow WHERE engine='baseline' AND symbol=? AND timeframe=? AND bar_time=?").bind(String(q.get("symbol") || ""), String(q.get("tf") || ""), Number(q.get("bar")) || 0).first();
+    return J({ ok: true, regime: r ? r.regime : null, regime_fa: r ? REGIME_FA[r.regime] || r.regime : null });
+  }
   if (path === "engines" && method === "GET") {
     need("read");
     const s = (await snapshot(db)).settings;

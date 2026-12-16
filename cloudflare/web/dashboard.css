@@ -44,3 +44,8 @@ button.primary{background:var(--accent);color:#fff;font-weight:600}
 .warn{color:#d29922}
 @media (max-width:800px){table{display:block;overflow-x:auto;white-space:nowrap}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.row{flex-wrap:wrap}.row input,.row select{min-width:0;flex:1 1 140px}.top-right{flex-wrap:wrap;gap:4px}h1{font-size:1.2rem}}
 @media (max-width:420px){.grid{grid-template-columns:1fr}}
+
+/* level colours: LONG/Entry green, SHORT/SL red, TP blue */
+.entry{color:var(--long)}.sl{color:var(--short)}.tp{color:#3b82f6}
+.pill.ok{color:var(--long)}.pill.err{color:var(--short)}
+@media (max-width:800px){table.settings,table.settings tbody{display:block;white-space:normal}table.settings thead{display:none}table.settings tr{display:block;border-bottom:1px solid var(--border);padding:6px 0}table.settings td{display:block;border:0;padding:3px 9px}table.settings code{word-break:break-all}table.settings input:not([type=checkbox]){width:100%}}

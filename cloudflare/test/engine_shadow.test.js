@@ -110,6 +110,9 @@ test("engines API: RBAC, real report upload, duplicate refused, forged ELIGIBLE 
   assert.ok(g.live.engines.baseline.evaluations >= 2);
   assert.equal(g.live.engines.baseline.trades, 1);
   assert.equal(g.reports.length, Object.keys(report.engines).length);
+  const rgPath = `engines/regime?symbol=XBTUSDTM&tf=1h&bar=${c1[i].ts}`;
+  const rg = await (await handleExt({ db, env: { DB: db }, url: new URL("https://x/api/" + rgPath), path: "engines/regime", method: "GET", pr: VIEWER, actor: "web:2005", envAdmins: new Set(["1000"]), readBody: async () => ({}) })).json();
+  assert.equal(rg.ok, true); assert.ok(typeof rg.regime === "string" && rg.regime.length > 0);
 });
 
 test("audit: setting and filter changes keep old/new value, user and the given reason", { skip }, async () => {
