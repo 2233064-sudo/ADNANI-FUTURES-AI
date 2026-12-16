@@ -15,7 +15,7 @@ const J = (data, status = 200) => new Response(JSON.stringify(data), { status, h
 const bad = (msg, status = 400) => J({ ok: false, error: msg }, status);
 const SYM = /^[A-Z0-9]{2,26}USDTM$/;
 const LEGACY_TABLES = ["admin_audit_log", "admin_broadcasts", "bot_admins", "bot_users", "broadcast_deliveries", "latest_watchlist", "membership_requests", "scan_cursor", "scan_items", "scan_locks", "scan_runs", "signal_events", "signal_shadow_observations", "signal_shadow_outcomes", "subscription_plans", "telegram_ui_state", "user_subscriptions"];
-const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_groups", "af_group_settings_history", "af_group_members", "af_user_roles", "af_delivery_log", "af_cleanup_runs", "af_config_versions", "af_shadow_log", "af_rate"];
+const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_groups", "af_group_settings_history", "af_group_members", "af_user_roles", "af_delivery_log", "af_cleanup_runs", "af_config_versions", "af_shadow_log", "af_rate", "af_engine_shadow", "af_engine_reports"];
 
 /** Regular dashboard lists hide soft-archived closed signals; performance queries intentionally do not. */
 export function archivedAwareSignalsSql(status = "all") {
