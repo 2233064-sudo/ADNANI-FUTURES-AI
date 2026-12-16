@@ -44,10 +44,12 @@ npx wrangler deploy --config wrangler.research-staging.toml
 curl -s https://adnani-kucoin-research-isolated.tir140412.workers.dev/health
 ```
 
-پاسخ `/health` باید `"service":"adnani-kucoin-research-isolated"` و `"trading":"disabled"` داشته باشد. Migrationهای 0001 تا 0006 روی D1 ایزوله اجرا و در جدول `d1_migrations` ثبت شده‌اند، پس `migrations apply` آن‌ها را دوباره اجرا نمی‌کند.
+پاسخ `/health` باید `"service":"adnani-kucoin-research-isolated"` و `"trading":"disabled"` داشته باشد. Migrationهای 0001 تا 0007 روی D1 ایزوله اجرا و در جدول `d1_migrations` ثبت شده‌اند، پس `migrations apply` آن‌ها را دوباره اجرا نمی‌کند (0007 در ۱۷ دسامبر ۲۰۲۶ پس از ثبت Bookmark `00000007-00000142-00005143-ac2bc08bd1b3df61c34889c4a5b5df29` اعمال شد).
 
 - `0005_legacy_telegram_tables.sql`: جدول‌های رابط تلگرام قدیمی (`bot_admins`، `bot_users`، اشتراک‌ها، ...) که قبلاً بیرون از مخزن ساخته شده بودند. تمام دستورها `IF NOT EXISTS` هستند؛ روی D1 فعال که این جدول‌ها را دارد، هیچ تغییری ایجاد نمی‌کند. علت خطای `no such table: bot_admins` در محیط ایزوله همین بود.
 - `0006_lifecycle_groups_cleanup.sql`: وضعیت مدیریتی سیگنال (لغو/نامعتبر)، رویدادهای چرخه عمر با شناسه یکتا، Triggerهای «سیگنال بسته دوباره باز نمی‌شود»، گروه‌ها، نقش‌ها، لاگ ارسال، اجراهای پاک‌سازی، نسخه‌های تنظیمات و Shadow. بازگشت: `migrations/rollback/0006_down.sql` (فقط دستی، پس از ثبت Bookmark؛ تست `0006 rollback` بازگشت دقیق شِما را بررسی می‌کند).
+
+- `0007_engine_shadow.sql`: جدول `af_engine_shadow` (نظر فرضی هر موتور روی هر کندل بسته؛ سطوح با Trigger قفل و نتیجه بسته‌شده غیرقابل تغییر)، جدول `af_engine_reports` (گزارش‌های پژوهش OOS بارگذاری‌شده) و ستون `reason` در `af_settings_audit`. فقط افزایشی است. بازگشت: `migrations/rollback/0007_down.sql` (تست `0007 rollback` بازگشت دقیق شِما را بررسی می‌کند).
 
 ربات تلگرام: هرگز توکن ربات اصلی را به Worker ایزوله ندهید (Webhook ربات اصلی را می‌رباید). برای آزمایش یک ربات جدا از BotFather بسازید و فقط با Secret تنظیم کنید:
 
@@ -58,12 +60,13 @@ npx wrangler secret put WEBHOOK_SECRET --config wrangler.research-staging.toml
 
 ## انتشار روی محیط فعال (فقط با تصمیم صاحب پروژه)
 
-D1 فعال جدول `d1_migrations` ندارد (Migrationها دستی اجرا شده‌اند) و فقط شِمای 0001 را دارد؛ جدول‌های 0002 (`af_alerts`)، 0003 (`af_signal_archive`) و ستون‌های 0004 (`expiry_bars`, `valid_until`) وجود ندارند. کد فعلی `main` به این‌ها نیاز دارد. ترتیب امن:
+بررسی فقط‌خواندنی ۱۷ دسامبر ۲۰۲۶: D1 فعال (`adnani-kucoin-staging`، `9dfd90d1-…`) جدول `d1_migrations` ندارد و فقط شِمای 0001 را دارد (۱۳ جدول `af_*`). جدول‌ها و ستون‌های 0002 تا 0007 وجود ندارند و کد این شاخه به آن‌ها نیاز دارد. ترتیب امن:
 
 1. پشتیبان: `npx wrangler d1 export adnani-kucoin-staging --remote --output=backup-$(date +%F).sql` و ثبت Bookmark با `npx wrangler d1 time-travel info adnani-kucoin-staging`.
-2. اجرای Migrationها: `npx wrangler d1 migrations apply adnani-kucoin-staging --remote` (0001 کاملاً `IF NOT EXISTS` است؛ 0004 ستون اضافه و سیگنال‌های فعال را Backfill می‌کند).
-3. انتشار کد: `node build.mjs && npx wrangler deploy`.
-4. بررسی `/health` و `/telegram-health`.
+2. پیشنهاد: اول خروجی را در یک D1 موقت وارد و Migrationها را آنجا آزمایش کنید.
+3. اجرای Migrationها: `npx wrangler d1 migrations apply adnani-kucoin-staging --remote`. چون `d1_migrations` وجود ندارد، Wrangler از 0001 شروع می‌کند؛ 0001 و 0005 کاملاً `IF NOT EXISTS` هستند، 0004 ستون اضافه و سیگنال‌های فعال را Backfill می‌کند، 0006 و 0007 فقط افزایشی‌اند.
+4. انتشار کد: `node build.mjs && npx wrangler deploy`.
+5. بررسی `/health`، `/telegram-health`، لاگ‌ها و پس از بسته شدن کندل بعدی، ردیف‌های `af_engine_shadow`.
 
 ## پشتیبان‌گیری و بازیابی
 
@@ -122,3 +125,29 @@ python -m adnani --home <HOME> research XBTUSDTM 1h --days 365 --folds 4
 ```
 
 خروجی JSON در `<HOME>/research/` شامل: Walk-forward تثبیت‌شده با Purge و Embargo، نتایج IS و OOS جدا، حکم «edge_proven» با دلایل، تفکیک LONG/SHORT، بازار صعودی/نزولی/رنج، کیفیت، Fold، شمار TP/SL/انقضا، آمار تأیید هر فیلتر و جفت فیلترها، Ablation هر فیلتر، کالیبراسیون امتیاز با Brier، Monte Carlo و شبکه پایداری پارامتر. بهینه‌ساز فقط **پیشنهاد** می‌دهد (`applied: false`)؛ هیچ تنظیمی را تغییر نمی‌دهد.
+
+## رقابت موتورها (پژوهش آفلاین)
+
+نصب ابزار پژوهش (فقط روی سیستم پژوهش؛ Worker و برنامه اصلی به آن نیاز ندارند):
+
+```bash
+pip install scikit-learn lightgbm
+python -m adnani --home <HOME> compete XBTUSDTM 1h --tests 81 --out <OUT>
+# گزینه‌ها: --days (پیش‌فرض 1h=365، 15m=180، 5m=60)  --folds 4  --no-ml
+```
+
+موتورها: پایه (فیلترهای فعلی)، A پرایس‌اکشن ریاضی، B اسمارت‌مانی و نقدینگی، C کوانت، D اردرفلو (در داده تاریخی وجود ندارد؛ در بک‌تست NO_DATA و ممتنع است)، E چندتایم‌فریمی (1D/4H جهت، تایم‌فریم ورود ماشه)، مرکز تصمیم‌گیری و G مدل‌های ML (LightGBM، Random Forest، Logistic). همه از یک مسیر اجرایی (همان سطوح، هزینه‌ها و مدل خروج) استفاده می‌کنند. مدل ML در هر Fold فقط وقتی معامله می‌کند که روی داده اعتبارسنجی داخلی (با Purge) Expectancy مثبت داشته باشد؛ در غیر این صورت ممتنع (`ABSTAIN_*`) است.
+
+حکم: `ELIGIBLE_FOR_SHADOW_PROMOTION` فقط با حداقل ۳۰ معامله OOS، PF و Expectancy مثبت، اکثریت Foldهای مثبت، معنی‌داری پس از Bonferroni و برتری بر موتور پایه با اطمینان ۹۵٪. نتیجه ۱۷ دسامبر: هیچ موتوری واجد شرایط نشد (`docs/research/compete_2026-12-17.json`).
+
+## صفحه «موتورها و رقابت Shadow»
+
+- فعال/غیرفعال کردن هر موتور در Shadow (تنظیم `shadow_engines`، فقط مدیر، با ثبت دلیل).
+- آمار زنده هر موتور روی همان کندل‌های موتور پایه: ارزیابی، سیگنال فرضی، باز/بسته، Win rate، PF، Expectancy، اختلاف با پایه و نشان «نمونه کافی/ناکافی» (حداقل ۳۰ معامله بسته).
+- تفکیک بر اساس رژیم بازار، جدول نتایج OOS و بارگذاری فایل خروجی `compete` (سرور وضعیت را دوباره بررسی می‌کند؛ ادعای «واجد شرایط» بدون شواهد به «رد شده» تبدیل می‌شود).
+- صدور زنده همیشه با موتور پایه است. ارتقای موتور دیگر از داشبورد ممکن نیست و به گزارش واجد شرایط، Pull Request و تأیید مالک نیاز دارد.
+- نتیجه Shadow فرضی است: بدون محدودیت‌های پرتفوی و بدون فاندینگ؛ برای هر موتور و جفت فقط یک معامله باز (مثل بک‌تست). اگر کندل بعد از ورود از پنجره داده خارج شود، وضعیت `UNRESOLVED` است و صفر حساب نمی‌شود.
+
+## مدیریت ریسک
+
+صفحه «مدیریت ریسک» تنظیمات (ریسک هر معامله حداکثر ۱٪، حداکثر زیان روزانه، حداکثر سیگنال هم‌زمان و هم‌جهت، توقف پس از زیان‌های پیاپی، سقف Drawdown و اهرم، کارمزد و اسلیپیج) و ماشین‌حساب حجم پوزیشن را دارد. ماشین‌حساب همان تابع `positionSize` موتور (تست‌شده با Python) را اجرا می‌کند و هیچ سفارشی ثبت نمی‌کند. حد تأخیر داده (`max_signal_delay_min`، ۵ تا ۶۰ دقیقه، پیش‌فرض ۱۵) در «تنظیمات استراتژی» است.
