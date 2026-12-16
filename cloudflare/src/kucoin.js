@@ -20,7 +20,9 @@ export function normalizeFundingHistory(rows, startMs, endMs) {
   const out = new Map();
   for (const row of rows) {
     if (!row || row.timepoint === undefined || row.timepoint === null ||
-        row.fundingRate === undefined || row.fundingRate === null) {
+        row.fundingRate === undefined || row.fundingRate === null ||
+        (typeof row.timepoint === "string" && !row.timepoint.trim()) ||
+        (typeof row.fundingRate === "string" && !row.fundingRate.trim())) {
       throw new ExchangeError("incomplete funding history row");
     }
     const ts = Number(row.timepoint), rate = Number(row.fundingRate);
