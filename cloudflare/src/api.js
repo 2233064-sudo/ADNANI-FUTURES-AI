@@ -13,7 +13,7 @@ const J = (data, status = 200) => new Response(JSON.stringify(data), { status, h
 const bad = (msg, status = 400) => J({ ok: false, error: msg }, status);
 const SYM = /^[A-Z0-9]{2,26}USDTM$/;
 const LEGACY_TABLES = ["admin_audit_log", "admin_broadcasts", "bot_admins", "bot_users", "broadcast_deliveries", "latest_watchlist", "membership_requests", "scan_cursor", "scan_items", "scan_locks", "scan_runs", "signal_events", "signal_shadow_observations", "signal_shadow_outcomes", "subscription_plans", "telegram_ui_state", "user_subscriptions"];
-const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_logs", "af_kv", "af_sessions", "af_rate"];
+const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_rate"];
 
 async function body(request) {
   const t = await request.text();
