@@ -90,6 +90,7 @@ test("forward tracking includes historical funding in expired trade R", async ()
   assert.equal(changed[0].status, "EXPIRED");
   assert.equal(changed[0].result_r, -0.3);
   assert.equal(eventDetails.funding_paid, 3);
+  assert.equal(eventDetails.funding_price_basis, "candle_open_proxy");
   assert.equal(eventDetails.fees, 0);
   assert.equal(eventDetails.result_r, -0.3);
 });
