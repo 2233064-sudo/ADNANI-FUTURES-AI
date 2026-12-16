@@ -46,3 +46,10 @@
 - Stop-market gap risk was missing: a candle opening beyond the stop was previously filled at the stop trigger. Python and JavaScript simulators now fill at the worse of the stop and candle open, including the post-TP1 breakeven stop.
 - Deterministic tests cover long and short stop gaps plus a breakeven gap after TP1.
 - Existing parity fixtures were checked against their candle data; none of the fixture cases exercise a stop gap, so this correction does not change those stored expected outputs. Full CI execution remains required.
+
+
+## Walk-forward metric aggregation correction
+- OOS folds reset portfolio state independently, so a concatenated OOS drawdown is not a continuous-portfolio drawdown. The aggregate report now labels Max DD as the worst single OOS fold drawdown.
+- Annualized Sharpe now uses the sum of OOS bars, not all IS+OOS bars. Its scope is explicitly labeled as aggregate OOS trades across disjoint folds.
+- The dashboard warns that the combined OOS R plot is an ordered aggregate of fold trades, not a continuous equity curve.
+- Python and JavaScript regression tests assert the metric scopes and OOS bar denominator. These tests are pending execution because GitHub Actions runners are not being allocated.
