@@ -1,0 +1,124 @@
+// Configuration versions (global settings + all filter settings) with compare, atomic restore and Shadow mode.
+// A SHADOW version is evaluated by the cron on the same closed candles as the live configuration and its decisions are
+// written to af_shadow_log only: it never issues, stores or delivers a signal.
+import { snapshot } from "./store.js";
+import { REGISTRY, validateParams, defaults as filterDefaults } from "./filters.js";
+import { GLOBAL_SCHEMA, validateSetting } from "./settings.js";
+
+export class VersionError extends Error {}
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+
+/** Canonical, comparable form of a live snapshot (drops bookkeeping such as filter version / updated_by). */
+export function canonical(snap) {
+  const filters = {};
+  for (const fid of Object.keys(REGISTRY).sort()) { const f = snap.filters[fid] || {}; filters[fid] = { enabled: !!f.enabled, params: f.params || {} }; }
+  const settings = {};
+  for (const k of Object.keys(GLOBAL_SCHEMA).sort()) settings[k] = snap.settings[k];
+  return { settings, filters };
+}
+
+export function defaultsSnapshot() {
+  const settings = {}, filters = {};
+  for (const [k, s] of Object.entries(GLOBAL_SCHEMA)) settings[k] = s.default;
+  for (const [fid, sp] of Object.entries(REGISTRY)) filters[fid] = { enabled: sp.defaultEnabled, params: filterDefaults(sp) };
+  return canonical({ settings, filters });
+}
+
+/** Flat list of differences {path, a, b}. */
+export function diff(a, b) {
+  const out = [];
+  const walk = (x, y, p) => {
+    const ox = x !== null && typeof x === "object" && !Array.isArray(x), oy = y !== null && typeof y === "object" && !Array.isArray(y);
+    if (ox && oy) { for (const k of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort()) walk(x[k], y[k], p ? `${p}.${k}` : k); return; }
+    if (JSON.stringify(x) !== JSON.stringify(y)) out.push({ path: p, a: x === undefined ? null : x, b: y === undefined ? null : y });
+  };
+  walk(a, b, "");
+  return out;
+}
+
+/** Validate a stored snapshot against the current schema before it may be restored or shadow-tested. */
+export function validateSnapshot(snap) {
+  if (!snap || typeof snap !== "object" || !snap.settings || !snap.filters) throw new VersionError("malformed snapshot");
+  const settings = {};
+  for (const [k, s] of Object.entries(GLOBAL_SCHEMA)) settings[k] = k in snap.settings ? validateSetting(k, snap.settings[k], { ...snap.settings }) : s.default;
+  const filters = {};
+  for (const [fid, sp] of Object.entries(REGISTRY)) {
+    const f = snap.filters[fid] || { enabled: sp.defaultEnabled, params: filterDefaults(sp) };
+    filters[fid] = { enabled: !!f.enabled, params: validateParams(sp, { ...filterDefaults(sp), ...(f.params || {}) }, false) };
+  }
+  return { settings, filters };
+}
+
+export async function save(db, { label, note = "", source = "manual", actor, snap = null }) {
+  const l = String(label || "").trim();
+  if (l.length < 1 || l.length > 80) throw new VersionError("label must be 1-80 characters");
+  const body = snap ? validateSnapshot(snap) : canonical(await snapshot(db));
+  const r = await db.batch([
+    db.prepare("INSERT INTO af_config_versions(label,snapshot,source,note,actor) VALUES (?,?,?,?,?)").bind(l, JSON.stringify(body), source, String(note).slice(0, 500), String(actor)),
+    db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('config_version','save',NULL,?,?)").bind(JSON.stringify({ label: l, source }), String(actor)),
+  ]);
+  return r[0].meta.last_row_id;
+}
+
+export async function list(db) {
+  return (await db.prepare("SELECT id,label,source,status,note,actor,created_at FROM af_config_versions ORDER BY id DESC LIMIT 100").all()).results;
+}
+export async function get(db, id) {
+  const r = await db.prepare("SELECT * FROM af_config_versions WHERE id=?").bind(Number(id)).first();
+  if (!r) throw new VersionError("version not found");
+  return { ...r, snapshot: parse(r.snapshot) };
+}
+
+/** Compare two versions, or a version with the live configuration (b = "live"). */
+export async function compare(db, a, b = "live") {
+  const A = a === "live" ? canonical(await snapshot(db)) : (a === "defaults" ? defaultsSnapshot() : (await get(db, a)).snapshot);
+  const B = b === "live" ? canonical(await snapshot(db)) : (b === "defaults" ? defaultsSnapshot() : (await get(db, b)).snapshot);
+  return diff(A, B);
+}
+
+/**
+ * Restore a version atomically: the current configuration is first saved as an 'auto-before-restore' version (rollback
+ * point), then every setting and filter is written in ONE D1 batch, so a scan never sees a half-restored configuration.
+ */
+export async function restore(db, id, actor, { target = null } = {}) {
+  const body = target || validateSnapshot((await get(db, id)).snapshot);
+  const live = canonical(await snapshot(db));
+  const changes = diff(live, body);
+  if (!changes.length) return { changed: 0, rollback_version: null };
+  const rollback = await save(db, { label: `before restore of ${id === "defaults" ? "defaults" : "v" + id}`, source: "auto-before-restore", actor, snap: live });
+  const stmts = [];
+  for (const [k, v] of Object.entries(body.settings))
+    stmts.push(db.prepare("INSERT INTO af_settings(key,value,updated_at,updated_by) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by").bind(k, JSON.stringify(v), String(actor)));
+  for (const [fid, f] of Object.entries(body.filters))
+    stmts.push(db.prepare("UPDATE af_filter_settings SET enabled=?,params=?,version=version+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_by=? WHERE filter_id=?").bind(f.enabled ? 1 : 0, JSON.stringify(f.params), String(actor), fid));
+  stmts.push(db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('config_version','restore',?,?,?)").bind(JSON.stringify({ rollback_version: rollback }), JSON.stringify({ restored: id, changes }), String(actor)));
+  await db.batch(stmts);
+  return { changed: changes.length, rollback_version: rollback, changes };
+}
+
+/** Mark one version as SHADOW (at most one at a time) or clear shadow mode (id = null). */
+export async function setShadow(db, id, actor) {
+  if (id !== null) { const v = await get(db, id); validateSnapshot(v.snapshot); }
+  await db.batch([
+    db.prepare("UPDATE af_config_versions SET status='SAVED' WHERE status='SHADOW'"),
+    ...(id !== null ? [db.prepare("UPDATE af_config_versions SET status='SHADOW' WHERE id=?").bind(Number(id))] : []),
+    db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('config_version','shadow',NULL,?,?)").bind(JSON.stringify({ shadow: id }), String(actor)),
+  ]);
+  return id;
+}
+export async function shadowVersion(db) {
+  const r = await db.prepare("SELECT id, snapshot FROM af_config_versions WHERE status='SHADOW' ORDER BY id DESC LIMIT 1").first();
+  if (!r) return null;
+  try { return { id: r.id, snap: validateSnapshot(parse(r.snapshot)) }; } catch { return null; }
+}
+
+/** Live vs shadow agreement on the same bars (only bars both evaluated). */
+export async function shadowReport(db, versionId) {
+  const rows = (await db.prepare("SELECT decision, live_decision, COUNT(*) AS n FROM af_shadow_log WHERE version_id=? GROUP BY decision, live_decision").bind(Number(versionId)).all()).results;
+  const tot = rows.reduce((a, r) => a + r.n, 0);
+  const agree = rows.filter((r) => r.decision === r.live_decision).reduce((a, r) => a + r.n, 0);
+  const sh = rows.filter((r) => r.decision !== "NO_TRADE").reduce((a, r) => a + r.n, 0);
+  const lv = rows.filter((r) => r.live_decision && r.live_decision !== "NO_TRADE").reduce((a, r) => a + r.n, 0);
+  return { evaluations: tot, agreement: tot ? agree / tot : null, shadow_trades: sh, live_trades: lv, matrix: rows,
+    note: "Shadow decisions are hypothetical. Their outcomes must be judged with the walk-forward / OOS research tools before any approval." };
+}

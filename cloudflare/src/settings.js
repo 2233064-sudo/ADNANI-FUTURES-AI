@@ -32,6 +32,11 @@ export const GLOBAL_SCHEMA = {
   taker_fee: { type: "float", default: 0.0006, min: 0, max: 0.01, help: "Fraction per side (KuCoin taker 0.06%)", group: "risk" },
   slippage_bps: { type: "float", default: 3.0, min: 0, max: 100, help: "Slippage per side in basis points", group: "risk" },
   max_leverage: { type: "float", default: 10.0, min: 1, max: 125, help: "Cap notional at equity*leverage", group: "risk" },
+  // Worker-only maintenance settings (not engine inputs, so they do not affect Python/JS parity)
+  log_retention_days: { type: "int", default: 30, min: 7, max: 3650, help: "Delete system logs older than N days (cleanup)", group: "maintenance" },
+  scan_log_retention_days: { type: "int", default: 60, min: 7, max: 3650, help: "Delete scan decisions older than N days (cleanup; the newest 500 are always kept)", group: "maintenance" },
+  auto_cleanup: { type: "bool", default: false, help: "Run the selected cleanup actions automatically once a day at 03:00 UTC", group: "maintenance" },
+  auto_cleanup_actions: { type: "list", default: ["archive_expired", "purge_cache"], help: "Actions for automatic cleanup (adding purge_logs is an explicit, audited opt-in to permanent log deletion)", group: "maintenance" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
 // Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
@@ -50,6 +55,11 @@ export function validateSetting(key, value, current = null) {
     v = [...new Set(v)];
     for (const x of v) if (!(x in TIMEFRAMES) || ["1m", "1w"].includes(x)) throw new Error(`invalid timeframe ${x}; allowed: 5m, 15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d`);
     if (!v.length) throw new Error("at least one timeframe is required");
+  }
+  if (key === "auto_cleanup_actions") {
+    const allowed = ["archive_expired", "archive_cancelled", "archive_invalidated", "invalidate_duplicates", "invalidate_stale", "archive_closed", "purge_cache", "purge_logs"];
+    v = [...new Set(v)];
+    for (const x of v) if (!allowed.includes(x)) throw new Error(`invalid cleanup action ${x}; allowed: ${allowed.join(", ")}`);
   }
   if (current) {
     const syms = key === "symbols" ? v : current.symbols, tfs = key === "timeframes" ? v : current.timeframes;

@@ -2,10 +2,13 @@
 // Images are embedded at build time (brand.gen.js) and uploaded once; the banner file_id is cached in af_kv.
 import { BANNER_JPG, PROFILE_JPG } from "./brand.gen.js";
 
-export const BRAND_VERSION = "2";
+export const BRAND_VERSION = "3"; // 3: admin commands /cleanup and /groups
+/** A Bot API token looks like <digits>:<35+ chars>; anything else would produce 404 Not Found. */
+export const telegramConfigured = (env) => /^\d{5,}:[A-Za-z0-9_-]{30,}$/.test(String((env && env.TELEGRAM_BOT_TOKEN) || ""));
 const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 async function call(env, method, body) {
+  if (!telegramConfigured(env)) throw new Error(`Telegram ${method} skipped: TELEGRAM_BOT_TOKEN is not configured`);
   const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, body instanceof FormData ? { method: "POST", body, signal: AbortSignal.timeout(20000) } : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
@@ -70,12 +73,16 @@ const ADMIN_EXTRA = [
   ["report", "🗓 گزارش روزانه"], ["status", "🧭 وضعیت ارزها و موتور"], ["scan", "🔎 اسکن اکنون"], ["watchlist", "🎯 فهرست پایش"],
   ["performance", "📈 عملکرد ثبت‌شده"], ["filters", "🧪 فیلترها"], ["settings", "⚙️ تنظیمات"],
   ["symbols", "🪙 مدیریت ارزها"], ["dashboard", "🖥 داشبورد وب"], ["errors", "🧯 خطاهای اخیر"],
+  ["cleanup", "🧹 پاک‌سازی سیگنال‌ها"], ["groups", "👥 گروه‌ها"],
 ];
 const cmds = (a) => a.map(([command, description]) => ({ command, description }));
 
 /** One-time (per BRAND_VERSION) branding of the bot account. Returns a per-step report. */
 export async function applyBranding(env, adminIds = []) {
   const db = env.DB;
+  // Without a bot token every Bot API call returns 404 "Not Found"; skip and do NOT record the version,
+  // so branding runs once the token is configured.
+  if (!telegramConfigured(env)) return null;
   const prev = await kvGet(db, "brand:version");
   if (prev === BRAND_VERSION) return null;
   await kvSet(db, "brand:version", BRAND_VERSION); // set first: never retry-loop on a failing step every minute

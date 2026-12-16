@@ -9,6 +9,10 @@ import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
 import { displaySymbol, coinName, parseSymbolInput } from "./symbols.js";
 import { userHelp, adminHelp } from "./help.js";
 import { liveView } from "./service.js";
+import { telegramConfigured } from "./brand.js";
+import * as groups from "./groups.js";
+import * as cleanup from "./cleanup.js";
+import * as lifecycle from "./lifecycle.js";
 registerFilterNames(REGISTRY);
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
@@ -23,8 +27,8 @@ export const FA_ALIASES = {
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report"]);
-export const OWN_CMDS = new Set(["help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
+const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate"]);
+export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
 ⚠️ فقط سیگنال پژوهشی؛ هیچ سفارش واقعی ارسال نمی‌شود. Research signals only - no orders are ever placed.
@@ -56,6 +60,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 کلمات فارسی هم کار می‌کنند: وضعیت، اسکن، سیگنال‌ها، فعال، عملکرد، فیلترها، تنظیمات، توقف، ادامه، خطاها، داشبورد، راهنما`;
 
 export async function tg(env, method, payload) {
+  if (!telegramConfigured(env)) throw new Error(`Telegram ${method} skipped: TELEGRAM_BOT_TOKEN is not configured`);
   const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(12000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
@@ -279,6 +284,31 @@ async function doAdmin(env, cmd, args, actor) {
       await db.prepare("INSERT INTO af_settings_audit(kind,target,new_value,actor) VALUES ('admin',?, 'removed', ?)").bind(String(args[0] || ""), actor).run();
       return r.meta.changes ? `✅ ${args[0]} از مدیران حذف شد.` : "چنین مدیری پیدا نشد.";
     }
+    case "cleanup": {
+      // Telegram cleanup is limited to soft actions (archive). Permanent deletion is only available in the web panel.
+      const acts = ["archive_expired", "archive_cancelled", "archive_invalidated", "archive_closed"];
+      const pv = await cleanup.preview(db, acts, {}, actor);
+      if (!pv.total) return "🧹 چیزی برای پاک‌سازی وجود ندارد. سیگنال‌های فعال هرگز آرشیو نمی‌شوند.";
+      await store.kvSet(db, `tgcleanup:${actor}`, { run: pv.run_id, token: pv.token });
+      return { html: `🧹 <b>پیش‌نمایش پاک‌سازی</b> (اجرای #${pv.run_id})\n` + pv.items.map((i) => `• ${i.label}: <b>${i.count}</b>`).join("\n") +
+        "\n\nسیگنال‌ها حذف نمی‌شوند؛ فقط از فهرست‌ها پنهان می‌شوند و در آمار عملکرد باقی می‌مانند.",
+        markup: { inline_keyboard: [[{ text: "✅ اجرای پاک‌سازی", callback_data: `af:cl:${pv.run_id}` }, { text: "انصراف", callback_data: "af:cl:no" }]] } };
+    }
+    case "groups": {
+      const byId = await groups.loadAll(db);
+      if (!byId.size) return "هنوز گروهی ساخته نشده است. گروه‌ها را از پنل وب (بخش گروه‌ها) بسازید.";
+      const kids = (pid) => [...byId.values()].filter((g) => g.parent_id === pid);
+      const lines = [];
+      const walk = (pid, depth) => { for (const g of kids(pid)) { lines.push(`${"  ".repeat(depth)}${depth ? "└ " : "• "}${g.name} (#${g.id}) – ${g.members} عضو${g.enabled ? "" : " – غیرفعال"}`); walk(g.id, depth + 1); } };
+      walk(null, 0);
+      return `👥 گروه‌ها و زیرگروه‌ها:\n${lines.join("\n")}`;
+    }
+    case "cancel": case "invalidate": {
+      const [id, ...why] = args;
+      if (!id || why.length === 0) return `استفاده: /${cmd} <شناسه سیگنال> <دلیل>`;
+      const r = await lifecycle.adminTransition(db, id, cmd === "cancel" ? "CANCELLED" : "INVALIDATED", why.join(" "), actor);
+      return `✅ سیگنال ${r.id} → ${r.state}\nدلیل: ${r.reason}\nنتیجه واقعی آن همچنان برای آمار عملکرد اندازه‌گیری می‌شود.`;
+    }
     case "dashboard": {
       const link = await createLoginLink(env, actor);
       return [`🔐 لینک ورود یک‌بار مصرف به داشبورد (۱۰ دقیقه اعتبار، آن را با کسی به اشتراک نگذارید):\n${link}`, null];
@@ -299,6 +329,18 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data.startsWith("af:cl:")) {
+      if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true }); return true; }
+      const chatId = String(q.message.chat.id), saved = await store.kvGet(db, `tgcleanup:${uid}`);
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(`tgcleanup:${uid}`).run();
+      if (data === "af:cl:no" || !saved || String(saved.run) !== data.slice(6)) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "لغو شد / منقضی شد." }); return true; }
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "در حال اجرا…" });
+      try {
+        const r = await cleanup.execute(db, saved.run, saved.token, uid);
+        await send(env, chatId, `🧹 گزارش پاک‌سازی #${r.run_id}: ${r.status}\n` + Object.entries(r.actions).map(([k, v]) => `• ${(cleanup.ACTIONS[k] || {}).fa || k}: ${v.affected}`).join("\n"));
+      } catch (e) { await send(env, chatId, `❌ ${e.message}`); }
+      return true;
+    }
     if (data === "af:clear") {
       if (!(await isAdmin(env, uid))) {
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر می‌تواند فهرست سیگنال‌ها را پاک‌سازی کند.", show_alert: true });
@@ -419,6 +461,14 @@ export async function handleUpdate(update, env, ctx) {
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
   const admin = await isAdmin(env, uid);
+  if (cmd === "panel") {
+    // web panel for every role (group managers, analysts, viewers); permissions are enforced server-side per request
+    const pr = await groups.principal(db, uid, adminEnv(env));
+    if (!pr) { await send(env, chat, "⛔ برای شما نقشی در پنل تعریف نشده است."); return true; }
+    if (!(await store.rateLimit(db, `panel:${uid}`, 5, 600000))) { await send(env, chat, "درخواست‌های زیاد؛ چند دقیقه بعد دوباره تلاش کنید."); return true; }
+    await send(env, chat, `🔐 لینک ورود یک‌بار مصرف به پنل (نقش: ${pr.role}، ۱۰ دقیقه اعتبار):\n${await createLoginLink(env, uid)}`);
+    return true;
+  }
   const kb = admin ? adminKeyboard() : userKeyboard(await userFeatures(env, uid));
   if (!(await store.rateLimit(db, `tg:${uid}`, admin ? 60 : 20, 60000))) { await send(env, chat, "درخواست‌های زیاد؛ یک دقیقه صبر کنید."); return true; }
   if (ADMIN_CMDS.has(cmd) && !admin) { await send(env, chat, "⛔ این دستور فقط برای مدیر است. / Admin only."); return true; }
@@ -500,14 +550,62 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   const opts = { parse_mode: "HTML", ...(isOpen(s) ? { reply_markup: signalMarkup(s) } : {}) };
   for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
   const st = (await store.snapshot(env.DB)).settings;
-  const ns = notifySubscribers || SUBS;
-  if (st.notify_subscribers && ns) { try { await ns(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } }
+  if (!st.notify_subscribers) return;
+  if (notifySubscribers) { try { await notifySubscribers(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } return; }
+  if (s && s.admin_state) return; // cancelled / invalidated signals are never announced
+  try { await deliverToSubscribers(env, kind, s, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
+}
+
+const ALERT_OF = (status) => (status === "SL" ? "sl" : /^TP1_(OPEN|TP2|BE)$/.test(status) ? "tp" : /EXPIRED/.test(status) ? "expiry" : null);
+/**
+ * Subscriber delivery with per-group rules (groups.js) and an idempotent per-recipient log (af_delivery_log):
+ * the same signal/update is never sent twice to the same user, and every filtered recipient is recorded with a reason.
+ * Users outside any group keep the original behaviour (active plan with the "signals" feature receives everything).
+ */
+export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = send, nowMs = Date.now() } = {}) {
+  const db = env.DB;
+  const subs = (await db.prepare("SELECT DISTINCT u.telegram_user_id, u.chat_id FROM bot_users u JOIN user_subscriptions x ON x.telegram_user_id=u.telegram_user_id JOIN subscription_plans p ON p.id=x.plan_id WHERE u.status='ACTIVE' AND x.status='ACTIVE' AND x.expires_at>? AND p.features_json LIKE '%signals%'").bind(new Date(nowMs).toISOString()).all()).results;
+  if (!subs.length) return { sent: 0, filtered: 0, skipped: 0 };
+  const logKind = kind === "signal" ? "signal" : `update:${s.status}`;
+  let plan;
+  if (kind === "signal") plan = await groups.planDelivery(db, s, subs, { nowMs });
+  else {
+    // updates go only to recipients that actually received the signal, and only if their group wants this alert
+    const got = new Set((await db.prepare("SELECT telegram_user_id FROM af_delivery_log WHERE signal_id=? AND kind='signal' AND status='SENT'").bind(s.id).all()).results.map((r) => String(r.telegram_user_id)));
+    const byId = await groups.loadAll(db);
+    const mem = new Map((await db.prepare("SELECT telegram_user_id, group_id FROM af_group_members").all()).results.map((r) => [String(r.telegram_user_id), Number(r.group_id)]));
+    const alert = ALERT_OF(s.status);
+    plan = { deliver: [], filtered: [] };
+    for (const rc of subs) {
+      const uid = String(rc.telegram_user_id), gid = mem.get(uid);
+      if (gid === undefined) { plan.deliver.push({ ...rc, group_id: null }); continue; }
+      if (!got.has(uid)) { plan.filtered.push({ ...rc, group_id: gid, reason: "did not receive the signal" }); continue; }
+      const res = byId.has(gid) ? groups.resolve(byId, gid) : null;
+      if (!res || !res.enabled) { plan.filtered.push({ ...rc, group_id: gid, reason: "group disabled" }); continue; }
+      if (alert && !res.settings.alerts.includes(alert)) { plan.filtered.push({ ...rc, group_id: gid, reason: `alert ${alert} disabled for group` }); continue; }
+      plan.deliver.push({ ...rc, group_id: gid });
+    }
+  }
+  let sent = 0, skipped = 0;
+  for (const rc of plan.filtered) await db.prepare("INSERT OR IGNORE INTO af_delivery_log(signal_id,kind,telegram_user_id,group_id,status,detail) VALUES (?,?,?,?,'FILTERED',?)").bind(s.id, logKind, String(rc.telegram_user_id), rc.group_id, rc.reason).run();
+  for (const rc of plan.deliver) {
+    // claim first (idempotency): a retried cron or a double notify cannot send twice
+    const claim = await db.prepare("INSERT OR IGNORE INTO af_delivery_log(signal_id,kind,telegram_user_id,group_id,status) VALUES (?,?,?,?,'SENT')").bind(s.id, logKind, String(rc.telegram_user_id), rc.group_id).run();
+    if (!Number(claim.meta?.changes || 0)) { skipped++; continue; }
+    // groups with show_analysis=false receive the compact card (levels + risk only, no filter reasoning)
+    const body = kind === "signal" && rc.show_analysis === false ? signalBrief(s) : text;
+    try { await sendFn(env, rc.chat_id, body, undefined, opts); sent++; }
+    catch (e) { await db.prepare("UPDATE af_delivery_log SET status='FAILED',detail=? WHERE signal_id=? AND kind=? AND telegram_user_id=?").bind(String(e.message).slice(0, 300), s.id, logKind, String(rc.telegram_user_id)).run(); }
+    if (sent && sent % 20 === 0) await new Promise((r) => setTimeout(r, 1000));
+  }
+  return { sent, filtered: plan.filtered.length, skipped };
 }
 
 export const KB_VERSION = "4";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
+  if (!telegramConfigured(env)) return false; // do not consume the one-time announcement without a bot
   const cur = await db.prepare("SELECT value FROM af_kv WHERE key='ui:kb_version'").first();
   if (cur && cur.value === KB_VERSION) return false;
   await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES('ui:kb_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(KB_VERSION, new Date().toISOString()).run();

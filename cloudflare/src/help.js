@@ -104,6 +104,9 @@ export function adminHelp(settings) {
     "• <code>/set rsi period 9</code> پارامتر فیلتر   • <code>/set min_score 40</code> تنظیم سراسری",
     "• <code>/reset all</code> بازگشت به پیش‌فرض   • <code>/audit</code> تاریخچه تغییرات",
     "• <code>/signal ID</code> جزئیات یک سیگنال   • <code>/adduser ID admin</code>  <code>/removeuser ID</code>",
+    "• <code>/cleanup</code> پیش‌نمایش و اجرای پاک‌سازی امن (فقط آرشیو؛ حذف دائمی فقط از پنل وب با تأیید DELETE)",
+    "• <code>/groups</code> ساختار گروه‌ها و زیرگروه‌ها   • <code>/panel</code> ورود به پنل برای هر نقش",
+    "• <code>/cancel ID دلیل</code>  <code>/invalidate ID دلیل</code> لغو / نامعتبر کردن سیگنال باز (نتیجه واقعی برای آمار ثبت می‌ماند)",
     ...RISK,
     ...contact(),
   ].join("\n");

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { welcomeHtml } from "../src/welcome.js";
-import { applyBranding, sendBanner, _brandText } from "../src/brand.js";
+import { applyBranding, sendBanner, _brandText, telegramConfigured } from "../src/brand.js";
+import { tg, announceUiUpgrade } from "../src/telegram.js";
+const FAKE_TOKEN = "123456789:AAEXAMPLEexampleEXAMPLEexample_12345"; // format-valid, not a real token
 
 function fakeDb() {
   const kv = new Map();
@@ -35,7 +37,7 @@ test("Telegram limits for descriptions and commands", () => {
 test("applyBranding runs once, reports per step and uploads files as multipart", async () => {
   const calls = []; const old = globalThis.fetch; globalThis.fetch = mockFetch(calls, { setMyName: "Too Many Requests" });
   try {
-    const env = { DB: fakeDb(), TELEGRAM_BOT_TOKEN: "x" };
+    const env = { DB: fakeDb(), TELEGRAM_BOT_TOKEN: FAKE_TOKEN };
     const r = await applyBranding(env, ["1729032800"]);
     assert.equal(r.name, "Telegram setMyName failed: Too Many Requests");
     assert.equal(r.profile_photo, "ok"); assert.equal(r.commands_admin_1729032800, "ok"); assert.equal(r.preview_1729032800, "ok");
@@ -45,5 +47,19 @@ test("applyBranding runs once, reports per step and uploads files as multipart",
     assert.equal(await applyBranding(env, ["1729032800"]), null, "second run is a no-op");
     calls.length = 0; assert.equal(await sendBanner(env, 5), true);
     assert.equal(JSON.parse(calls[0].init.body).photo, "BIG", "cached file_id reused");
+  } finally { globalThis.fetch = old; }
+});
+
+test("missing bot token: no Bot API calls, no 'Not Found' noise, branding not consumed", async () => {
+  const calls = []; const old = globalThis.fetch; globalThis.fetch = mockFetch(calls);
+  try {
+    for (const tok of [undefined, "", "x", "undefined"]) assert.equal(telegramConfigured({ TELEGRAM_BOT_TOKEN: tok }), false);
+    assert.equal(telegramConfigured({ TELEGRAM_BOT_TOKEN: FAKE_TOKEN }), true);
+    const env = { DB: fakeDb() };
+    assert.equal(await applyBranding(env, ["1729032800"]), null);
+    assert.equal(env.DB.kv.has("brand:version"), false, "version must not be recorded without a token");
+    await assert.rejects(() => tg(env, "setMyName", {}), /TELEGRAM_BOT_TOKEN is not configured/);
+    assert.equal(await announceUiUpgrade(env), false);
+    assert.equal(calls.length, 0, "no request may reach api.telegram.org/bot<undefined>/...");
   } finally { globalThis.fetch = old; }
 });
