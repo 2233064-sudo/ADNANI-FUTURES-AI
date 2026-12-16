@@ -15,7 +15,7 @@ const J = (data, status = 200) => new Response(JSON.stringify(data), { status, h
 const bad = (msg, status = 400) => J({ ok: false, error: msg }, status);
 const SYM = /^[A-Z0-9]{2,26}USDTM$/;
 const LEGACY_TABLES = ["admin_audit_log", "admin_broadcasts", "bot_admins", "bot_users", "broadcast_deliveries", "latest_watchlist", "membership_requests", "scan_cursor", "scan_items", "scan_locks", "scan_runs", "signal_events", "signal_shadow_observations", "signal_shadow_outcomes", "subscription_plans", "telegram_ui_state", "user_subscriptions"];
-const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_groups", "af_group_settings_history", "af_group_members", "af_user_roles", "af_delivery_log", "af_cleanup_runs", "af_config_versions", "af_shadow_log", "af_rate"];
+const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_groups", "af_group_settings_history", "af_group_members", "af_user_roles", "af_delivery_log", "af_cleanup_runs", "af_config_versions", "af_shadow_log", "af_rate", "af_engine_shadow", "af_engine_reports"];
 
 /** Regular dashboard lists hide soft-archived closed signals; performance queries intentionally do not. */
 export function archivedAwareSignalsSql(status = "all") {
@@ -101,12 +101,12 @@ export async function handleApi(request, env, ctx, url) {
     let m;
     if ((m = path.match(/^filters\/([a-z_]+)$/)) && method === "POST") {
       const b = await body(request);
-      const r = await store.setFilter(db, m[1], { enabled: b.enabled, params: b.params }, actor, b.version ?? null);
+      const r = await store.setFilter(db, m[1], { enabled: b.enabled, params: b.params }, actor, b.version ?? null, b.reason);
       return J({ ok: true, state: r });
     }
     if ((m = path.match(/^filters\/([a-z_]+)\/reset$/)) && method === "POST") return J({ ok: true, state: await store.resetFilter(db, m[1], actor) });
     if (path === "settings" && method === "GET") return J({ ok: true, schema: GLOBAL_SCHEMA, values: (await store.snapshot(db)).settings });
-    if (path === "settings" && method === "POST") { const b = await body(request); return J({ ok: true, key: b.key, value: await store.setSetting(db, String(b.key), b.value, actor) }); }
+    if (path === "settings" && method === "POST") { const b = await body(request); return J({ ok: true, key: b.key, value: await store.setSetting(db, String(b.key), b.value, actor, b.reason) }); }
     if (path === "reset-all" && method === "POST") { await store.resetAll(db, actor); return J({ ok: true }); }
     if (path === "audit") return J({ ok: true, audit: await store.audit(db, 200) });
     // ---------------------------------------------------------------- performance / backtests

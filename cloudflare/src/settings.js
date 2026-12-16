@@ -37,6 +37,8 @@ export const GLOBAL_SCHEMA = {
   scan_log_retention_days: { type: "int", default: 60, min: 7, max: 3650, help: "Delete scan decisions older than N days (cleanup; the newest 500 are always kept)", group: "maintenance" },
   auto_cleanup: { type: "bool", default: false, help: "Run the selected cleanup actions automatically once a day at 03:00 UTC", group: "maintenance" },
   auto_cleanup_actions: { type: "list", default: ["archive_expired", "purge_cache"], help: "Actions for automatic cleanup (adding purge_logs is an explicit, audited opt-in to permanent log deletion)", group: "maintenance" },
+  max_signal_delay_min: { type: "int", default: 15, min: 5, max: 60, help: "Reject a signal evaluated more than N minutes after its candle closed (stale data guard)", group: "data" },
+  shadow_engines: { type: "list", default: ["baseline", "A_math", "B_smc", "C_quant", "D_orderflow", "E_mtf", "center"], help: "Engines evaluated in shadow mode on every closed candle (hypothetical only, never issued)", group: "engines" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
 // Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
@@ -60,6 +62,11 @@ export function validateSetting(key, value, current = null) {
     const allowed = ["archive_expired", "archive_cancelled", "archive_invalidated", "invalidate_duplicates", "invalidate_stale", "archive_closed", "purge_cache", "purge_logs"];
     v = [...new Set(v)];
     for (const x of v) if (!allowed.includes(x)) throw new Error(`invalid cleanup action ${x}; allowed: ${allowed.join(", ")}`);
+  }
+  if (key === "shadow_engines") {
+    const allowed = ["baseline", "A_math", "B_smc", "C_quant", "D_orderflow", "E_mtf", "center"];
+    v = [...new Set(v)];
+    for (const x of v) if (!allowed.includes(x)) throw new Error(`invalid engine ${x}; allowed: ${allowed.join(", ")}`);
   }
   if (current) {
     const syms = key === "symbols" ? v : current.symbols, tfs = key === "timeframes" ? v : current.timeframes;

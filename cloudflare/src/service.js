@@ -10,6 +10,7 @@ import { confidence } from "./confidence.js";
 import { round } from "./pyfmt.js";
 import { snapshot, log } from "./store.js";
 import { shadowVersion } from "./versions.js";
+import { shadowStatements, MTF_KEYS } from "./engines.js";
 
 export async function sha1Hex(s) {
   const b = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
@@ -201,7 +202,8 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron", shad
   if (gaps.length) d.rejections.push(`data gaps in candles: ${gaps.length}`);
   // never issue a signal long after the candle closed (e.g. after repeated exchange rate limits): entry would be stale
   const lateMin = (loader.now - (expected + tfMs(tf))) / 60000;
-  if (lateMin > MAX_SIGNAL_DELAY_MIN) d.rejections.push(`stale: evaluated ${Math.round(lateMin)} min after candle close (> ${MAX_SIGNAL_DELAY_MIN})`);
+  const maxDelay = Number(s.max_signal_delay_min) || MAX_SIGNAL_DELAY_MIN;
+  if (lateMin > maxDelay) d.rejections.push(`stale: evaluated ${Math.round(lateMin)} min after candle close (> ${maxDelay})`);
   if (d.rejections.length && d.decision !== "NO_TRADE") d.decision = "NO_TRADE";
   let signal = null, msg = "no trade";
   if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate); if (!signal) d.rejections.push(`not issued: ${msg}`); }
@@ -217,8 +219,23 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron", shad
         .bind(shadow.id, sym, tf, d.bar_time, sdec, signal ? d.decision : "NO_TRADE", sd.setup_score, JSON.stringify({ rejections: [...blocked, ...sd.rejections].slice(0, 20), quality: sd.quality || null }));
     } catch (e) { await log(db, "WARN", "shadow", `${sym} ${tf}: ${e.message}`); }
   }
+  // ENGINE COMPETITION (shadow): every enabled engine gives its opinion on the same closed candles; hypothetical only.
+  let engineStmts = [];
+  const enabledEngines = Array.isArray(s.shadow_engines) ? s.shadow_engines : [];
+  if (enabledEngines.length) {
+    try {
+      const keys = MTF_KEYS[tf] || ["1d"], htf = {};
+      await Promise.all(keys.map(async (k) => { htf[k] = await loader.candlesAny(sym, k, 200).catch(() => []); }));
+      const blocked = d.rejections.filter((r) => /^(latest closed candle missing|data gaps|stale)/.test(r)).join("; ");
+      const sh = await shadowStatements(db, ctx, d, d.results || [], s, enabledEngines, blocked || null, htf);
+      engineStmts = sh.stmts;
+      det.regime = sh.regime;
+      det.engines = Object.fromEntries(Object.entries(sh.opinions).map(([k, v]) => [k, v[0] || "NO_TRADE"]));
+    } catch (e) { await log(db, "WARN", "engines", `${sym} ${tf}: ${e.message}`); }
+  }
   await db.batch([
     ...(shadowStmt ? [shadowStmt] : []),
+    ...engineStmts,
     db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)").bind(sym, tf, d.bar_time, signal ? d.decision : "NO_TRADE", d.setup_score, JSON.stringify(det), d.elapsed_ms),
     db.prepare("INSERT INTO af_pair_state(symbol,timeframe,last_bar,last_eval_at,last_decision,last_error) VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?,NULL) ON CONFLICT(symbol,timeframe) DO UPDATE SET last_bar=excluded.last_bar,last_eval_at=excluded.last_eval_at,last_decision=excluded.last_decision,last_error=NULL")
       .bind(sym, tf, ctx.candles.length && ctx.last.ts === expected ? expected : null, signal ? d.decision : "NO_TRADE"),

@@ -25,6 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--folds", type=int, default=4); rs.add_argument("--is-ratio", type=float, default=0.5)
     rs.add_argument("--embargo", type=int, default=None); rs.add_argument("--quick", action="store_true", help="skip ablation and grid")
     rs.add_argument("--out", default=None, help="output directory (default: <home>/research)")
+    cp = sub.add_parser("compete", help="multi-engine OOS competition on cached data (research only, nothing is applied)")
+    cp.add_argument("symbol"); cp.add_argument("timeframe"); cp.add_argument("--days", type=int, default=None)
+    cp.add_argument("--folds", type=int, default=4); cp.add_argument("--no-ml", action="store_true")
+    cp.add_argument("--tests", type=int, default=1, help="number of hypotheses for the Bonferroni correction")
+    cp.add_argument("--out", default=None)
     sub.add_parser("backup", help="online database backup")
     sub.add_parser("status", help="database & configuration status")
     f = sub.add_parser("filters", help="list / enable / disable / set / reset filters")
@@ -70,6 +75,13 @@ def main(argv: list[str] | None = None) -> int:
         path = write(rep, Path(a.out) if a.out else cfg.home / "research")
         print(json.dumps({"file": str(path), "oos": rep["oos"], "verdict": rep["verdict"], "calibration_brier_skill": rep["calibration"].get("brier_skill"),
                           "proposal": (rep.get("proposal") or {}).get("status")}, indent=2, default=str))
+    elif a.cmd == "compete":
+        from pathlib import Path
+        from .engines import competition as cpm
+        rep = cpm.run(cfg.db_path, a.symbol.upper(), a.timeframe, a.days, a.folds, ml=not a.no_ml, n_tests=a.tests,
+                      progress=lambda i, n: print(f"  {i}/{n} bars", file=sys.stderr))
+        path = cpm.write(rep, Path(a.out) if a.out else cfg.home / "research")
+        print(json.dumps({"file": str(path), "engines": cpm.summary(rep)}, indent=1, default=str))
     elif a.cmd == "backup":
         from . import db
         print(db.backup(cfg.db_path, cfg.backup_dir))

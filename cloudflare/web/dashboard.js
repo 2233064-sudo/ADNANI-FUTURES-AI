@@ -7,6 +7,8 @@ const SECTIONS = [
   ["risk", "مدیریت ریسک", "Risk Management"], ["backtest", "بک‌تست", "Backtesting"], ["performance", "عملکرد", "Performance"],
   ["telegram", "مدیریت تلگرام", "Telegram Management"], ["users", "کاربران و دسترسی‌ها", "Users & Permissions"], ["logs", "لاگ‌های سیستم", "System Logs"],
   ["database", "وضعیت پایگاه داده", "Database Status"], ["api", "وضعیت API", "API Status"], ["health", "سلامت سیستم", "System Health"],
+  ["engines", "موتورها و رقابت Shadow", "Engines & Shadow"], ["quality", "کیفیت سیگنال", "Signal Quality"], ["versions", "نسخه‌های استراتژی", "Strategy Versions"],
+  ["groups", "گروه‌ها و زیرگروه‌ها", "Groups"], ["cleanup", "پاکسازی و بایگانی", "Cleanup"],
 ];
 let CSRF = null;
 const $main = document.getElementById("main");
@@ -43,8 +45,8 @@ const dir = (d) => h("b", { class: d }, d === "LONG" ? "🟢 LONG" : d === "SHOR
 function sigTable(rows) {
   return table([
     { t: "ID", f: (s) => h("a", { href: "#signals/" + encodeURIComponent(s.id) }, s.id) }, { t: "جهت", f: (s) => dir(s.direction) }, { t: "نماد", f: (s) => `${ds(s.symbol)} ${s.timeframe}` },
-    { t: "Entry", num: 1, f: (s) => price(s.entry) }, { t: "SL", num: 1, f: (s) => price(s.stop_loss) }, { t: "TP1", num: 1, f: (s) => price(s.tp1) }, { t: "TP2", num: 1, f: (s) => price(s.tp2) },
-    { t: "Score", num: 1, f: (s) => fmt(s.setup_score, 1) }, { t: "Q", f: (s) => s.quality }, { t: "وضعیت", f: (s) => s.status }, { t: "R", num: 1, f: (s) => (s.result_r === null || s.result_r === undefined ? "-" : fmt(s.result_r, 2)) }, { t: "زمان", f: (s) => ts(s.bar_time) },
+    { t: "Entry", num: 1, f: (s) => h("span", { class: "entry" }, price(s.entry)) }, { t: "SL", num: 1, f: (s) => h("span", { class: "sl" }, price(s.stop_loss)) }, { t: "TP1", num: 1, f: (s) => h("span", { class: "tp" }, price(s.tp1)) }, { t: "TP2", num: 1, f: (s) => h("span", { class: "tp" }, price(s.tp2)) },
+    { t: "امتیاز کیفیت", num: 1, f: (s) => fmt(s.setup_score, 1) }, { t: "Q", f: (s) => s.quality }, { t: "وضعیت", f: (s) => s.status }, { t: "R", num: 1, f: (s) => (s.result_r === null || s.result_r === undefined ? "-" : fmt(s.result_r, 2)) }, { t: "زمان", f: (s) => ts(s.bar_time) },
   ], rows);
 }
 function curve(points) { // [[label, value]]
@@ -102,10 +104,17 @@ pages.scanner = async () => {
   out.push(h("h2", {}, "ارزیابی‌های اخیر"), table([{ t: "#", f: (r) => r.id }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "کندل", f: (r) => ts(r.bar_time) }, { t: "تصمیم", f: (r) => dir(r.decision) }, { t: "Score", num: 1, f: (r) => fmt(r.score, 1) }, { t: "ms", num: 1, f: (r) => fmt(r.elapsed_ms, 2) }], s.recent));
   return out;
 };
+async function regimeLine(s) {
+  try {
+    const r = await api(`engines/regime?symbol=${encodeURIComponent(s.symbol)}&tf=${encodeURIComponent(s.timeframe)}&bar=${encodeURIComponent(s.bar_time)}`);
+    return h("p", {}, "رژیم بازار در کندل صدور: ", h("b", {}, r.regime ? `${r.regime_fa} (${r.regime})` : "ثبت نشده (قبل از فعال شدن موتور رژیم)"));
+  } catch { return null; }
+}
 async function signalDetail(id) {
   const { signal: s } = await api("signal/" + encodeURIComponent(id));
-  return [title("جزئیات سیگنال", s.id), h("div", { class: "grid" }, kpi("جهت", dir(s.direction)), kpi("Entry", price(s.entry)), kpi("Stop Loss", price(s.stop_loss)), kpi("TP1", price(s.tp1)), kpi("TP2", price(s.tp2)), kpi("RR تا TP1", fmt(s.rr, 2)), kpi("Net RR (blended)", fmt(s.risk && s.risk.net_rr_blended, 2)), kpi("Score / Quality", `${fmt(s.setup_score, 1)} / ${s.quality}`), kpi("حجم (قرارداد)", s.risk ? s.risk.lots : "-"), kpi("وضعیت", s.status), kpi("نتیجه", s.result_r === null ? "-" : fmt(s.result_r, 2) + "R")),
+  return [title("جزئیات سیگنال", s.id), h("div", { class: "grid" }, kpi("جهت", dir(s.direction)), kpi("Entry", price(s.entry), "entry"), kpi("Stop Loss", price(s.stop_loss), "sl"), kpi("TP1", price(s.tp1), "tp"), kpi("TP2", price(s.tp2), "tp"), kpi("RR تا TP1", fmt(s.rr, 2)), kpi("Net RR (blended)", fmt(s.risk && s.risk.net_rr_blended, 2)), kpi("امتیاز کیفیت (نه احتمال برد)", `${fmt(s.setup_score, 1)} / ${s.quality}`), kpi("حجم (قرارداد)", s.risk ? s.risk.lots : "-"), kpi("وضعیت", s.status), kpi("نتیجه", s.result_r === null ? "-" : fmt(s.result_r, 2) + "R")),
     h("p", {}, "Confidence: ", h("b", {}, (s.confidence && s.confidence.label) || "Not validated")),
+    await regimeLine(s),
     h("h2", {}, "دلایل"), h("ul", {}, (s.reasons || []).map((r) => h("li", {}, r))),
     h("h2", {}, "فیلترها در لحظه صدور"), table([{ t: "فیلتر", f: (r) => r.name }, { t: "وضعیت", f: (r) => r.status }, { t: "رأی", f: (r) => r.vote }, { t: "سهم", num: 1, f: (r) => fmt(r.contribution, 1) }, { t: "دلیل", f: (r) => h("span", { class: "reason" }, r.reason) }], s.filters || []),
     await signalAdminBox(s), ...(await signalEventsBox(s.id)),
@@ -129,7 +138,7 @@ pages.filters = async () => {
     const card = h("div", { class: "card filter", style: "margin-bottom:10px" });
     const params = h("div", { class: "params" }, Object.entries(x.schema).map(([k, s]) => h("label", { title: s.help || "" }, `${k}${s.min !== undefined ? ` (${s.min}–${s.max})` : ""}`, paramInput(k, s, x.state.params[k]))));
     const toggle = h("input", { type: "checkbox", checked: x.state.enabled, title: "روشن/خاموش" });
-    const save = async () => { try { const p = readInputs(params); await post("filters/" + x.id, { enabled: toggle.checked, params: p, version: x.state.version }); toast(`${x.id} ذخیره شد`); route(); } catch (e) { toast(e.message, true); } };
+    const save = async () => { try { const p = readInputs(params); const reason = prompt(`دلیل تغییر فیلتر ${x.id} (در تاریخچه ثبت می‌شود):`, ""); if (reason === null) return; await post("filters/" + x.id, { enabled: toggle.checked, params: p, version: x.state.version, reason }); toast(`${x.id} ذخیره شد`); route(); } catch (e) { toast(e.message, true); } };
     toggle.addEventListener("change", save);
     const l = x.last;
     card.append(h("div", {}, h("div", { class: "row" }, toggle, h("b", {}, `${x.name_fa} / ${x.name}`), h("span", { class: "pill" }, x.category), x.directional ? null : h("span", { class: "pill warn" }, "فقط مسدودکننده"), x.state.params.required ? h("span", { class: "pill warn" }, "الزامی") : null),
@@ -140,19 +149,44 @@ pages.filters = async () => {
   }
   return out;
 };
+const settingsTable = (cols, rows) => { const t = table(cols, rows); t.classList.add("settings"); return t; };
 async function settingsPage(groups, fa, en, note) {
   const s = await api("settings");
   const out = [title(fa, en), note ? h("p", { class: "muted" }, note) : null];
   const rows = Object.entries(s.schema).filter(([, v]) => groups.includes(v.group));
-  out.push(table([{ t: "کلید", f: ([k]) => h("code", {}, k) }, { t: "مقدار", f: ([k, sch]) => { const inp = paramInput(k, sch, s.values[k]); const b = h("button", { class: "ghost", onclick: async () => { try { const v = inp.type === "checkbox" ? inp.checked : inp.value; await post("settings", { key: k, value: v }); toast(`${k} ذخیره شد`); } catch (e) { toast(e.message, true); } } }, "ذخیره"); return h("div", { class: "row" }, inp, b); } }, { t: "بازه", f: ([, sch]) => (sch.min !== undefined ? `${sch.min} – ${sch.max}` : sch.type) }, { t: "توضیح", f: ([, sch]) => h("span", { class: "reason" }, sch.help || "") }], rows));
+  out.push(settingsTable([{ t: "کلید", f: ([k]) => h("code", {}, k) }, { t: "مقدار", f: ([k, sch]) => { const inp = paramInput(k, sch, s.values[k]); const b = h("button", { class: "ghost", onclick: async () => { try { const v = inp.type === "checkbox" ? inp.checked : inp.value; const reason = prompt(`دلیل تغییر ${k} (در تاریخچه تغییرات ثبت می‌شود):`, ""); if (reason === null) return; await post("settings", { key: k, value: v, reason }); toast(`${k} ذخیره شد`); } catch (e) { toast(e.message, true); } } }, "ذخیره"); return h("div", { class: "row" }, inp, b); } }, { t: "بازه", f: ([, sch]) => (sch.min !== undefined ? `${sch.min} – ${sch.max}` : sch.type) }, { t: "توضیح", f: ([, sch]) => h("span", { class: "reason" }, sch.help || "") }], rows));
   return out;
 }
-pages.strategy = () => settingsPage(["scanner", "strategy"], "تنظیمات استراتژی", "Strategy Settings", "نمادها با کاما جدا شوند (مثلاً XBTUSDTM,ETHUSDTM). حداکثر ۶ نماد و ۱۲ جفت به دلیل محدودیت پلن رایگان Cloudflare.");
+pages.strategy = () => settingsPage(["scanner", "strategy", "data"], "تنظیمات استراتژی", "Strategy Settings", "نمادها با کاما جدا شوند (مثلاً XBTUSDTM,ETHUSDTM). حداکثر ۶ نماد و ۱۲ جفت به دلیل محدودیت پلن رایگان Cloudflare.");
 pages.risk = async () => {
   const o = await api("overview");
   return [...(await settingsPage(["risk"], "مدیریت ریسک", "Risk Management", "ریسک هر معامله حداکثر ۱٪ سرمایه فرضی است. کارمزد، اسلیپیج و فاندینگ در RR و حجم لحاظ می‌شوند.")),
-    h("h2", {}, "وضعیت پرتفوی فرضی"), h("div", { class: "grid" }, kpi("سیگنال فعال", o.portfolio.active), kpi("امروز (R)", fmt(o.portfolio.today_r, 2)), kpi("Equity (R)", fmt(o.portfolio.equity_r, 2)), kpi("Peak (R)", fmt(o.portfolio.peak_r, 2)), kpi("Drawdown (R)", fmt(o.portfolio.drawdown_r, 2)))];
+    h("h2", {}, "وضعیت پرتفوی فرضی"), h("div", { class: "grid" }, kpi("سیگنال فعال", o.portfolio.active), kpi("امروز (R)", fmt(o.portfolio.today_r, 2)), kpi("Equity (R)", fmt(o.portfolio.equity_r, 2)), kpi("Peak (R)", fmt(o.portfolio.peak_r, 2)), kpi("Drawdown (R)", fmt(o.portfolio.drawdown_r, 2))),
+    await positionCalculator()];
 };
+// Position-size calculator: the same parity-tested function the engine uses (engine/risk.js positionSize). Nothing is sent anywhere.
+async function positionCalculator() {
+  const rk = await import("/assets/engine/risk.js");
+  const st = await api("settings"), v = st.values;
+  const f = (label, val, attrs = {}) => { const i = h("input", { type: "number", step: "any", class: "ltr", value: val, ...attrs }); return [i, h("label", {}, label, i)]; };
+  const [eq, eqL] = f("سرمایه فرضی (USDT)", 1000), [rp, rpL] = f("ریسک هر معامله (٪، حداکثر ۱)", Math.min(1, v.risk_pct ?? 1), { max: 1, min: 0.01 });
+  const [en, enL] = f("Entry", ""), [sl, slL] = f("Stop Loss", ""), [mul, mulL] = f("ضریب قرارداد (multiplier)", 0.001), [lev, levL] = f("حداکثر اهرم", v.max_leverage ?? 5);
+  const dirSel = h("select", {}, h("option", { value: "LONG" }, "LONG"), h("option", { value: "SHORT" }, "SHORT"));
+  const out = h("div", {});
+  const calc = () => {
+    try {
+      const e = Number(en.value), s2 = Number(sl.value), d = dirSel.value;
+      if (!(e > 0 && s2 > 0)) throw new Error("Entry و Stop Loss را وارد کنید");
+      if ((d === "LONG" && !(s2 < e)) || (d === "SHORT" && !(s2 > e))) throw new Error(d === "LONG" ? "در LONG حد ضرر باید زیر Entry باشد" : "در SHORT حد ضرر باید بالای Entry باشد");
+      const r = rk.positionSize(e, s2, Number(eq.value), Number(rp.value), v.taker_fee, v.slippage_bps, { multiplier: Number(mul.value), maxLeverage: Number(lev.value) });
+      out.replaceChildren(h("div", { class: "grid" }, kpi("حجم (لات)", r.lots), kpi("حجم (کوین)", fmt(r.qty_base, 6)), kpi("ارزش پوزیشن (USDT)", fmt(r.notional, 2)), kpi("اهرم لازم", fmt(r.leverage_needed, 2) + "x"),
+        kpi("ریسک مجاز (USDT)", fmt(r.risk_amount, 2)), kpi("ریسک واقعی با هزینه‌ها", fmt(r.actual_risk, 2), r.actual_risk > r.risk_amount ? "warn" : ""), kpi("کارمزد تخمینی", fmt(r.est_fees, 2)), kpi("اسلیپیج تخمینی", fmt(r.est_slippage, 2))),
+        r.capped_by_leverage ? h("p", { class: "warn" }, "حجم به دلیل سقف اهرم محدود شد.") : null, r.lots === 0 ? h("p", { class: "warn" }, "با این سرمایه و فاصله حد ضرر حتی یک لات هم مجاز نیست.") : null);
+    } catch (x) { out.replaceChildren(h("p", { class: "err" }, x.message)); }
+  };
+  return h("div", { class: "card" }, h("h2", {}, "ماشین‌حساب حجم پوزیشن"), h("p", { class: "muted" }, "فقط محاسبه است؛ هیچ سفارشی ثبت نمی‌شود. کارمزد و اسلیپیج از تنظیمات فعلی خوانده می‌شود."),
+    h("div", { class: "filter" }, h("div", { class: "params" }, h("label", {}, "جهت", dirSel), eqL, rpL, enL, slL, mulL, levL)), h("div", { class: "row" }, h("button", { onclick: calc }, "محاسبه")), out);
+}
 
 pages.backtest = async () => {
   const [st, perf] = await Promise.all([api("settings"), api("performance")]);
@@ -262,7 +296,7 @@ const SECTION_ROLES = { // server enforces the same rules; this only hides pages
   cleanup: ["SUPER_ADMIN", "ADMIN"], versions: ["SUPER_ADMIN", "ADMIN", "ANALYST"], groups: ["SUPER_ADMIN", "ADMIN", "GROUP_MANAGER", "SUBGROUP_MANAGER"],
   filters: ["SUPER_ADMIN", "ADMIN", "ANALYST"], strategy: ["SUPER_ADMIN", "ADMIN", "ANALYST"], risk: ["SUPER_ADMIN", "ADMIN", "ANALYST"], backtest: ["SUPER_ADMIN", "ADMIN", "ANALYST"],
   performance: ["SUPER_ADMIN", "ADMIN", "ANALYST"], history: ["SUPER_ADMIN", "ADMIN", "ANALYST"], telegram: ["SUPER_ADMIN", "ADMIN"], users: ["SUPER_ADMIN", "ADMIN"], logs: ["SUPER_ADMIN", "ADMIN"],
-  database: ["SUPER_ADMIN", "ADMIN"], api: ["SUPER_ADMIN", "ADMIN"], scanner: ["SUPER_ADMIN", "ADMIN", "ANALYST", "VIEWER"],
+  database: ["SUPER_ADMIN", "ADMIN"], api: ["SUPER_ADMIN", "ADMIN"], engines: ["SUPER_ADMIN", "ADMIN", "ANALYST"], scanner: ["SUPER_ADMIN", "ADMIN", "ANALYST", "VIEWER"],
 };
 const canSee = (id) => !SECTION_ROLES[id] || SECTION_ROLES[id].includes(ROLE);
 function modal(children) {
@@ -402,6 +436,46 @@ async function signalEventsBox(id) {
   const e = await api(`signals/${encodeURIComponent(id)}/events`);
   return [h("h2", {}, "رویدادهای چرخه عمر"), table([{ t: "رویداد", f: (x) => x.event }, { t: "شناسه رویداد", f: (x) => h("code", { class: "ltr" }, x.event_uid || x.id) }, { t: "قیمت", num: 1, f: (x) => price(x.price) }, { t: "دلیل", f: (x) => x.reason || "-" }, { t: "عامل", f: (x) => x.actor || "-" }, { t: "زمان", f: (x) => iso(x.created_at) }], e.events)];
 }
+
+// ------------------------------------------------------------------ engines & shadow competition
+const STATUS_FA = { BASELINE: ["موتور پایه", ""], REJECTED: ["رد شده – مزیت اثبات نشد", "err"], INSUFFICIENT_SAMPLE: ["نمونه ناکافی", "warn"], NO_TRADES: ["بدون معامله", "warn"], ELIGIBLE_FOR_SHADOW_PROMOTION: ["واجد شرایط بررسی", "ok"] };
+const badge = (st) => { const [t, c] = STATUS_FA[st] || [st, ""]; return h("span", { class: "pill " + c }, t); };
+pages.engines = async () => {
+  const e = await api("engines");
+  const admin = ["SUPER_ADMIN", "ADMIN"].includes(ROLE);
+  const out = [title("موتورها و رقابت Shadow", "Engines & Shadow competition"),
+    h("div", { class: "card" }, h("b", { class: "warn" }, "مزیت آماری هیچ موتوری اثبات نشده است."), h("p", {}, "صدور سیگنال زنده همیشه با «موتور پایه» انجام می‌شود. سایر موتورها فقط در حالت Shadow روی همان کندل‌ها نظر می‌دهند و نتیجه فرضی آن‌ها اندازه‌گیری می‌شود؛ هیچ سیگنالی از آن‌ها صادر یا ارسال نمی‌شود. امتیاز هر موتور «امتیاز کیفیت» است و احتمال برد نیست."),
+      h("p", { class: "muted" }, "ارتقای یک موتور به صدور زنده از داشبورد ممکن نیست: نیاز به گزارش OOS با وضعیت «واجد شرایط بررسی»، تغییر کد در Pull Request و تأیید صریح مالک دارد."),
+      h("p", {}, "موارد واجد شرایط فعلی: ", h("b", {}, e.eligible.length ? e.eligible.join("، ") : "هیچ"))),
+  ];
+  // toggles
+  const boxes = Object.entries(e.registry).map(([id, r]) => { const c = h("input", { type: "checkbox", checked: e.enabled.includes(id), disabled: !admin }); c.dataset.id = id; return [c, h("label", { class: "chk" }, c, r.fa)]; });
+  out.push(h("div", { class: "card" }, h("h2", {}, "موتورهای فعال در Shadow"), h("div", { class: "params" }, boxes.map((b) => b[1])),
+    admin ? h("div", { class: "row" }, h("button", { onclick: async () => { const reason = prompt("دلیل تغییر موتورهای Shadow:", ""); if (reason === null) return; try { await post("settings", { key: "shadow_engines", value: boxes.filter((b) => b[0].checked).map((b) => b[0].dataset.id).join(","), reason }); toast("ذخیره شد"); route(); } catch (x) { toast(x.message, true); } } }, "ذخیره")) : h("p", { class: "muted" }, "فقط مدیر می‌تواند تغییر دهد.")));
+  // live stats
+  const L = e.live.engines;
+  out.push(h("h2", {}, `نتایج زنده Shadow (${e.live.days} روز اخیر)`), h("p", { class: "muted" }, "فرضی؛ بدون محدودیت‌های پرتفوی و بدون فاندینگ. زیر ۳۰ معامله بسته‌شده، نمونه برای هر نتیجه‌گیری کافی نیست."),
+    table([{ t: "موتور", f: ([id]) => e.registry[id].fa }, { t: "ارزیابی", num: 1, f: ([, x]) => x.evaluations }, { t: "سیگنال فرضی", num: 1, f: ([, x]) => x.signals }, { t: "باز", num: 1, f: ([, x]) => x.open },
+      { t: "بسته", num: 1, f: ([, x]) => x.trades }, { t: "Win rate", num: 1, f: ([, x]) => pct(x.win_rate) }, { t: "PF", num: 1, f: ([, x]) => fmt(x.profit_factor, 2) }, { t: "Expectancy (R)", num: 1, f: ([, x]) => fmt(x.expectancy_r, 3) },
+      { t: "Net R", num: 1, f: ([, x]) => fmt(x.net_r, 2) }, { t: "اختلاف با پایه", num: 1, f: ([, x]) => fmt(x.delta_expectancy_vs_baseline, 3) }, { t: "نمونه", f: ([, x]) => (x.sample_ok ? h("span", { class: "pill ok" }, "کافی") : h("span", { class: "pill warn" }, "ناکافی")) }],
+    Object.entries(L)));
+  // regime
+  out.push(h("h2", {}, "رژیم بازار (ارزیابی‌های موتور پایه)"), table([{ t: "رژیم", f: ([k]) => `${e.regimes_fa[k] || k} (${k})` }, { t: "تعداد کندل", num: 1, f: ([, n]) => n },
+    ...Object.keys(e.registry).filter((id) => id !== "baseline").map((id) => ({ t: id + " Exp", num: 1, f: ([k]) => fmt(L[id].by_regime[k] ? L[id].by_regime[k].expectancy_r : null, 3) }))], Object.entries(e.live.regime_counts)));
+  // research
+  out.push(h("h2", {}, "نتایج پژوهش برون‌نمونه (Walk-forward OOS)"), h("p", { class: "muted" }, "خروجی دستور python -m adnani compete روی داده واقعی KuCoin؛ وضعیت در سرور دوباره بررسی می‌شود (ادعای «واجد شرایط» بدون شواهد رد می‌شود)."),
+    table([{ t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe} · ${r.days} روز` }, { t: "موتور", f: (r) => r.engine }, { t: "وضعیت", f: (r) => badge(r.status) }, { t: "معاملات", num: 1, f: (r) => r.oos.trades },
+      { t: "PF", num: 1, f: (r) => fmt(r.oos.pf, 2) }, { t: "Exp (R)", num: 1, f: (r) => fmt(r.oos.expectancy_r, 3) }, { t: "Max DD (R)", num: 1, f: (r) => fmt(r.oos.max_dd_r, 1) }, { t: "Foldها", f: (r) => h("span", { class: "ltr" }, (r.oos.folds || []).map((x) => (x === null ? "–" : fmt(x, 2))).join(" | ")) },
+      { t: "دلایل", f: (r) => h("div", { class: "reason ltr", style: "text-align:left" }, ((r.verdict && r.verdict.reasons) || []).map((x) => h("div", {}, "• " + x))) }], e.reports));
+  if (admin) {
+    const file = h("input", { type: "file", accept: "application/json" });
+    out.push(h("div", { class: "card" }, h("h2", {}, "بارگذاری گزارش پژوهش"), h("div", { class: "row" }, file, h("button", { onclick: async () => { try { if (!file.files[0]) throw new Error("فایل JSON را انتخاب کنید"); const report = JSON.parse(await file.files[0].text()); const r = await post("engines/reports", { report }); toast(`${r.inserted} ردیف ثبت شد`); route(); } catch (x) { toast(x.message, true); } } }, "بارگذاری"))));
+  }
+  out.push(h("h2", {}, "آخرین نظرهای فرضی موتورها"), table([{ t: "زمان", f: (r) => ts(r.bar_time) }, { t: "موتور", f: (r) => r.engine }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "جهت", f: (r) => dir(r.decision) },
+    { t: "امتیاز کیفیت", num: 1, f: (r) => fmt(r.score, 1) }, { t: "رژیم", f: (r) => e.regimes_fa[r.regime] || r.regime }, { t: "وضعیت", f: (r) => r.status }, { t: "R", num: 1, f: (r) => fmt(r.result_r, 2) }, { t: "دلیل", f: (r) => h("span", { class: "reason ltr" }, r.reason) }], e.recent));
+  out.push(h("p", { class: "muted" }, e.note));
+  return out;
+};
 
 // ------------------------------------------------------------------ router
 async function route() {

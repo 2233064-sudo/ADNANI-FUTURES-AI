@@ -57,20 +57,29 @@ export async function snapshot(db) {
   };
 }
 
-export async function setSetting(db, key, value, actor) {
+/** Attach the admin's reason to an audit row (column added by 0007). Best effort: a database without 0007 keeps working. */
+async function auditReason(db, res, reason) {
+  const why = reason === undefined || reason === null ? "" : String(reason).trim().slice(0, 500);
+  const id = res && res.meta ? res.meta.last_row_id : null;
+  if (!why || !id) return;
+  try { await db.prepare("UPDATE af_settings_audit SET reason=? WHERE id=?").bind(why, id).run(); } catch { /* pre-0007 schema */ }
+}
+
+export async function setSetting(db, key, value, actor, reason = null) {
   const cur = await allSettings(db);
   const v = validateSetting(key, value, cur);
   if (key === "symbols") await verifySymbols(v.filter((x) => !(cur.symbols || []).includes(x)));
   const old = await db.prepare("SELECT value FROM af_settings WHERE key=?").bind(key).first();
-  await db.batch([
+  const sr = await db.batch([
     db.prepare("INSERT INTO af_settings(key,value,updated_at,updated_by) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by").bind(key, JSON.stringify(v), actor),
     db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('setting',?,?,?,?)").bind(key, old ? old.value : null, JSON.stringify(v), actor),
   ]);
+  await auditReason(db, sr[1], reason);
   return v;
 }
 
 /** Update a filter. `expectedVersion` (optional) gives optimistic concurrency: a stale edit raises ConflictError. */
-export async function setFilter(db, fid, { enabled, params } = {}, actor, expectedVersion = null) {
+export async function setFilter(db, fid, { enabled, params } = {}, actor, expectedVersion = null, reason = null) {
   const spec = REGISTRY[fid];
   if (!spec) throw new Error(`unknown filter '${fid}'`);
   const cur = (await filtersState(db))[fid];
@@ -82,6 +91,7 @@ export async function setFilter(db, fid, { enabled, params } = {}, actor, expect
     db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) SELECT 'filter',?,?,?,? WHERE changes() > 0").bind(fid, JSON.stringify({ enabled: cur.enabled, params: cur.params }), JSON.stringify({ enabled: newEnabled, params: newParams }), actor),
   ]);
   if (!res[0].meta.changes) throw new ConflictError(`filter '${fid}' was changed concurrently; reload and retry`);
+  await auditReason(db, res[1], reason);
   return { enabled: newEnabled, params: newParams, version: cur.version + 1 };
 }
 

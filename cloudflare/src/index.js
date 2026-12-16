@@ -6,7 +6,7 @@ import { principal } from "./groups.js";
 import { maybeAutoCleanup } from "./cleanup.js";
 import { checkAlerts, maybeDailyReport } from "./market.js";
 import { handleApi } from "./api.js";
-import { consumeLogin, logout, session, baseUrl } from "./auth.js";
+import { consumeLogin, logout, session, baseUrl, safeEqual } from "./auth.js";
 import { isAdmin } from "./telegram.js";
 import { tick, scanAll } from "./service.js";
 import * as store from "./store.js";
@@ -97,7 +97,7 @@ export default {
       if (m === "GET" && p === "/telegram-health") return await telegramHealth(env);
       if (p === "/telegram") {
         if (m !== "POST") return new Response("method not allowed", { status: 405 });
-        if (!env.WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) return new Response("unauthorized", { status: 401 });
+        if (!env.WEBHOOK_SECRET || !safeEqual(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), env.WEBHOOK_SECRET)) return new Response("unauthorized", { status: 401 });
         const update = await request.json().catch(() => null);
         if (!update) return new Response("bad request", { status: 400 });
         try {

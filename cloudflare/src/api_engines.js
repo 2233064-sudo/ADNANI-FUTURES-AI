@@ -1,0 +1,97 @@
+// Engines API: live shadow competition statistics and offline OOS research reports.
+// Research only: nothing here can issue a signal or place an order. Promotion of an engine to live issuance is NOT
+// possible from the dashboard; it requires OOS evidence (ELIGIBLE report), a code change in a reviewed PR and owner approval.
+import { ENGINES, REGIMES, REGIME_FA, stats } from "./engines.js";
+import { snapshot } from "./store.js";
+
+const RESEARCH_ENGINES = [...Object.keys(ENGINES), "G_lgbm", "G_rf", "G_logit"];
+const STATUSES = ["BASELINE", "REJECTED", "INSUFFICIENT_SAMPLE", "NO_TRADES", "ELIGIBLE_FOR_SHADOW_PROMOTION"];
+const RESOLVED = ["SL", "TP1", "TP1_BE", "TP1_TP2", "TP2", "EXPIRED", "TP1_EXPIRED"];
+const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+
+async function sha256(text) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Live shadow statistics per engine, per regime and versus the baseline on the same candles. */
+export async function liveStats(db, days = 90) {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const rows = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,regime,status,result_r FROM af_engine_shadow WHERE created_at>=? ORDER BY id DESC LIMIT 50000").bind(since).all()).results;
+  const out = {};
+  for (const e of Object.keys(ENGINES)) {
+    const mine = rows.filter((r) => r.engine === e);
+    const res = mine.filter((r) => RESOLVED.includes(r.status));
+    const byReg = {};
+    for (const rg of [...REGIMES, "UNKNOWN"]) { const x = res.filter((r) => r.regime === rg); if (x.length) byReg[rg] = stats(x); }
+    out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
+      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg,
+      long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
+  }
+  const b = out.baseline;
+  for (const e of Object.keys(out)) {
+    const x = out[e];
+    x.delta_expectancy_vs_baseline = e === "baseline" || x.expectancy_r === null || b.expectancy_r === null ? null : x.expectancy_r - b.expectancy_r;
+  }
+  const regimes = {};
+  for (const r of rows) if (r.engine === "baseline") regimes[r.regime || "UNKNOWN"] = (regimes[r.regime || "UNKNOWN"] || 0) + 1;
+  return { days, engines: out, regime_counts: regimes, rows: rows.length };
+}
+
+/** Validate an uploaded `python -m adnani compete` JSON and return one row per engine. Status is re-derived server-side. */
+export function parseReport(rep) {
+  if (!rep || typeof rep !== "object") throw new Error("invalid report: expected the JSON written by python -m adnani compete");
+  const sym = String(rep.symbol || ""), tf = String(rep.timeframe || ""), days = Number(rep.days);
+  if (!/^[A-Z0-9]{2,20}USDTM$/.test(sym)) throw new Error("invalid report: symbol");
+  if (!/^(1m|5m|15m|30m|1h|2h|4h|8h|12h|1d)$/.test(tf)) throw new Error("invalid report: timeframe");
+  if (!Number.isInteger(days) || days < 7 || days > 2000) throw new Error("invalid report: days");
+  if (!rep.engines || typeof rep.engines !== "object") throw new Error("invalid report: engines missing");
+  const out = [];
+  for (const [e, v] of Object.entries(rep.engines)) {
+    if (!RESEARCH_ENGINES.includes(e)) throw new Error(`invalid report: unknown engine ${e}`);
+    const o = v && v.oos ? v.oos : {}, vd = v && v.verdict ? v.verdict : {};
+    let status = e === "baseline" ? "BASELINE" : String(vd.status || "");
+    if (!STATUSES.includes(status)) throw new Error(`invalid report: status of ${e}`);
+    const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_drawdown_r),
+      sharpe: num(o.sharpe), sortino: num(o.sortino), max_consec_losses: num(o.max_consecutive_losses), sample: o.sample_status || null,
+      folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [], monte_carlo: v.monte_carlo || null };
+    // never trust an uploaded "eligible": it must be consistent with the evidence in the same file
+    const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 && (oos.expectancy_r || 0) > 0;
+    if (status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && !consistent) status = "REJECTED";
+    out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: { edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [], bootstrap_p: num(vd.bootstrap_p), vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
+  }
+  if (!out.length) throw new Error("invalid report: no engines");
+  return out;
+}
+
+export async function handleEngines({ db, path, method, need, readBody, actor, J, url }) {
+  if (path === "engines/regime" && method === "GET") {
+    need("read.basic");
+    const q = url ? url.searchParams : new URLSearchParams();
+    const r = await db.prepare("SELECT regime FROM af_engine_shadow WHERE engine='baseline' AND symbol=? AND timeframe=? AND bar_time=?").bind(String(q.get("symbol") || ""), String(q.get("tf") || ""), Number(q.get("bar")) || 0).first();
+    return J({ ok: true, regime: r ? r.regime : null, regime_fa: r ? REGIME_FA[r.regime] || r.regime : null });
+  }
+  if (path === "engines" && method === "GET") {
+    need("read");
+    const s = (await snapshot(db)).settings;
+    const live = await liveStats(db);
+    const reports = (await db.prepare("SELECT r.* FROM af_engine_reports r JOIN (SELECT MAX(id) AS id FROM af_engine_reports GROUP BY engine,symbol,timeframe) m ON m.id=r.id ORDER BY r.symbol,r.timeframe,r.engine").all()).results
+      .map((r) => ({ ...r, oos: JSON.parse(r.oos), verdict: r.verdict ? JSON.parse(r.verdict) : null }));
+    const recent = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,score,regime,reason,status,result_r FROM af_engine_shadow WHERE decision!='NO_TRADE' ORDER BY id DESC LIMIT 40").all()).results;
+    return J({ ok: true, registry: ENGINES, research_engines: RESEARCH_ENGINES, regimes_fa: REGIME_FA, enabled: s.shadow_engines, live_engine: "baseline", live, reports, recent,
+      eligible: reports.filter((r) => r.status === "ELIGIBLE_FOR_SHADOW_PROMOTION").map((r) => `${r.engine} ${r.symbol} ${r.timeframe}`),
+      note: "Shadow results are hypothetical (no portfolio gates, funding excluded live). Scores are quality scores, not win probabilities. Live issuance always uses the baseline engine." });
+  }
+  if (path === "engines/reports" && method === "POST") {
+    need("settings.write");
+    const b = await readBody();
+    const rows = parseReport(b.report);
+    const sha = await sha256(JSON.stringify(b.report));
+    const dup = await db.prepare("SELECT COUNT(*) AS n FROM af_engine_reports WHERE source_sha=?").bind(sha).first();
+    if (dup && dup.n) throw new Error("invalid report: this exact file was already uploaded");
+    await db.batch(rows.map((r) => db.prepare("INSERT INTO af_engine_reports(engine,symbol,timeframe,days,status,oos,verdict,source_sha,uploaded_by) VALUES (?,?,?,?,?,?,?,?,?)")
+      .bind(r.engine, r.symbol, r.timeframe, r.days, r.status, JSON.stringify(r.oos), JSON.stringify(r.verdict), sha, actor)));
+    return J({ ok: true, inserted: rows.length, sha256: sha, statuses: Object.fromEntries(rows.map((r) => [r.engine, r.status])) });
+  }
+  return null;
+}
