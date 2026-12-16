@@ -28,11 +28,11 @@ test("forward tracking includes historical funding in expired trade R", async ()
         get args() { return args; },
         bind(...values) { args = values; return this; },
         async all() {
-          if (sql.includes("FROM af_signals WHERE status")) return { results: [signal] };
+          if (sql.includes("FROM af_signals") && sql.includes("status IN")) return { results: [signal] };
           return { results: [] };
         },
         async first() {
-          if (sql.includes("FROM af_signals WHERE id=?")) return updatedSignal || signal;
+          if (sql.includes("FROM af_signals") && sql.includes("id=?")) return updatedSignal || signal;
           return null;
         },
         async run() { return { meta: { changes: 1 } }; },
