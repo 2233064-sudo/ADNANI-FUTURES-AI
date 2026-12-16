@@ -46,5 +46,7 @@ def test_isolated_worker_does_not_reuse_production_telegram_bot():
     assert "TELEGRAM_BOT_TOKEN =" not in config
     assert "WEBHOOK_SECRET =" not in config
     assert "TELEGRAM_BOT_TOKEN" in source and "setWebhook" in source
+    assert 'SERVICE_NAME = "adnani-kucoin-research-isolated"' in config
+    assert 'service: env.SERVICE_NAME || "adnani-kucoin-staging"' in source
     assert "Never attach the production Telegram bot token" in docs
     assert "separate test bot" in docs
