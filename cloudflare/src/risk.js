@@ -49,10 +49,26 @@ export function positionSize(entry, sl, equity, riskPct, fee, slipBps, { multipl
 }
 
 export function portfolioState(active, closed, today) {
-  let eq = 0, peak = 0, todayR = 0, lastClosed = null;
-  for (const [at, r] of closed) { eq += r; peak = Math.max(peak, eq); if ((at || "").startsWith(today)) todayR += r; lastClosed = at || lastClosed; }
+  // Several symbols can close on the same candle. Their relative order is unknowable,
+  // so aggregate same-timestamp outcomes before computing equity, drawdown, or streaks.
+  const byClose = new Map();
+  for (const [at, r] of closed) {
+    if (!at || !Number.isFinite(Number(r))) continue;
+    byClose.set(at, (byClose.get(at) || 0) + Number(r));
+  }
+  const groups = [...byClose.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  let eq = 0, peak = 0, todayR = 0;
+  for (const [at, r] of groups) {
+    eq += r;
+    peak = Math.max(peak, eq);
+    if (at.startsWith(today)) todayR += r;
+  }
   let lossStreak = 0;
-  for (let i = closed.length - 1; i >= 0; i--) { if (closed[i][1] < 0) lossStreak++; else break; }
+  for (let i = groups.length - 1; i >= 0; i--) {
+    if (groups[i][1] < 0) lossStreak++;
+    else break;
+  }
+  const lastClosed = groups.length ? groups[groups.length - 1][0] : null;
   return { active, today_r: todayR, drawdown_r: peak - eq, peak_r: peak, equity_r: eq, loss_streak: lossStreak, last_closed_at: lastClosed };
 }
 /**
