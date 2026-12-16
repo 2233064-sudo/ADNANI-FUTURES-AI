@@ -14,6 +14,25 @@ export function parseKline(row) {
   return { ts, open: o, high: h, low: l, close: c, volume: v, turnover: row.length > 6 ? Number(row[6]) || 0 : 0 };
 }
 
+/** Validate every public funding-history row; malformed rows must never silently become zero/NaN fees. */
+export function normalizeFundingHistory(rows, startMs, endMs) {
+  if (!Array.isArray(rows)) throw new ExchangeError("invalid funding history response");
+  const out = new Map();
+  for (const row of rows) {
+    if (!row || row.timepoint === undefined || row.timepoint === null ||
+        row.fundingRate === undefined || row.fundingRate === null) {
+      throw new ExchangeError("incomplete funding history row");
+    }
+    const ts = Number(row.timepoint), rate = Number(row.fundingRate);
+    if (!Number.isSafeInteger(ts) || ts < startMs || ts > endMs || !Number.isFinite(rate)) {
+      throw new ExchangeError("invalid funding history timestamp or rate");
+    }
+    if (out.has(ts) && out.get(ts) !== rate) throw new ExchangeError(`conflicting funding rates at ${ts}`);
+    out.set(ts, rate);
+  }
+  return [...out.entries()].sort((a, b) => a[0] - b[0]);
+}
+
 export class KuCoin {
   constructor(fetchImpl = null, base = BASE_URL) { this.fetch = fetchImpl || ((u, o) => fetch(u, o)); this.base = base; this.calls = 0; this.lastError = null; }
   /** GET with retry. 429/5xx honour KuCoin's gw-ratelimit-reset / Retry-After hints (Cloudflare egress IPs are shared). */
@@ -56,8 +75,12 @@ export class KuCoin {
     const out = new Map();
     const step = 30 * 86400000;
     for (let t = startMs; t < endMs; t += step) {
-      const rows = (await this.get("/api/v1/contract/funding-rates", { symbol, from: t, to: Math.min(t + step, endMs) })) || [];
-      for (const r of rows) out.set(Number(r.timepoint), Number(r.fundingRate));
+      const to = Math.min(t + step, endMs);
+      const rows = await this.get("/api/v1/contract/funding-rates", { symbol, from: t, to });
+      for (const [ts, rate] of normalizeFundingHistory(rows, t, to)) {
+        if (out.has(ts) && out.get(ts) !== rate) throw new ExchangeError(`conflicting funding rates at ${ts}`);
+        out.set(ts, rate);
+      }
     }
     return [...out.entries()].sort((a, b) => a[0] - b[0]);
   }
