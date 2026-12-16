@@ -122,6 +122,8 @@ test("shared scan lease blocks overlap and only its owner can release it", async
   await releaseScanLease(db, "cron-A");
   assert.equal(lock.until, 0);
   assert.equal(await acquireScanLease(db, { now: 1002, ttl: 170000, token: "manual-C" }), "manual-C");
+  await releaseScanLease(db, "cron-A");
+  assert.equal(lock.token, "manual-C", "an expired invocation cannot clear a newer lease");
 });
 
 test("signal id is deterministic", async () => {
