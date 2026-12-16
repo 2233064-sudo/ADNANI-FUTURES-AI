@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { backtest, walkForward } from "../src/backtest.js";
+import { backtest, optimise, walkForward } from "../src/backtest.js";
 import { MIN_BARS } from "../src/engine.js";
 
 const root = new URL("../../", import.meta.url);
@@ -47,4 +47,11 @@ test("walk-forward trades never exit beyond their own OOS fold", () => {
     assert.ok(trade.entry_ts < trade.exit_ts);
   }
   assert.ok(r.trades.every((trade) => trade.oos === true));
+});
+
+test("optimizer returns no candidate when every grid point misses minTrades", () => {
+  const [best, tried] = optimise(c1, [], exp.snapshot.settings, exp.funding, "1h",
+    { min_score: [10, 20] }, 5);
+  assert.equal(best, null);
+  assert.equal(tried.length, 2);
 });
