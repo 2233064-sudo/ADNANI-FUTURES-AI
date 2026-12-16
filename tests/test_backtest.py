@@ -19,6 +19,23 @@ def test_stop_first_when_both_touched():
     assert r.status == "SL" and r.result_r == pytest.approx(-1.0)
 
 
+def test_stop_market_gap_fills_at_worse_candle_open():
+    long_gap = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 95, 97, 94, 96)], 10, 0, 0)
+    short_gap = simulate("SHORT", 100, 102, 98, 96, 0, [C(1, 105, 106, 104, 105)], 10, 0, 0)
+    assert long_gap.status == "SL" and long_gap.exit_price == pytest.approx(95)
+    assert short_gap.status == "SL" and short_gap.exit_price == pytest.approx(105)
+    assert long_gap.result_r == pytest.approx(-2.5)
+    assert short_gap.result_r == pytest.approx(-2.5)
+
+
+def test_breakeven_stop_after_tp1_respects_gap_open():
+    future = [C(1, 100, 102.5, 99.5, 102), C(2, 95, 101, 94, 96)]
+    result = simulate("LONG", 100, 98, 102, 104, 0, future, 10, 0, 0)
+    assert result.status == "TP1_BE"
+    assert result.exit_price == pytest.approx((102 * 0.5) + (95 * 0.5))
+    assert result.result_r == pytest.approx(-0.75)
+
+
 def test_tp1_then_breakeven():
     r = simulate("LONG", 100, 98, 102, 104, 0, [C(1, 100, 102.5, 99.5, 102), C(2, 102, 102, 99, 99.5)], 10, 0, 0)
     assert r.status == "TP1_BE" and r.result_r == pytest.approx(0.5)
