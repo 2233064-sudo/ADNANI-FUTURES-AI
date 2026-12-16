@@ -5,7 +5,7 @@ import { parse } from "../src/telegram.js";
 import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
-import { validateLevels, positionSize, RiskError } from "../src/risk.js";
+import { validateLevels, positionSize, netRr, RiskError } from "../src/risk.js";
 import { makeSignalId } from "../src/service.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
@@ -46,6 +46,18 @@ test("risk: level ordering and 1% cap", () => {
   assert.throws(() => positionSize(100, 99, 10000, 2, 0.0006, 2), RiskError);
   const ps = positionSize(100, 99, 10000, 1, 0.0006, 2, { multiplier: 0.01, lotSize: 1 });
   assert.ok(ps.actual_risk <= 100.0001 && ps.risk_amount === 100, JSON.stringify(ps));
+});
+
+test("net RR charges funding to the payer and credits the receiver", () => {
+  const baseLong = netRr("LONG", 100, 99, 102, 0, 0);
+  const baseShort = netRr("SHORT", 100, 101, 98, 0, 0);
+  const positiveLong = netRr("LONG", 100, 99, 102, 0, 0, 0.05);
+  const positiveShort = netRr("SHORT", 100, 101, 98, 0, 0, 0.05);
+  const negativeLong = netRr("LONG", 100, 99, 102, 0, 0, -0.05);
+  const negativeShort = netRr("SHORT", 100, 101, 98, 0, 0, -0.05);
+  assert.ok(positiveLong < baseLong && baseLong < positiveShort);
+  assert.ok(negativeShort < baseShort && baseShort < negativeLong);
+  assert.throws(() => netRr("SIDEWAYS", 100, 99, 102, 0, 0, 0.05), RiskError);
 });
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");
