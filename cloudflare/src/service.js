@@ -61,7 +61,7 @@ export class DataLoader {
 }
 
 export async function activeSignals(db, sym = null, tf = null) {
-  let q = "SELECT * FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')"; const a = [];
+  let q = "SELECT s.* FROM af_signals s WHERE s.status IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)"; const a = [];
   if (sym) { q += " AND symbol=?"; a.push(sym); }
   if (tf) { q += " AND timeframe=?"; a.push(tf); }
   return (await db.prepare(q + " ORDER BY created_at DESC").bind(...a).all()).results.map(rowOut);
@@ -70,7 +70,7 @@ export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "
 export async function getSignal(db, id) { const r = await db.prepare("SELECT * FROM af_signals WHERE id=?").bind(id).first(); return r ? rowOut(r) : null; }
 
 export async function portfolio(db) {
-  const a = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')").first();
+  const a = await db.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE s.status IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)").first();
   const closed = (await db.prepare("SELECT closed_at,result_r FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at").all()).results.map((r) => [r.closed_at, r.result_r]);
   return rk.portfolioState(a.n, closed, new Date().toISOString().slice(0, 10));
 }
