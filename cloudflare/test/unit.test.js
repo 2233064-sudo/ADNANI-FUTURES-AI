@@ -6,8 +6,10 @@ import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
 import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
-import { makeSignalId, acquireScanLease, releaseScanLease, portfolio } from "../src/service.js";
+import { makeSignalId, acquireScanLease, releaseScanLease, portfolio, activeSignals, getSignal } from "../src/service.js";
+import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
+import { archivedAwareSignalsSql } from "../src/api.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
   assert.equal(fixed(2.5, 0), "2"); assert.equal(fixed(3.5, 0), "4"); assert.equal(round(0.125, 2), 0.12); assert.equal(pct(0.5), "50%"); assert.equal(pct(0.5, 1), "50.0%");
@@ -136,4 +138,62 @@ test("kline validation rejects malformed rows and gaps are detected", () => {
   assert.equal(parseKline([1, "x", 12, 9, 10, 5]), null);
   const c = [0, 1, 3].map((i) => parseKline([i * tfMs("1h"), 10, 12, 9, 11, 5]));
   assert.equal(findGaps(c, "1h").length, 1);
+});
+
+
+test("signal archive is soft, idempotent and audit logged atomically", async () => {
+  let batchSql = [];
+  const db = {
+    prepare(sql) {
+      return { sql, args: [], bind(...args) { this.args = args; return this; } };
+    },
+    async batch(statements) {
+      batchSql = statements;
+      return [{ meta: { changes: 3 } }, { meta: { changes: 1 } }];
+    },
+  };
+  const n = await archiveAllSignals(db, "1729032800");
+  assert.equal(n, 3);
+  assert.equal(batchSql.length, 2);
+  assert.match(batchSql[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
+  assert.match(batchSql[0].sql, /s\.status NOT IN \('ACTIVE','TP1_OPEN'\)/);
+  assert.doesNotMatch(batchSql[0].sql, /DELETE\s+FROM\s+af_signals/i);
+  assert.match(batchSql[1].sql, /INSERT INTO af_settings_audit/);
+  assert.match(batchSql[1].sql, /changes\(\)\s*>\s*0/);
+  assert.equal(batchSql[1].args[0], "1729032800");
+});
+
+test("archiving closed signals never removes active signals from monitoring", async () => {
+  let sql = "";
+  const db = {
+    prepare(q) {
+      sql = q;
+      return { bind() { return this; }, async all() { return { results: [] }; } };
+    }
+  };
+  await activeSignals(db);
+  assert.match(sql, /status IN \('ACTIVE','TP1_OPEN'\)/);
+  assert.doesNotMatch(sql, /af_signal_archive/);
+});
+
+test("archived signal detail lookup is hidden", async () => {
+  let sql = "";
+  const db = {
+    prepare(q) {
+      sql = q;
+      return { bind() { return this; }, async first() { return null; } };
+    }
+  };
+  assert.equal(await getSignal(db, "old-signal"), null);
+  assert.match(sql, /af_signal_archive/);
+});
+
+
+test("dashboard signal lists hide archived closed rows but preserve active and performance records", () => {
+  const all = archivedAwareSignalsSql("all");
+  const closed = archivedAwareSignalsSql("closed");
+  assert.match(all, /NOT EXISTS \(SELECT 1 FROM af_signal_archive/);
+  assert.match(closed, /s\.result_r IS NOT NULL AND NOT EXISTS/);
+  assert.match(closed, /ORDER BY s\.closed_at DESC/);
+  assert.match(all, /ORDER BY s\.created_at DESC/);
 });

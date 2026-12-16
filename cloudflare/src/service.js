@@ -61,13 +61,13 @@ export class DataLoader {
 }
 
 export async function activeSignals(db, sym = null, tf = null) {
-  let q = "SELECT * FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')"; const a = [];
+  let q = "SELECT s.* FROM af_signals s WHERE s.status IN ('ACTIVE','TP1_OPEN')"; const a = [];
   if (sym) { q += " AND symbol=?"; a.push(sym); }
   if (tf) { q += " AND timeframe=?"; a.push(tf); }
   return (await db.prepare(q + " ORDER BY created_at DESC").bind(...a).all()).results.map(rowOut);
 }
 export function rowOut(r) { const d = { ...r }; for (const k of ["confidence", "reasons", "filters", "risk"]) if (d[k]) { try { d[k] = JSON.parse(d[k]); } catch { /* keep */ } } return d; }
-export async function getSignal(db, id) { const r = await db.prepare("SELECT * FROM af_signals WHERE id=?").bind(id).first(); return r ? rowOut(r) : null; }
+export async function getSignal(db, id) { const r = await db.prepare("SELECT s.* FROM af_signals s WHERE s.id=? AND (s.status IN ('ACTIVE','TP1_OPEN') OR NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id))").bind(id).first(); return r ? rowOut(r) : null; }
 
 export async function portfolio(db) {
   const rows = (await db.prepare("SELECT direction, COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') GROUP BY direction").all()).results;
