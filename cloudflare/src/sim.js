@@ -42,5 +42,5 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     close(remaining, c.close, c.ts, "EXPIRY");
     return res(tp1Done ? "TP1_EXPIRED" : "EXPIRED", c.ts, n);
   }
-  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: n, events, fees, funding: fundingPaid };
+  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: n, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" };
 }

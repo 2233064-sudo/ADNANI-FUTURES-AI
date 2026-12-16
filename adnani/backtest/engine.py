@@ -85,7 +85,8 @@ def simulate_run(candles: list[Candle], bars: list[PrecomputedBar], settings: di
         exit_i = b.i + r.bars_held
         trades.append({"entry_ts": candles[b.i].ts + step, "exit_ts": r.exit_ts, "direction": d.decision,
                        "entry": lv.entry, "stop_loss": lv.stop_loss, "tp1": lv.tp1, "tp2": lv.tp2, "status": r.status,
-                       "result_r": r.result_r, "bars": r.bars_held, "score": d.setup_score, "quality": d.quality,
+                       "result_r": r.result_r, "funding_paid": r.funding,
+                       "funding_price_basis": r.funding_price_basis, "bars": r.bars_held, "score": d.setup_score, "quality": d.quality,
                        "bar_index": b.i, "agree": d.agree})
         exit_day = _day(r.exit_ts)
         day_r[exit_day] = day_r.get(exit_day, 0.0) + r.result_r

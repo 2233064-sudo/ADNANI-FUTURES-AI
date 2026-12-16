@@ -26,6 +26,7 @@ class SimResult:
     events: list[dict] = field(default_factory=list)
     fees: float = 0.0
     funding: float = 0.0
+    funding_price_basis: str = "not_applicable"  # "candle_open_proxy" when funding history was supplied
 
 
 def simulate(direction: str, entry: float, sl: float, tp1: float, tp2: float | None, entry_ts: int,
@@ -44,6 +45,7 @@ def simulate(direction: str, entry: float, sl: float, tp1: float, tp2: float | N
     events: list[dict] = []
     funding_paid = 0.0
     fund_iter = sorted(funding or [])
+    basis = "candle_open_proxy" if fund_iter else "not_applicable"
     exit_px_weighted = 0.0
     last_ts = entry_ts
 
@@ -71,28 +73,28 @@ def simulate(direction: str, entry: float, sl: float, tp1: float, tp2: float | N
             stop_fill = min(stop, c.open) if sgn > 0 else max(stop, c.open)
             close(remaining, stop_fill, c.ts, "STOP" if not tp1_done else "BREAKEVEN")
             status = "SL" if not tp1_done else "TP1_BE"
-            return _res(status, c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events)
+            return _res(status, c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events, basis)
         if not tp1_done and hit_tp1:
             if tp2 is None:
                 close(remaining, tp1, c.ts, "TP1")
-                return _res("TP1", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events)
+                return _res("TP1", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events, basis)
             close(0.5, tp1, c.ts, "TP1")
             tp1_done, stop = True, fill_entry
             if hit_tp2:
                 close(remaining, tp2, c.ts, "TP2")
-                return _res("TP1_TP2", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events)
+                return _res("TP1_TP2", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events, basis)
             continue
         if tp1_done and hit_tp2:
             close(remaining, tp2, c.ts, "TP2")
-            return _res("TP1_TP2", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events)
+            return _res("TP1_TP2", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events, basis)
     held = min(len(future), expiry_bars)
     if held >= expiry_bars and finalize and held > 0:
         c = future[expiry_bars - 1]
         close(remaining, c.close, c.ts, "EXPIRY")
-        return _res("EXPIRED" if not tp1_done else "TP1_EXPIRED", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, held, events)
-    return SimResult("TP1_OPEN" if tp1_done else "OPEN", None, None, None, held, events, fees, funding_paid)
+        return _res("EXPIRED" if not tp1_done else "TP1_EXPIRED", c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, held, events, basis)
+    return SimResult("TP1_OPEN" if tp1_done else "OPEN", None, None, None, held, events, fees, funding_paid, basis)
 
 
-def _res(status, ts, px_w, realized, fees, funding_paid, risk_unit, bars, events) -> SimResult:
+def _res(status, ts, px_w, realized, fees, funding_paid, risk_unit, bars, events, basis="not_applicable") -> SimResult:
     pnl = realized - fees - funding_paid
-    return SimResult(status, ts, px_w, round(pnl / risk_unit, 4), bars, events, fees, funding_paid)
+    return SimResult(status, ts, px_w, round(pnl / risk_unit, 4), bars, events, fees, funding_paid, basis)
