@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { backtest, optimise, walkForward } from "../src/backtest.js";
+import { simulate } from "../src/sim.js";
 import { MIN_BARS } from "../src/engine.js";
 
 const root = new URL("../../", import.meta.url);
@@ -54,4 +55,28 @@ test("optimizer returns no candidate when every grid point misses minTrades", ()
     { min_score: [10, 20] }, 5);
   assert.equal(best, null);
   assert.equal(tried.length, 2);
+});
+
+
+test("stop-market fills at the worse candle open when price gaps through the stop", () => {
+  const longGap = simulate("LONG", 100, 98, 102, 104, 0,
+    [{ ts: 3600000, open: 95, high: 97, low: 94, close: 96 }], 10, { fee: 0, slipBps: 0 });
+  const shortGap = simulate("SHORT", 100, 102, 98, 96, 0,
+    [{ ts: 3600000, open: 105, high: 106, low: 104, close: 105 }], 10, { fee: 0, slipBps: 0 });
+  assert.equal(longGap.status, "SL");
+  assert.equal(shortGap.status, "SL");
+  assert.equal(longGap.exit_price, 95);
+  assert.equal(shortGap.exit_price, 105);
+  assert.equal(longGap.result_r, -2.5);
+  assert.equal(shortGap.result_r, -2.5);
+});
+
+test("post-TP1 breakeven stop also respects a gap through entry", () => {
+  const result = simulate("LONG", 100, 98, 102, 104, 0, [
+    { ts: 3600000, open: 100, high: 102.5, low: 99.5, close: 102 },
+    { ts: 7200000, open: 95, high: 101, low: 94, close: 96 },
+  ], 10, { fee: 0, slipBps: 0 });
+  assert.equal(result.status, "TP1_BE");
+  assert.equal(result.exit_price, 98.5);
+  assert.equal(result.result_r, -0.75);
 });
