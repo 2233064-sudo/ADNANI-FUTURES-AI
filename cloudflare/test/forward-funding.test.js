@@ -19,6 +19,7 @@ test("forward tracking includes historical funding in expired trade R", async ()
     last_tracked_bar: base,
   };
   let updatedSignal = null;
+  let eventDetails = null;
   const db = {
     prepare(sql) {
       let args = [];
@@ -39,6 +40,8 @@ test("forward tracking includes historical funding in expired trade R", async ()
     },
     async batch(statements) {
       const update = statements.find((s) => s.sql.startsWith("UPDATE af_signals SET status="));
+      const event = statements.find((s) => s.sql.startsWith("INSERT INTO af_signal_events"));
+      if (event) eventDetails = JSON.parse(event.args[2]);
       if (update) {
         const [status, closedAt, exitPrice, resultR, lastBar] = update.args;
         updatedSignal = { ...signal, status, closed_at: closedAt, exit_price: exitPrice, result_r: resultR, last_tracked_bar: lastBar };
@@ -86,4 +89,7 @@ test("forward tracking includes historical funding in expired trade R", async ()
   assert.equal(changed.length, 1);
   assert.equal(changed[0].status, "EXPIRED");
   assert.equal(changed[0].result_r, -0.3);
+  assert.equal(eventDetails.funding_paid, 3);
+  assert.equal(eventDetails.fees, 0);
+  assert.equal(eventDetails.result_r, -0.3);
 });
