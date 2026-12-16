@@ -15,6 +15,13 @@ const SYM = /^[A-Z0-9]{2,26}USDTM$/;
 const LEGACY_TABLES = ["admin_audit_log", "admin_broadcasts", "bot_admins", "bot_users", "broadcast_deliveries", "latest_watchlist", "membership_requests", "scan_cursor", "scan_items", "scan_locks", "scan_runs", "signal_events", "signal_shadow_observations", "signal_shadow_outcomes", "subscription_plans", "telegram_ui_state", "user_subscriptions"];
 const AF_TABLES = ["af_settings", "af_filter_settings", "af_settings_audit", "af_signals", "af_signal_archive", "af_signal_events", "af_scan_log", "af_pair_state", "af_oi_snapshots", "af_backtest_runs", "af_alerts", "af_logs", "af_kv", "af_sessions", "af_rate"];
 
+/** Regular dashboard lists hide soft-archived closed signals; performance queries intentionally do not. */
+export function archivedAwareSignalsSql(status = "all") {
+  const where = status === "closed" ? "s.result_r IS NOT NULL AND " : "";
+  const order = status === "closed" ? "s.closed_at DESC" : "s.created_at DESC";
+  return `SELECT s.* FROM af_signals s WHERE ${where}NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id) ORDER BY ${order}`;
+}
+
 async function body(request) {
   const t = await request.text();
   if (t.length > 2_000_000) throw new Error("payload too large");
@@ -45,7 +52,7 @@ export async function handleApi(request, env, ctx, url) {
       const pf = await portfolio(db);
       const st = (await db.prepare("SELECT * FROM af_pair_state").all()).results;
       const counts = await db.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS scans, (SELECT COUNT(*) FROM af_logs WHERE level='ERROR') AS errors").first();
-      const last = (await db.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT 5").all()).results.map(rowOut);
+      const last = (await db.prepare(archivedAwareSignalsSql("all") + " LIMIT 5").all()).results.map(rowOut);
       return J({ ok: true, settings: snap.settings, enabled_filters: Object.values(snap.filters).filter((f) => f.enabled).length, total_filters: Object.keys(REGISTRY).length, heartbeat: hb, portfolio: pf, pairs: pairs(snap.settings).map(([s, t]) => ({ symbol: s, timeframe: t, ...(st.find((x) => x.symbol === s && x.timeframe === t) || {}) })), counts, last_signals: last });
     }
     if (path === "scanner") {
@@ -64,9 +71,8 @@ export async function handleApi(request, env, ctx, url) {
     // ---------------------------------------------------------------- signals
     if (path === "signals") {
       const st = url.searchParams.get("status") || "all", lim = Math.min(200, Number(url.searchParams.get("limit")) || 50), off = Math.max(0, Number(url.searchParams.get("offset")) || 0);
-      const rows = st === "active" ? await activeSignals(db) : st === "closed"
-        ? (await db.prepare("SELECT * FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at DESC LIMIT ? OFFSET ?").bind(lim, off).all()).results.map(rowOut)
-        : (await db.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(lim, off).all()).results.map(rowOut);
+      const rows = st === "active" ? await activeSignals(db)
+        : (await db.prepare(archivedAwareSignalsSql(st === "closed" ? "closed" : "all") + " LIMIT ? OFFSET ?").bind(lim, off).all()).results.map(rowOut);
       return J({ ok: true, signals: rows });
     }
     if (path.startsWith("signal/")) {
