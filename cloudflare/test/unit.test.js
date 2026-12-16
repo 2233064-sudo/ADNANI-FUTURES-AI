@@ -9,6 +9,7 @@ import { validateLevels, positionSize, RiskError } from "../src/risk.js";
 import { makeSignalId, activeSignals, getSignal } from "../src/service.js";
 import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
+import { archivedAwareSignalsSql } from "../src/api.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
   assert.equal(fixed(2.5, 0), "2"); assert.equal(fixed(3.5, 0), "4"); assert.equal(round(0.125, 2), 0.12); assert.equal(pct(0.5), "50%"); assert.equal(pct(0.5, 1), "50.0%");
@@ -106,4 +107,14 @@ test("archived signal detail lookup is hidden", async () => {
   };
   assert.equal(await getSignal(db, "old-signal"), null);
   assert.match(sql, /af_signal_archive/);
+});
+
+
+test("dashboard signal lists hide archived closed rows but preserve active and performance records", () => {
+  const all = archivedAwareSignalsSql("all");
+  const closed = archivedAwareSignalsSql("closed");
+  assert.match(all, /NOT EXISTS \(SELECT 1 FROM af_signal_archive/);
+  assert.match(closed, /s\.result_r IS NOT NULL AND NOT EXISTS/);
+  assert.match(closed, /ORDER BY s\.closed_at DESC/);
+  assert.match(all, /ORDER BY s\.created_at DESC/);
 });
