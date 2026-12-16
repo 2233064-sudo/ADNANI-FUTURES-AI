@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDataset, sha256 } from "../web/dataset.js";
+import { buildDataset, sha256, assertNoCandleGaps } from "../web/dataset.js";
+
+test("backtest refuses discontinuous candles rather than bridging missing bars", () => {
+  assert.doesNotThrow(() => assertNoCandleGaps([]));
+  assert.throws(
+    () => assertNoCandleGaps([[0, 7200000]]),
+    /Backtest aborted: 1 candle gap/,
+  );
+  assert.throws(() => assertNoCandleGaps(null), /invalid candle gap metadata/);
+});
 
 test("research dataset export preserves exact candles and independently verifiable hashes", async () => {
   const candles = Array.from({ length: 5 }, (_, i) => ({
