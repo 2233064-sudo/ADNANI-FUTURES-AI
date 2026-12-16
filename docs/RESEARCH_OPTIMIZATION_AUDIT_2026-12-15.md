@@ -40,3 +40,9 @@
 - Report PF, Net R, Net USDT, capital, risk per R, sequential trade drawdown and any intrabar drawdown separately.
 - A 70% win rate is a target, not a value to force. Profit factor, expectancy, drawdown, stability across folds and sensitivity to costs are co-equal guardrails.
 - A single final holdout remains untouched until the research process and configuration are frozen.
+
+
+## Follow-up execution-model correction
+- Stop-market gap risk was missing: a candle opening beyond the stop was previously filled at the stop trigger. Python and JavaScript simulators now fill at the worse of the stop and candle open, including the post-TP1 breakeven stop.
+- Deterministic tests cover long and short stop gaps plus a breakeven gap after TP1.
+- Existing parity fixtures were checked against their candle data; none of the fixture cases exercise a stop gap, so this correction does not change those stored expected outputs. Full CI execution remains required.
