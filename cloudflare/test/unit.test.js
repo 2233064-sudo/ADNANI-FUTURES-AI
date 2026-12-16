@@ -76,10 +76,10 @@ test("signal archive is soft, idempotent and audit logged atomically", async () 
   assert.equal(n, 3);
   assert.equal(batchSql.length, 2);
   assert.match(batchSql[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
-  assert.match(batchSql[0].sql, /s\\.status NOT IN \\('ACTIVE','TP1_OPEN'\\)/);
-  assert.doesNotMatch(batchSql[0].sql, /DELETE\\s+FROM\\s+af_signals/i);
+  assert.match(batchSql[0].sql, /s\.status NOT IN \('ACTIVE','TP1_OPEN'\)/);
+  assert.doesNotMatch(batchSql[0].sql, /DELETE\s+FROM\s+af_signals/i);
   assert.match(batchSql[1].sql, /INSERT INTO af_settings_audit/);
-  assert.match(batchSql[1].sql, /changes\\(\\)\\s*>\\s*0/);
+  assert.match(batchSql[1].sql, /changes\(\)\s*>\s*0/);
   assert.equal(batchSql[1].args[0], "1729032800");
 });
 
