@@ -145,7 +145,7 @@ async function signalsText(env, onlyActive = false, limit = 8, uid = null) {
   if (!rows.length) return onlyActive ? "📌 در حال حاضر سیگنال فعالی وجود ندارد.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد؛ NO TRADE هم یک خروجی معتبر است." : "📊 هنوز سیگنالی صادر نشده.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
   const out = briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, onlyActive ? "🔎 جزئیات = کارت کامل سیگنال | 📡 رصد لحظه‌ای = قیمت و سود/زیان همین لحظه" : "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
   if (!onlyActive && uid && await isAdmin(env, uid)) {
-    out.markup.inline_keyboard.push([{ text: "🧹 پاک‌سازی فهرست همه سیگنال‌ها", callback_data: "af:clear" }]);
+    out.markup.inline_keyboard.push([{ text: "🧹 آرشیو سیگنال‌های بسته‌شده", callback_data: "af:clear" }]);
   }
   return out;
 }
@@ -304,14 +304,14 @@ export async function handleUpdate(update, env, ctx) {
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر می‌تواند فهرست سیگنال‌ها را پاک‌سازی کند.", show_alert: true });
         return true;
       }
-      const row = await db.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)").first();
+      const row = await db.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)").first();
       const count = Number(row && row.n || 0);
       if (!count) {
-        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فهرست از قبل خالی است." });
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "سیگنال بسته‌شده‌ای برای آرشیو وجود ندارد؛ سیگنال‌های فعال بدون تغییر باقی می‌مانند." });
         return true;
       }
       await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "برای تأیید، دکمه پاک‌سازی را بزنید." });
-      await send(env, String(q.message.chat.id), "⚠️ پاک‌سازی " + count + " سیگنال\n\nاین کار سیگنال‌ها را از فهرست تلگرام و پیگیری فعال خارج می‌کند. سوابق اصلی و آمار عملکرد برای ممیزی حفظ می‌شوند.", {
+      await send(env, String(q.message.chat.id), "⚠️ پاک‌سازی " + count + " سیگنال\n\nاین کار فقط سیگنال‌های بسته‌شده را از فهرست تلگرام و تاریخچه نمایش خارج می‌کند. سیگنال‌های فعال در فهرست فعال باقی می‌مانند و Monitor آن‌ها را ادامه می‌دهد. سوابق اصلی و آمار عملکرد حفظ می‌شوند.", {
         inline_keyboard: [[
           { text: "🧹 تأیید پاک‌سازی", callback_data: "af:clear:confirm" },
           { text: "انصراف", callback_data: "af:clear:cancel" }
@@ -336,7 +336,7 @@ export async function handleUpdate(update, env, ctx) {
       }
       const count = await store.archiveAllSignals(db, uid);
       await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: count ? "فهرست پاک‌سازی شد." : "فهرست از قبل خالی بود." });
-      await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: "🧹 پاک‌سازی انجام شد. " + count + " سیگنال از فهرست خارج شد. سوابق و آمار عملکرد حفظ شده‌اند." }).catch(() => {});
+      await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: "🧹 آرشیو انجام شد. " + count + " سیگنال بسته‌شده آرشیو شد. سیگنال‌های فعال و Monitor بدون تغییر باقی ماندند؛ سوابق و آمار عملکرد حفظ شده‌اند." }).catch(() => {});
       return true;
     }
     if (data.startsWith("af:l:") || data.startsWith("af:r:")) {
