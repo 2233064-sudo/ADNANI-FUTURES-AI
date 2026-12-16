@@ -63,7 +63,9 @@ function curve(points) { // [[label, value]]
 }
 function metricsCards(m, walkForward = false) {
   return h("div", { class: "grid" }, kpi("تعداد معاملات", m.total_trades), kpi("Win rate", pct(m.win_rate)), kpi("Net R", fmt(m.net_r, 2), m.net_r >= 0 ? "ok" : "err"), kpi("Expectancy R", fmt(m.expectancy_r, 3)),
-    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi(walkForward ? "بیشترین DD در یک Fold OOS" : "Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi(walkForward ? "Sharpe تقریبی OOS" : "Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)));
+    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi(walkForward ? "بیشترین DD در یک Fold OOS" : "Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi(walkForward ? "Sharpe تقریبی OOS" : "Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)),
+    kpi("Sortino", fmt(m.sortino, 2)), kpi("بیشترین ضرر متوالی", m.max_consecutive_losses ?? "-"),
+    kpi("وضعیت نمونه", m.sample_status === "OK" ? "OK" : "INSUFFICIENT_TRADES", m.sample_status === "OK" ? "ok" : "warn"));
 }
 
 // ------------------------------------------------------------------ pages

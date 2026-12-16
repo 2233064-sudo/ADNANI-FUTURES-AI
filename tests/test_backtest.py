@@ -181,3 +181,15 @@ def test_optimizer_returns_no_candidate_when_every_combo_is_below_minimum(monkey
                            grid={"min_score": [10, 20]}, min_trades=5)
     assert best is None
     assert len(tried) == 2
+
+
+def test_metrics_sortino_streak_and_sample_status_are_hand_verified():
+    from adnani.backtest.metrics import metrics
+    trades = [{"result_r": r, "direction": "LONG"} for r in (1.0, -1.0, -1.0, 2.0, -0.5)]
+    m = metrics(trades)
+    # mean 0.1, downside deviation sqrt((1+1+0.25)/5), sortino = mean/dd*sqrt(n) = 1/3
+    assert m["sortino"] == 0.333
+    assert m["max_consecutive_losses"] == 2
+    assert m["sample_status"] == "INSUFFICIENT_TRADES"
+    assert metrics([{"result_r": 1.0}] * 30)["sample_status"] == "OK"
+    assert metrics([{"result_r": 1.0}] * 30)["sortino"] is None  # no downside -> undefined, never infinite

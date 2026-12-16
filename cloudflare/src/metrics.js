@@ -1,6 +1,8 @@
 // Port of adnani/backtest/metrics.py - performance metrics from trade results in R.
 import { round, fstr, g } from "./pyfmt.js";
 const sum = (a) => a.reduce((x, y) => x + y, 0);
+// Below this many resolved trades no statistic is treated as evidence of an edge.
+export const MIN_SAMPLE_TRADES = 30;
 export function metrics(trades, equity = 10000, riskPct = 1, barsPerYear = null, spanBars = null) {
   const res = trades.filter((t) => t.result_r !== null && t.result_r !== undefined).map((t) => t.result_r);
   const n = res.length, wins = res.filter((r) => r > 0), losses = res.filter((r) => r <= 0);
@@ -11,6 +13,12 @@ export function metrics(trades, equity = 10000, riskPct = 1, barsPerYear = null,
   const sd = n > 1 ? Math.sqrt(sum(res.map((r) => (r - mean) ** 2)) / (n - 1)) : 0;
   let sharpe = null;
   if (sd > 0 && n > 1) { const pt = mean / sd; sharpe = barsPerYear && spanBars ? pt * Math.sqrt((n / spanBars) * barsPerYear) : pt * Math.sqrt(n); }
+  // Sortino: downside deviation against a 0R target over all trades; annualised like Sharpe.
+  const dd = n > 1 ? Math.sqrt(sum(res.map((r) => Math.min(r, 0) ** 2)) / n) : 0;
+  let sortino = null;
+  if (dd > 0) sortino = (mean / dd) * (barsPerYear && spanBars ? Math.sqrt((n / spanBars) * barsPerYear) : Math.sqrt(n));
+  let streak = 0, maxStreak = 0;
+  for (const r of res) { streak = r <= 0 ? streak + 1 : 0; maxStreak = Math.max(maxStreak, streak); }
   const riskAmt = (equity * riskPct) / 100;
   const side = (name) => {
     const rs = trades.filter((t) => t.direction === name && t.result_r !== null && t.result_r !== undefined).map((t) => t.result_r);
@@ -28,6 +36,10 @@ export function metrics(trades, equity = 10000, riskPct = 1, barsPerYear = null,
     avg_loss_r: losses.length ? round(-gl / losses.length, 4) : null,
     sharpe: sharpe !== null ? round(sharpe, 3) : null,
     recovery_factor: mdd > 0 ? round(sum(res) / mdd, 3) : null,
+    sortino: sortino !== null ? round(sortino, 3) : null,
+    max_consecutive_losses: maxStreak,
+    sample_status: n >= MIN_SAMPLE_TRADES ? "OK" : "INSUFFICIENT_TRADES",
+    min_sample_trades: MIN_SAMPLE_TRADES,
     long: side("LONG"), short: side("SHORT"),
     assumption: `fixed fractional risk ${fstr(riskPct)}% of ${g(equity)} USDT per trade, non-compounded`,
   };

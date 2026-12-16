@@ -236,3 +236,13 @@ test("dashboard signal lists hide archived closed rows but preserve active and p
   assert.match(closed, /ORDER BY s\.closed_at DESC/);
   assert.match(all, /ORDER BY s\.created_at DESC/);
 });
+test("metrics: sortino, loss streak and sample status match the hand-verified Python values", async () => {
+  const { metrics } = await import("../src/metrics.js");
+  const m = metrics([1, -1, -1, 2, -0.5].map((r) => ({ result_r: r, direction: "LONG" })));
+  assert.equal(m.sortino, 0.333);
+  assert.equal(m.max_consecutive_losses, 2);
+  assert.equal(m.sample_status, "INSUFFICIENT_TRADES");
+  const ok = metrics(Array.from({ length: 30 }, () => ({ result_r: 1 })));
+  assert.equal(ok.sample_status, "OK");
+  assert.equal(ok.sortino, null);
+});
