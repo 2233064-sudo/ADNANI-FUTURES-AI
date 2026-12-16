@@ -76,7 +76,7 @@ export function optimise(candles, bars, settings, funding, tf, grid = DEFAULT_GR
     const m = metrics(simulateRun(candles, bars, s, funding, tf, endIndexExclusive), s.account_equity, s.risk_pct);
     const score = m.total_trades >= minTrades && m.expectancy_r !== null ? m.expectancy_r : -Infinity;
     tried.push({ params, trades: m.total_trades, expectancy_r: m.expectancy_r, profit_factor: m.profit_factor });
-    if (best === null || score > best[0]) best = [score, params, m];
+    if (Number.isFinite(score) && (best === null || score > best[0])) best = [score, params, m];
   }
   return [best, tried];
 }
@@ -95,11 +95,14 @@ export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds
     const foldEndExclusive = k < folds - 1 ? all[(k + 1) * seg].i : candles.length;
     const isEndExclusive = oosB.length ? oosB[0].i : foldEndExclusive;
     const [best, tried] = optimise(candles, isB, base, funding, tf, grid, 5, isEndExclusive);
-    const params = best[1], s = { ...base, ...params };
+    const params = best ? best[1] : {};
+    const s = best ? { ...base, ...params } : { ...base };
+    const mIs = best ? best[2] : metrics(simulateRun(candles, isB, s, funding, tf, isEndExclusive), s.account_equity, s.risk_pct);
+    const optimizationStatus = best ? "OPTIMIZED" : "INSUFFICIENT_TRADES";
     const tOos = simulateRun(candles, oosB, s, funding, tf, foldEndExclusive);
     for (const t of tOos) { t.oos = true; t.fold = k; }
-    const mIs = best[2], mOos = metrics(tOos, s.account_equity, s.risk_pct);
-    report.push({ fold: k, is_bars: isB.length, oos_bars: oosB.length, best_params: params, is: short(mIs), oos: short(mOos), combos_tested: tried.length });
+    const mOos = metrics(tOos, s.account_equity, s.risk_pct);
+    report.push({ fold: k, is_bars: isB.length, oos_bars: oosB.length, best_params: best ? params : null, optimization_status: optimizationStatus, is: short(mIs), oos: short(mOos), combos_tested: tried.length });
     oosTrades.push(...tOos);
     if (mIs.expectancy_r !== null) isExp.push(mIs.expectancy_r);
     if (mOos.expectancy_r !== null) oosExp.push(mOos.expectancy_r);
@@ -112,6 +115,7 @@ export function walkForward(symbol, tf, candles, htf, funding, snapshot, { folds
     if (mis > 0 && moos <= 0) flags.push("OVERFIT: in-sample positive but out-of-sample expectancy <= 0");
     else if (mis > 0 && moos < 0.5 * mis) flags.push("DEGRADATION: OOS expectancy < 50% of in-sample");
   }
+  if (report.some((f) => f.optimization_status === "INSUFFICIENT_TRADES")) flags.push("INSUFFICIENT IS SAMPLE: one or more folds had no eligible optimizer candidate; baseline parameters used");
   if (agg.total_trades < 30) flags.push(`LOW SAMPLE: only ${agg.total_trades} OOS trades - not statistically meaningful`);
   if (new Set(report.map((f) => JSON.stringify(f.best_params))).size === folds && folds > 2) flags.push("UNSTABLE PARAMS: best parameters differ in every fold");
   return { metrics: agg, trades: oosTrades, folds: report, overfitting: { mean_is_expectancy: mis, mean_oos_expectancy: moos, flags } };
