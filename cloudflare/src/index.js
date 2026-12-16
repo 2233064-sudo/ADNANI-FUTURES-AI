@@ -64,7 +64,7 @@ async function health(env) {
   const hb = await store.kvGet(env.DB, "heartbeat:cron").catch(() => null);
   const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS evaluations").first().catch(() => null);
   const age = hb ? Date.now() - hb.at : null;
-  return json({ ok: true, service: "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hb?.at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age < 180000 }, signals: counts });
+  return json({ ok: true, service: env.SERVICE_NAME || "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hb?.at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age < 180000 }, signals: counts });
 }
 
 async function login(request, env, url) {

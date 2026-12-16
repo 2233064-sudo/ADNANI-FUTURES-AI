@@ -13,25 +13,36 @@ permissions:
 concurrency: deploy-cloudflare
 jobs:
   deploy:
-    if: ${{ vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-latest
+    # Keep the deployment kill-switch effective for both push and manual dispatch.
+    if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: cloudflare
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      # Deployment is gated by the same Python + Cloudflare suites used by CI.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+        working-directory: .
+      - run: python -m pytest -q
+        working-directory: .
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: node build.mjs
-      - run: node --test test/
+      - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
+      - run: node --test test/*.test.js
       - name: Apply D1 migrations (additive, idempotent)
-        run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-staging --remote
+        run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-research-isolated --remote --config wrangler.research-staging.toml
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker (keeps existing secrets)
-        run: npx --yes wrangler@4 deploy
+        run: npx --yes wrangler@4 deploy --config wrangler.research-staging.toml
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
