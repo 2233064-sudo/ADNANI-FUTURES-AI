@@ -22,9 +22,11 @@ The deploy job runs only on `main` and only when the repository variable `CLOUDF
 
 The deploy workflow repeats both test suites before applying D1 migrations and deploying the isolated Worker.
 
-## Secrets
+## Telegram isolation
 
-Never commit Telegram credentials or webhook secrets. After the first isolated Worker deployment, configure `TELEGRAM_BOT_TOKEN` and `WEBHOOK_SECRET` as Cloudflare Worker secrets on `adnani-kucoin-research-isolated`. Do not copy production secrets into GitHub files or logs. Telegram end-to-end verification remains pending until those secrets and the webhook are configured.
+**Never attach the production Telegram bot token to this isolated Worker.** The application automatically calls Telegram `setWebhook` from its scheduled handler when both `TELEGRAM_BOT_TOKEN` and `WEBHOOK_SECRET` exist. Reusing the production token would move the production bot webhook to this Worker and disrupt the active bot.
+
+For now, leave both Telegram secrets absent on the isolated Worker. If Telegram end-to-end testing is needed later, create a separate test bot with its own token and a new random `WEBHOOK_SECRET`, then add those as Cloudflare Worker secrets only to `adnani-kucoin-research-isolated`. Never commit credentials to GitHub or logs. Production bot credentials must remain exclusively on the production Worker.
 
 ## Current status
 
