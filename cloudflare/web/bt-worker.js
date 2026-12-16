@@ -76,16 +76,29 @@ onmessage = async (ev) => {
     const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
     const endMs = candles[candles.length - 1].ts;
     const digest = await sha256(candles);
+    const evaluationDigest = await sha256(candles.slice(warm));
     const dataset = {
       format: "adnani-backtest-dataset-v1",
       symbol, timeframe: tf, start_ms: startMs, end_ms: endMs,
+      requested_days: days,
+      requested_start_ms: start + warm * step,
+      requested_end_ms: end,
+      data_start_ms: candles[0].ts,
+      data_end_ms: endMs,
+      evaluation_start_ms: startMs,
+      evaluation_end_ms: endMs,
+      warmup_bars: warm,
+      data_candle_count: candles.length,
+      evaluation_candle_count: Math.max(0, candles.length - warm),
       candles: candles.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0]),
       htf: Object.fromEntries(Object.entries(htf).map(([key, rows]) => [key, rows.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0])])),
       funding: fund,
       settings: snapshot.settings,
       filters: snapshot.filters,
-      candles_sha256: digest
+      candles_sha256: digest,
+      evaluation_candles_sha256: evaluationDigest
     };
+    dataset.dataset_sha256 = await sha256(dataset);
     postMessage({ type: "done", result, candles: candles.length, gaps: findGaps(candles, tf).length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: digest, dataset, seconds: (performance.now() - t0) / 1000 });
   } catch (e) { postMessage({ type: "error", error: e.message || String(e) }); }
 };
