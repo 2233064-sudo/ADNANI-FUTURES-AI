@@ -35,6 +35,19 @@ def test_net_rr_lower_than_gross():
     assert 0 < net < gross
 
 
+def test_net_rr_funding_cost_depends_on_direction_and_rate_sign():
+    base_long = rk.net_rr("LONG", 100, 99, 102, 0, 0)
+    base_short = rk.net_rr("SHORT", 100, 101, 98, 0, 0)
+    positive_rate_long = rk.net_rr("LONG", 100, 99, 102, 0, 0, 0.05)
+    positive_rate_short = rk.net_rr("SHORT", 100, 101, 98, 0, 0, 0.05)
+    negative_rate_long = rk.net_rr("LONG", 100, 99, 102, 0, 0, -0.05)
+    negative_rate_short = rk.net_rr("SHORT", 100, 101, 98, 0, 0, -0.05)
+    assert positive_rate_long < base_long < positive_rate_short
+    assert negative_rate_short < base_short < negative_rate_long
+    with pytest.raises(rk.RiskError):
+        rk.net_rr("SIDEWAYS", 100, 99, 102, 0, 0, 0.05)
+
+
 @pytest.mark.parametrize("d,e,sl,tp", [("LONG", 100, 101, 105), ("LONG", 100, 99, 98), ("SHORT", 100, 99, 95), ("SHORT", 100, 101, 102), ("LONG", 100, 0, 105)])
 def test_invalid_levels(d, e, sl, tp):
     with pytest.raises(rk.RiskError):

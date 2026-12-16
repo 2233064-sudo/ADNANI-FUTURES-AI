@@ -14,7 +14,7 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     realized += part * sg * (fill - fillEntry); fees += part * fill * fee; pxW += part * fill; remaining -= part;
     events.push({ ts, event: why, price: fill, part });
   };
-  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid });
+  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" });
   const n = Math.min(future.length, expiryBars);
   for (let i = 0; i < n; i++) {
     const c = future[i];
@@ -23,7 +23,12 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     const hitStop = sg > 0 ? c.low <= stop : c.high >= stop;
     const hitTp1 = sg > 0 ? c.high >= tp1 : c.low <= tp1;
     const hitTp2 = tp2 !== null && tp2 !== undefined && (sg > 0 ? c.high >= tp2 : c.low <= tp2);
-    if (hitStop) { close(remaining, stop, c.ts, tp1Done ? "BREAKEVEN" : "STOP"); return res(tp1Done ? "TP1_BE" : "SL", c.ts, i + 1); }
+    if (hitStop) {
+      // Stop-market fills can gap through the trigger. Use the worse of stop and candle open.
+      const stopFill = sg > 0 ? Math.min(stop, c.open) : Math.max(stop, c.open);
+      close(remaining, stopFill, c.ts, tp1Done ? "BREAKEVEN" : "STOP");
+      return res(tp1Done ? "TP1_BE" : "SL", c.ts, i + 1);
+    }
     if (!tp1Done && hitTp1) {
       if (tp2 === null || tp2 === undefined) { close(remaining, tp1, c.ts, "TP1"); return res("TP1", c.ts, i + 1); }
       close(0.5, tp1, c.ts, "TP1"); tp1Done = true; stop = fillEntry;
@@ -37,5 +42,5 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     close(remaining, c.close, c.ts, "EXPIRY");
     return res(tp1Done ? "TP1_EXPIRED" : "EXPIRED", c.ts, n);
   }
-  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: n, events, fees, funding: fundingPaid };
+  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: n, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" };
 }

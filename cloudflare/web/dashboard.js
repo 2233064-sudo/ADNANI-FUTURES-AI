@@ -61,9 +61,11 @@ function curve(points) { // [[label, value]]
   svg.append(zero, pl);
   return h("div", {}, svg, h("div", { class: "muted" }, `R تجمعی: ${fmt(vs[vs.length - 1], 2)} | کمینه ${fmt(Math.min(...vs), 2)} | بیشینه ${fmt(Math.max(...vs), 2)}`));
 }
-function metricsCards(m) {
+function metricsCards(m, walkForward = false) {
   return h("div", { class: "grid" }, kpi("تعداد معاملات", m.total_trades), kpi("Win rate", pct(m.win_rate)), kpi("Net R", fmt(m.net_r, 2), m.net_r >= 0 ? "ok" : "err"), kpi("Expectancy R", fmt(m.expectancy_r, 3)),
-    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi("Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi("Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)));
+    kpi("Profit factor", fmt(m.profit_factor, 2)), kpi(walkForward ? "بیشترین DD در یک Fold OOS" : "Max drawdown R", fmt(m.max_drawdown_r, 2)), kpi(walkForward ? "Sharpe تقریبی OOS" : "Sharpe (annualised)", fmt(m.sharpe, 2)), kpi("Net USDT (فرضی)", fmt(m.net_profit_usdt, 0)),
+    kpi("Sortino", fmt(m.sortino, 2)), kpi("بیشترین ضرر متوالی", m.max_consecutive_losses ?? "-"),
+    kpi("وضعیت نمونه", m.sample_status === "OK" ? "OK" : "INSUFFICIENT_TRADES", m.sample_status === "OK" ? "ok" : "warn"));
 }
 
 // ------------------------------------------------------------------ pages
@@ -154,8 +156,20 @@ pages.backtest = async () => {
   const folds = h("input", { type: "number", min: 2, max: 8, value: 4, class: "ltr", style: "width:70px" });
   const bar = h("div", {}); const prog = h("div", { class: "progress" }, bar); const status = h("div", { class: "muted" }, ""); const result = h("div", {});
   const run = h("button", {}, "▶️ اجرا روی داده واقعی KuCoin");
+  const exportBtn = h("button", { disabled: true }, "📥 دانلود کندل‌ها و تنظیمات");
+  let lastDataset = null;
+  exportBtn.addEventListener("click", () => {
+    if (!lastDataset) return;
+    const blob = new Blob([JSON.stringify(lastDataset)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ADNANI-" + lastDataset.symbol + "-" + lastDataset.timeframe + "-" + lastDataset.requested_days + "d-" + lastDataset.dataset_sha256.slice(0, 8) + "-dataset.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  });
   run.addEventListener("click", async () => {
-    run.disabled = true; result.replaceChildren(); bar.style.width = "0";
+    run.disabled = true; exportBtn.disabled = true; lastDataset = null; result.replaceChildren(); bar.style.width = "0";
     const [fl, ss] = await Promise.all([api("filters"), api("settings")]);
     const snapshot = { settings: ss.values, filters: Object.fromEntries(fl.filters.map((x) => [x.id, { enabled: x.state.enabled, params: x.state.params }])) };
     const w = new Worker("/assets/bt-worker.js", { type: "module" });
@@ -163,13 +177,16 @@ pages.backtest = async () => {
       const m = ev.data;
       if (m.type === "progress") { if (m.p !== null) bar.style.width = Math.round(m.p * 100) + "%"; status.textContent = m.text; return; }
       w.terminate(); run.disabled = false;
-      if (m.type === "error") { status.textContent = "❌ " + m.error; return; }
-      bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده`;
+      if (m.type === "error") { status.textContent = "❌ " + m.error; exportBtn.disabled = true; return; }
+      lastDataset = m.dataset || null;
+      exportBtn.disabled = !lastDataset;
+      bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده · ${lastDataset ? "داده خام آماده دانلود" : "بسته داده در دسترس نیست"}`;
       const r = m.result;
-      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics));
+      result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics, mode.value === "walkforward"));
       if (r.overfitting) result.append(h("div", { class: "card" }, h("b", {}, "تشخیص Overfitting: "), r.overfitting.flags.length ? h("ul", {}, r.overfitting.flags.map((f) => h("li", { class: "warn" }, f))) : h("span", { class: "ok" }, "هشداری نیست"), h("div", { class: "reason" }, `میانگین expectancy درون‌نمونه ${fmt(r.overfitting.mean_is_expectancy, 3)} · برون‌نمونه ${fmt(r.overfitting.mean_oos_expectancy, 3)}`)),
-        table([{ t: "Fold", f: (f) => f.fold }, { t: "IS/OOS bars", f: (f) => `${f.is_bars}/${f.oos_bars}` }, { t: "best params", f: (f) => h("span", { class: "ltr" }, JSON.stringify(f.best_params)) }, { t: "IS trades/exp", f: (f) => `${f.is.total_trades} / ${fmt(f.is.expectancy_r, 3)}` }, { t: "OOS trades/exp", f: (f) => `${f.oos.total_trades} / ${fmt(f.oos.expectancy_r, 3)}` }], r.folds));
-      let eq = 0; result.append(h("h2", {}, "منحنی R"), curve(r.trades.map((t) => [t.exit_ts, (eq += t.result_r)])));
+        table([{ t: "Fold", f: (f) => f.fold }, { t: "Optimizer", f: (f) => f.optimization_status === "INSUFFICIENT_TRADES" ? "نمونه ناکافی؛ پارامتر پایه" : "بهینه‌سازی معتبر" }, { t: "IS/OOS bars", f: (f) => `${f.is_bars}/${f.oos_bars}` }, { t: "best params", f: (f) => h("span", { class: "ltr" }, JSON.stringify(f.best_params)) }, { t: "IS trades/exp", f: (f) => `${f.is.total_trades} / ${fmt(f.is.expectancy_r, 3)}` }, { t: "OOS trades/exp", f: (f) => `${f.oos.total_trades} / ${fmt(f.oos.expectancy_r, 3)}` }], r.folds));
+      let eq = 0; result.append(h("h2", {}, mode.value === "walkforward" ? "R تجمعی معاملات OOS (تجمیعی)" : "منحنی R"), curve(r.trades.map((t) => [t.exit_ts, (eq += t.result_r)])));
+      if (mode.value === "walkforward") result.append(h("p", { class: "muted" }, "هشدار روش‌شناسی: هر Fold یک پنجره آزمون مستقل است و وضعیت پورتفو در مرز Fold ریست می‌شود. نمودار R فقط جمع معاملات OOS را به‌ترتیب نشان می‌دهد و منحنی سرمایه پیوسته نیست. Max DD برابر بیشترین افت در یک Fold است؛ Sharpe نیز از معاملات OOS در پنجره‌های جداگانه به‌صورت تجمیعی برآورد شده است."));
       result.append(h("h2", {}, "معاملات"), table([{ t: "ورود", f: (t) => ts(t.entry_ts) }, { t: "جهت", f: (t) => dir(t.direction) }, { t: "Entry", num: 1, f: (t) => price(t.entry) }, { t: "SL", num: 1, f: (t) => price(t.stop_loss) }, { t: "وضعیت", f: (t) => t.status }, { t: "R", num: 1, f: (t) => fmt(t.result_r, 2) }, { t: "Q", f: (t) => t.quality }], r.trades.slice(-300)));
       try { const sv = await post("backtests", { kind: mode.value, symbol: sym.value, timeframe: tf.value, start_ms: m.start_ms, end_ms: m.end_ms, bars: r.metrics.bars_evaluated || m.bars, settings: snapshot.settings, trades: r.trades, overfitting: r.overfitting || null, folds: r.folds || null, gaps: m.gaps, candles: m.candles, data_sha256: m.sha256 }); toast(`نتیجه با شناسه ${sv.id} ذخیره شد (برای Confidence استفاده می‌شود).`); } catch (e) { toast("ذخیره نشد: " + e.message, true); }
     };
@@ -178,7 +195,7 @@ pages.backtest = async () => {
   });
   return [title("بک‌تست", "Backtesting"),
     h("p", { class: "muted" }, "بک‌تست در مرورگر شما با همان موتور سیگنال (کد یکسان با سرور، تست‌شده با پیاده‌سازی مرجع) روی کندل‌های واقعی و بسته‌شده KuCoin اجرا می‌شود؛ بدون نگاه به آینده، با کارمزد، اسلیپیج و فاندینگ واقعی. فیلترهای Order-flow در بک‌تست NO_DATA هستند چون KuCoin تاریخچه عمومی آن‌ها را ندارد. نتایج تاریخی هستند، نه عملکرد واقعی."),
-    h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run), prog, status), result,
+    h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run, exportBtn), prog, status), result,
     h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
 };
 pages.performance = async () => {

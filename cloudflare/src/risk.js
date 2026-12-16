@@ -26,8 +26,11 @@ export function structuralLevels(dir, entry, candles, atr, s) {
 
 export const roundTripCost = (entry, exit, fee, slipBps) => (entry + exit) * (fee + slipBps / 10000);
 export function netRr(dir, entry, sl, tp, fee, slipBps, fundingPerUnit = 0) {
-  const reward = Math.abs(tp - entry) - roundTripCost(entry, tp, fee, slipBps) - fundingPerUnit;
-  const risk = Math.abs(entry - sl) + roundTripCost(entry, sl, fee, slipBps) + fundingPerUnit;
+  if (dir !== "LONG" && dir !== "SHORT") throw new RiskError(`bad direction ${dir}`);
+  // Positive funding means longs pay and shorts receive; negative funding reverses it.
+  const signedFundingCost = dir === "LONG" ? fundingPerUnit : -fundingPerUnit;
+  const reward = Math.abs(tp - entry) - roundTripCost(entry, tp, fee, slipBps) - signedFundingCost;
+  const risk = Math.abs(entry - sl) + roundTripCost(entry, sl, fee, slipBps) + signedFundingCost;
   return risk > 0 ? reward / risk : 0;
 }
 
@@ -49,13 +52,45 @@ export function positionSize(entry, sl, equity, riskPct, fee, slipBps, { multipl
 }
 
 export function portfolioState(active, closed, today) {
+  // Several symbols can close on the same candle. Their relative order is unknowable,
+  // so aggregate same-timestamp outcomes before computing equity, drawdown, or streaks.
+  const byClose = new Map();
+  for (const [at, r] of closed) {
+    if (!at || !Number.isFinite(Number(r))) continue;
+    byClose.set(at, (byClose.get(at) || 0) + Number(r));
+  }
+  const groups = [...byClose.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   let eq = 0, peak = 0, todayR = 0;
-  for (const [at, r] of closed) { eq += r; peak = Math.max(peak, eq); if ((at || "").startsWith(today)) todayR += r; }
-  return { active, today_r: todayR, drawdown_r: peak - eq, peak_r: peak, equity_r: eq };
+  for (const [at, r] of groups) {
+    eq += r;
+    peak = Math.max(peak, eq);
+    if (at.startsWith(today)) todayR += r;
+  }
+  let lossStreak = 0;
+  for (let i = groups.length - 1; i >= 0; i--) {
+    if (groups[i][1] < 0) lossStreak++;
+    else break;
+  }
+  const lastClosed = groups.length ? groups[groups.length - 1][0] : null;
+  return { active, today_r: todayR, drawdown_r: peak - eq, peak_r: peak, equity_r: eq, loss_streak: lossStreak, last_closed_at: lastClosed };
 }
-export function portfolioGate(st, s) {
+/**
+ * Portfolio-level issuance gate. `candidate` is optional so existing callers keep the old behaviour.
+ * Crypto USDT-M pairs are highly correlated, so counting positions alone understates one macro bet;
+ * the same-direction cap and losing-streak cooldown come from the portfolio/exposure and
+ * drawdown-circuit-breaker playbooks.
+ */
+export function portfolioGate(st, s, candidate = null, nowMs = Date.now()) {
   if (st.active >= s.max_concurrent) return `max concurrent signals reached (${st.active}/${s.max_concurrent})`;
   if (st.today_r <= -Math.abs(s.max_daily_loss_r)) return `max daily loss reached (${fixed(st.today_r, 2)}R)`;
   if (st.drawdown_r >= s.max_drawdown_r) return `drawdown limit reached (${fixed(st.drawdown_r, 2)}R)`;
+  if (candidate && s.max_same_direction > 0) {
+    const same = candidate.direction === "LONG" ? Number(st.active_long || 0) : Number(st.active_short || 0);
+    if (same >= s.max_same_direction) return `same-direction exposure cap reached (${candidate.direction} ${same}/${s.max_same_direction})`;
+  }
+  if (candidate && s.max_consecutive_losses > 0 && st.loss_streak >= s.max_consecutive_losses) {
+    const ageH = st.last_closed_at ? (nowMs - Date.parse(st.last_closed_at)) / 3600000 : Infinity;
+    if (ageH < s.loss_streak_cooldown_hours) return `loss-streak cooldown: ${st.loss_streak} consecutive losses, ${fixed(ageH, 1)}h of ${fstr(s.loss_streak_cooldown_hours)}h elapsed`;
+  }
   return null;
 }

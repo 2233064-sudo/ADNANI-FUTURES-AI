@@ -138,10 +138,16 @@ function briefList(title, rows, footer = "") {
   const html = `<b>${title}</b> (${shown.length}${rows.length > shown.length ? " از " + rows.length : ""})\n━━━━━━━━━━━━━━\n` + shown.map(signalBrief).join("\n\n") + (footer ? `\n━━━━━━━━━━━━━━\n${footer}` : "");
   return { html, markup: { inline_keyboard: shown.map((x) => (isOpen(x) ? [detailButton(x), liveButton(x)] : [detailButton(x)])) } };
 }
-async function signalsText(env, onlyActive = false, limit = 8) {
-  const rows = onlyActive ? await activeSignals(env.DB) : (await env.DB.prepare("SELECT * FROM af_signals ORDER BY created_at DESC LIMIT ?").bind(limit).all()).results.map(rowOut);
+async function signalsText(env, onlyActive = false, limit = 8, uid = null) {
+  const rows = onlyActive
+    ? await activeSignals(env.DB)
+    : (await env.DB.prepare("SELECT s.* FROM af_signals s WHERE NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id) ORDER BY s.created_at DESC LIMIT ?").bind(limit).all()).results.map(rowOut);
   if (!rows.length) return onlyActive ? "📌 در حال حاضر سیگنال فعالی وجود ندارد.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد؛ NO TRADE هم یک خروجی معتبر است." : "📊 هنوز سیگنالی صادر نشده.\nموتور فقط وقتی همه شرط‌ها برقرار باشد سیگنال می‌دهد.";
-  return briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, onlyActive ? "🔎 جزئیات = کارت کامل سیگنال | 📡 رصد لحظه‌ای = قیمت و سود/زیان همین لحظه" : "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
+  const out = briefList(onlyActive ? "📌 سیگنال‌های فعال | Active signals" : "📊 آخرین سیگنال‌ها | Recent signals", rows, onlyActive ? "🔎 جزئیات = کارت کامل سیگنال | 📡 رصد لحظه‌ای = قیمت و سود/زیان همین لحظه" : "برای دیدن کارت کامل، دکمه «جزئیات» را بزنید.");
+  if (!onlyActive && uid && await isAdmin(env, uid)) {
+    out.markup.inline_keyboard.push([{ text: "🧹 آرشیو سیگنال‌های بسته‌شده", callback_data: "af:clear" }]);
+  }
+  return out;
 }
 async function performanceText(env) {
   const db = env.DB;
@@ -161,7 +167,7 @@ async function performanceText(env) {
   return lines.join("\n");
 }
 async function historyText(env) {
-  const rows = (await env.DB.prepare("SELECT * FROM af_signals WHERE result_r IS NOT NULL ORDER BY closed_at DESC LIMIT 8").all()).results;
+  const rows = (await env.DB.prepare("SELECT s.* FROM af_signals s WHERE s.result_r IS NOT NULL AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id) ORDER BY s.closed_at DESC LIMIT 8").all()).results;
   if (!rows.length) return "🕘 هنوز سیگنال بسته‌شده‌ای وجود ندارد.";
   const net = rows.reduce((t, x) => t + (x.result_r || 0), 0);
   return briefList("🕘 تاریخچه سیگنال‌های بسته‌شده | History", rows, `جمع نتیجه همین فهرست: ${net >= 0 ? "+" : ""}${fixed(net, 2)}R (فوروارد تست واقعی، نه بک‌تست)`);
@@ -293,6 +299,46 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data === "af:clear") {
+      if (!(await isAdmin(env, uid))) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر می‌تواند فهرست سیگنال‌ها را پاک‌سازی کند.", show_alert: true });
+        return true;
+      }
+      const row = await db.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)").first();
+      const count = Number(row && row.n || 0);
+      if (!count) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "سیگنال بسته‌شده‌ای برای آرشیو وجود ندارد؛ سیگنال‌های فعال بدون تغییر باقی می‌مانند." });
+        return true;
+      }
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "برای تأیید، دکمه پاک‌سازی را بزنید." });
+      await send(env, String(q.message.chat.id), "⚠️ پاک‌سازی " + count + " سیگنال\n\nاین کار فقط سیگنال‌های بسته‌شده را از فهرست تلگرام و تاریخچه نمایش خارج می‌کند. سیگنال‌های فعال در فهرست فعال باقی می‌مانند و Monitor آن‌ها را ادامه می‌دهد. سوابق اصلی و آمار عملکرد حفظ می‌شوند.", {
+        inline_keyboard: [[
+          { text: "🧹 تأیید پاک‌سازی", callback_data: "af:clear:confirm" },
+          { text: "انصراف", callback_data: "af:clear:cancel" }
+        ]]
+      });
+      return true;
+    }
+    if (data === "af:clear:confirm" || data === "af:clear:cancel") {
+      if (!(await isAdmin(env, uid))) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true });
+        return true;
+      }
+      const chatId = String(q.message.chat.id);
+      if (data === "af:clear:cancel") {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "لغو شد." });
+        await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: "پاک‌سازی لغو شد؛ هیچ سیگنالی تغییر نکرد." }).catch(() => {});
+        return true;
+      }
+      if (!(await store.rateLimit(db, "clear:" + uid, 1, 60000))) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "درخواست تکراری است؛ یک دقیقه صبر کنید.", show_alert: true });
+        return true;
+      }
+      const count = await store.archiveAllSignals(db, uid);
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: count ? "فهرست پاک‌سازی شد." : "فهرست از قبل خالی بود." });
+      await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: "🧹 آرشیو انجام شد. " + count + " سیگنال بسته‌شده آرشیو شد. سیگنال‌های فعال و Monitor بدون تغییر باقی ماندند؛ سوابق و آمار عملکرد حفظ شده‌اند." }).catch(() => {});
+      return true;
+    }
     if (data.startsWith("af:l:") || data.startsWith("af:r:")) {
       const ok = (await isAdmin(env, uid)) || (await userFeatures(env, uid)).has("signals");
       if (!ok) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "این قابلیت در طرح شما فعال نیست." }); return true; }
@@ -387,7 +433,7 @@ export async function handleUpdate(update, env, ctx) {
       case "help": { const st = (await store.snapshot(db)).settings; out = { html: admin ? adminHelp(st) : userHelp(st, (await userFeatures(env, uid)).size > 0) }; break; }
       case "status": out = await statusText(env); break;
       case "watchlist": out = await watchlistText(env); break;
-      case "signals": out = await signalsText(env, false); break;
+      case "signals": out = await signalsText(env, false, 8, uid); break;
       case "active": out = await signalsText(env, true); break;
       case "history": out = await historyText(env); break;
       case "performance": out = await performanceText(env); break;
