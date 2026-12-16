@@ -86,6 +86,6 @@ onmessage = async (ev) => {
       warmupBars: warm, candles, htf, funding: fund,
       settings: snapshot.settings, filters: snapshot.filters, result, gaps,
     });
-    postMessage({ type: "done", result, candles: candles.length, gaps: gaps.length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: dataset.candles_sha256, dataset, seconds: (performance.now() - t0) / 1000 });
+    postMessage({ type: "done", result, candles: candles.length, gaps: gaps.length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: dataset.dataset_sha256, dataset, seconds: (performance.now() - t0) / 1000 });
   } catch (e) { postMessage({ type: "error", error: e.message || String(e) }); }
 };
