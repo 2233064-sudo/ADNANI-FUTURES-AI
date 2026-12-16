@@ -106,6 +106,10 @@ def test_walk_forward_flags(real):
     assert len(rep["folds"]) == 2
     assert all(t["oos"] for t in rep["trades"])
     assert "flags" in rep["overfitting"]
+    assert rep["metrics"]["oos_bars_evaluated"] == sum(f["oos_bars"] for f in rep["folds"])
+    assert rep["metrics"]["max_drawdown_scope"] == "worst_single_oos_fold"
+    assert rep["metrics"]["max_drawdown_r"] == max(f["oos"]["max_drawdown_r"] or 0 for f in rep["folds"])
+    assert rep["metrics"]["sharpe_scope"] == "aggregate_oos_trades_across_disjoint_folds"
     if rep["metrics"]["total_trades"] < 30:
         assert any("LOW SAMPLE" in f for f in rep["overfitting"]["flags"])
 
