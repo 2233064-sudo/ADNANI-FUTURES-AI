@@ -6,7 +6,7 @@ import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
 import { validateLevels, positionSize, portfolioState, portfolioGate, RiskError } from "../src/risk.js";
-import { makeSignalId } from "../src/service.js";
+import { makeSignalId, acquireScanLease, releaseScanLease } from "../src/service.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
@@ -67,6 +67,38 @@ test("portfolio gate caps correlated same-direction exposure and cools down afte
   assert.equal(simultaneous.loss_streak, 1, "same-candle wins and losses must be netted before streak calculation");
   assert.equal(simultaneous.equity_r, -1);
 });
+test("shared scan lease blocks overlap and only its owner can release it", async () => {
+  let lock = null;
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async run() {
+          if (sql.startsWith("INSERT INTO af_kv")) {
+            const next = JSON.parse(args[0]);
+            const now = args[1];
+            if (!lock || Number(lock.until) < now) { lock = next; return { meta: { changes: 1 } }; }
+            return { meta: { changes: 0 } };
+          }
+          if (sql.startsWith("UPDATE af_kv") && sql.includes("json_extract(value,'$.token')")) {
+            if (lock && lock.token === args[1]) { lock = JSON.parse(args[0]); return { meta: { changes: 1 } }; }
+            return { meta: { changes: 0 } };
+          }
+          throw new Error("unexpected SQL in lease test");
+        },
+      };
+    },
+  };
+  assert.equal(await acquireScanLease(db, { now: 1000, ttl: 170000, token: "cron-A" }), "cron-A");
+  assert.equal(await acquireScanLease(db, { now: 1001, ttl: 170000, token: "manual-B" }), null);
+  await releaseScanLease(db, "wrong-owner");
+  assert.equal(lock.token, "cron-A", "a different invocation must not release the current lease");
+  await releaseScanLease(db, "cron-A");
+  assert.equal(lock.until, 0);
+  assert.equal(await acquireScanLease(db, { now: 1002, ttl: 170000, token: "manual-C" }), "manual-C");
+});
+
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");
   assert.equal(a, b); assert.match(a, /^ADN-XBT-1H-2612141200-S[0-9A-F]{4}$/);
