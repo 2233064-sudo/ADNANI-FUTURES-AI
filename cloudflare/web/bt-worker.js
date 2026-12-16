@@ -3,6 +3,7 @@
 import { backtest, walkForward, precompute } from "/assets/engine/backtest.js";
 import { parseKline, tfMs, findGaps } from "/assets/engine/kucoin.js";
 import { HTF_MAP } from "/assets/engine/filters.js";
+import { buildDataset, assertNoCandleGaps } from "/assets/dataset.js";
 
 const prog = (p, text) => postMessage({ type: "progress", p, text });
 // KuCoin public quota is per egress IP and Cloudflare IPs are shared, so pace requests and honour reset hints.
@@ -39,8 +40,6 @@ async function klines(sym, tf, start, end, label, p0, p1) {
   const now = Date.now();
   return [...out.keys()].sort((a, b) => a - b).map((x) => out.get(x)).filter((c) => c.ts + step <= now);
 }
-async function sha256(obj) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(obj))); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
-
 onmessage = async (ev) => {
   const { symbol, tf, days, mode, folds, snapshot } = ev.data;
   const t0 = performance.now();
@@ -50,11 +49,16 @@ onmessage = async (ev) => {
     const start = end - Math.round((days * 86400000) / step) * step - warm * step;
     const candles = await klines(symbol, tf, start, end, `${symbol} ${tf}`, 0, 0.35);
     if (candles.length < 400) throw new Error(`کندل کافی نیست (${candles.length})`);
+    const gaps = findGaps(candles, tf);
+    assertNoCandleGaps(gaps);
     const htf = {};
     const hp = snapshot.filters.htf;
     if (hp && hp.enabled) {
       const htfTf = hp.params.timeframe === "auto" ? HTF_MAP[tf] : hp.params.timeframe;
-      if (htfTf) htf[htfTf] = await klines(symbol, htfTf, start - 400 * tfMs(htfTf), end, `HTF ${htfTf}`, 0.35, 0.45);
+      if (htfTf) {
+        htf[htfTf] = await klines(symbol, htfTf, start - 400 * tfMs(htfTf), end, `HTF ${htfTf}`, 0.35, 0.45);
+        assertNoCandleGaps(findGaps(htf[htfTf], htfTf));
+      }
     }
     const funding = new Map();
     for (let t = start; t < end; t += 30 * 86400000) {
@@ -73,6 +77,15 @@ onmessage = async (ev) => {
     } else {
       result = backtest(symbol, tf, candles, htf, fund, snapshot, { window: 300, progress, start: warm });
     }
-    postMessage({ type: "done", result, candles: candles.length, gaps: findGaps(candles, tf).length, start_ms: candles[warm] ? candles[warm].ts : candles[0].ts, end_ms: candles[candles.length - 1].ts, bars: result.metrics.bars_evaluated, sha256: await sha256(candles), seconds: (performance.now() - t0) / 1000 });
+    const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
+    const endMs = candles[candles.length - 1].ts;
+    const dataset = await buildDataset({
+      symbol, timeframe: tf, startMs, endMs, runMode: mode,
+      folds: mode === "walkforward" ? folds : null,
+      requestedDays: days, requestedStartMs: start + warm * step, requestedEndMs: end,
+      warmupBars: warm, candles, htf, funding: fund,
+      settings: snapshot.settings, filters: snapshot.filters, result, gaps,
+    });
+    postMessage({ type: "done", result, candles: candles.length, gaps: gaps.length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: dataset.dataset_sha256, dataset, seconds: (performance.now() - t0) / 1000 });
   } catch (e) { postMessage({ type: "error", error: e.message || String(e) }); }
 };

@@ -154,8 +154,20 @@ pages.backtest = async () => {
   const folds = h("input", { type: "number", min: 2, max: 8, value: 4, class: "ltr", style: "width:70px" });
   const bar = h("div", {}); const prog = h("div", { class: "progress" }, bar); const status = h("div", { class: "muted" }, ""); const result = h("div", {});
   const run = h("button", {}, "▶️ اجرا روی داده واقعی KuCoin");
+  const exportBtn = h("button", { disabled: true }, "📥 دانلود کندل‌ها و تنظیمات");
+  let lastDataset = null;
+  exportBtn.addEventListener("click", () => {
+    if (!lastDataset) return;
+    const blob = new Blob([JSON.stringify(lastDataset)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ADNANI-" + lastDataset.symbol + "-" + lastDataset.timeframe + "-" + lastDataset.requested_days + "d-" + lastDataset.dataset_sha256.slice(0, 8) + "-dataset.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  });
   run.addEventListener("click", async () => {
-    run.disabled = true; result.replaceChildren(); bar.style.width = "0";
+    run.disabled = true; exportBtn.disabled = true; lastDataset = null; result.replaceChildren(); bar.style.width = "0";
     const [fl, ss] = await Promise.all([api("filters"), api("settings")]);
     const snapshot = { settings: ss.values, filters: Object.fromEntries(fl.filters.map((x) => [x.id, { enabled: x.state.enabled, params: x.state.params }])) };
     const w = new Worker("/assets/bt-worker.js", { type: "module" });
@@ -163,8 +175,10 @@ pages.backtest = async () => {
       const m = ev.data;
       if (m.type === "progress") { if (m.p !== null) bar.style.width = Math.round(m.p * 100) + "%"; status.textContent = m.text; return; }
       w.terminate(); run.disabled = false;
-      if (m.type === "error") { status.textContent = "❌ " + m.error; return; }
-      bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده`;
+      if (m.type === "error") { status.textContent = "❌ " + m.error; exportBtn.disabled = true; return; }
+      lastDataset = m.dataset || null;
+      exportBtn.disabled = !lastDataset;
+      bar.style.width = "100%"; status.textContent = `✅ انجام شد در ${fmt(m.seconds, 1)} ثانیه · ${m.candles} کندل · ${m.gaps} گپ داده · ${lastDataset ? "داده خام آماده دانلود" : "بسته داده در دسترس نیست"}`;
       const r = m.result;
       result.append(h("h2", {}, mode.value === "walkforward" ? "نتیجه Out-of-sample (واک‌فوروارد)" : "نتیجه بک‌تست"), metricsCards(r.metrics, mode.value === "walkforward"));
       if (r.overfitting) result.append(h("div", { class: "card" }, h("b", {}, "تشخیص Overfitting: "), r.overfitting.flags.length ? h("ul", {}, r.overfitting.flags.map((f) => h("li", { class: "warn" }, f))) : h("span", { class: "ok" }, "هشداری نیست"), h("div", { class: "reason" }, `میانگین expectancy درون‌نمونه ${fmt(r.overfitting.mean_is_expectancy, 3)} · برون‌نمونه ${fmt(r.overfitting.mean_oos_expectancy, 3)}`)),
@@ -179,7 +193,7 @@ pages.backtest = async () => {
   });
   return [title("بک‌تست", "Backtesting"),
     h("p", { class: "muted" }, "بک‌تست در مرورگر شما با همان موتور سیگنال (کد یکسان با سرور، تست‌شده با پیاده‌سازی مرجع) روی کندل‌های واقعی و بسته‌شده KuCoin اجرا می‌شود؛ بدون نگاه به آینده، با کارمزد، اسلیپیج و فاندینگ واقعی. فیلترهای Order-flow در بک‌تست NO_DATA هستند چون KuCoin تاریخچه عمومی آن‌ها را ندارد. نتایج تاریخی هستند، نه عملکرد واقعی."),
-    h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run), prog, status), result,
+    h("div", { class: "card" }, h("div", { class: "row" }, "نماد", sym, "تایم‌فریم", tf, "روز", days, "حالت", mode, "Folds", folds, run, exportBtn), prog, status), result,
     h("h2", {}, "اجراهای ذخیره‌شده"), table([{ t: "#", f: (r) => r.id }, { t: "نوع", f: (r) => r.kind }, { t: "نماد", f: (r) => `${ds(r.symbol)} ${r.timeframe}` }, { t: "بازه", f: (r) => `${ts(r.start_ms).slice(0, 10)} → ${ts(r.end_ms).slice(0, 10)}` }, { t: "Trades", num: 1, f: (r) => r.metrics.total_trades }, { t: "Net R", num: 1, f: (r) => fmt(r.metrics.net_r, 2) }, { t: "PF", num: 1, f: (r) => fmt(r.metrics.profit_factor, 2) }, { t: "هشدار", f: (r) => h("span", { class: "warn" }, (r.extra.flags || []).map((f) => f.split(":")[0]).join(", ")) }, { t: "زمان", f: (r) => iso(r.created_at) }], perf.runs)];
 };
 pages.performance = async () => {
