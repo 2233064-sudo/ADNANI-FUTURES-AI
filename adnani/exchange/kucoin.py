@@ -43,7 +43,6 @@ class Candle:
     turnover: float = 0.0
 
 
-
 class ExchangeError(RuntimeError):
     """Raised when market data can not be obtained or is invalid."""
 
