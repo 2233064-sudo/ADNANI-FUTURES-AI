@@ -66,7 +66,10 @@ def simulate(direction: str, entry: float, sl: float, tp1: float, tp2: float | N
         hit_tp1 = (c.high >= tp1) if sgn > 0 else (c.low <= tp1)
         hit_tp2 = tp2 is not None and ((c.high >= tp2) if sgn > 0 else (c.low <= tp2))
         if hit_stop:
-            close(remaining, stop, c.ts, "STOP" if not tp1_done else "BREAKEVEN")
+            # A stop-market order can gap through its trigger. Fill at the worse of
+            # the stop and candle open; never assume the stop price after a gap.
+            stop_fill = min(stop, c.open) if sgn > 0 else max(stop, c.open)
+            close(remaining, stop_fill, c.ts, "STOP" if not tp1_done else "BREAKEVEN")
             status = "SL" if not tp1_done else "TP1_BE"
             return _res(status, c.ts, exit_px_weighted, realized, fees, funding_paid, risk_unit, i + 1, events)
         if not tp1_done and hit_tp1:
