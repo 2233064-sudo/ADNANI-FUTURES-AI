@@ -73,6 +73,19 @@ onmessage = async (ev) => {
     } else {
       result = backtest(symbol, tf, candles, htf, fund, snapshot, { window: 300, progress, start: warm });
     }
-    postMessage({ type: "done", result, candles: candles.length, gaps: findGaps(candles, tf).length, start_ms: candles[warm] ? candles[warm].ts : candles[0].ts, end_ms: candles[candles.length - 1].ts, bars: result.metrics.bars_evaluated, sha256: await sha256(candles), seconds: (performance.now() - t0) / 1000 });
+    const startMs = candles[warm] ? candles[warm].ts : candles[0].ts;
+    const endMs = candles[candles.length - 1].ts;
+    const digest = await sha256(candles);
+    const dataset = {
+      format: "adnani-backtest-dataset-v1",
+      symbol, timeframe: tf, start_ms: startMs, end_ms: endMs,
+      candles: candles.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0]),
+      htf: Object.fromEntries(Object.entries(htf).map(([key, rows]) => [key, rows.map((c) => [c.ts, c.open, c.high, c.low, c.close, c.volume, c.turnover || 0])])),
+      funding: fund,
+      settings: snapshot.settings,
+      filters: snapshot.filters,
+      candles_sha256: digest
+    };
+    postMessage({ type: "done", result, candles: candles.length, gaps: findGaps(candles, tf).length, start_ms: startMs, end_ms: endMs, bars: result.metrics.bars_evaluated, sha256: digest, dataset, seconds: (performance.now() - t0) / 1000 });
   } catch (e) { postMessage({ type: "error", error: e.message || String(e) }); }
 };
