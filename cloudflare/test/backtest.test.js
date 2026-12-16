@@ -27,9 +27,9 @@ test("backtest matches Python reference exactly", () => {
 
 test("walk-forward trades never exit beyond their own OOS fold", () => {
   const folds = 3;
-  const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds });
+  const r = walkForward("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { folds, start: 300 });
   assert.equal(r.folds.length, folds);
-  const firstBar = Math.max(MIN_BARS, 0);
+  const firstBar = Math.max(MIN_BARS, 300);
   const allBars = c1.length - 2 - firstBar + 1;
   const seg = Math.floor(allBars / folds);
   for (const trade of r.trades) {
