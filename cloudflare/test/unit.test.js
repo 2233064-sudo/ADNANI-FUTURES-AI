@@ -61,27 +61,26 @@ test("kline validation rejects malformed rows and gaps are detected", () => {
 });
 
 
-test("signal archive is soft, idempotent and audit logged", async () => {
-  const calls = [];
+test("signal archive is soft, idempotent and audit logged atomically", async () => {
+  let batchSql = [];
   const db = {
     prepare(sql) {
-      const stmt = {
-        sql, args: [],
-        bind(...args) { this.args = args; return this; },
-        async run() {
-          calls.push({ sql: this.sql, args: this.args });
-          return { meta: { changes: this.sql.includes("af_signal_archive") ? 3 : 1 } };
-        }
-      };
-      return stmt;
-    }
+      return { sql, args: [], bind(...args) { this.args = args; return this; } };
+    },
+    async batch(statements) {
+      batchSql = statements;
+      return [{ meta: { changes: 3 } }, { meta: { changes: 1 } }];
+    },
   };
   const n = await archiveAllSignals(db, "1729032800");
   assert.equal(n, 3);
-  assert.match(calls[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
-  assert.match(calls[0].sql, /s\.status NOT IN \('ACTIVE','TP1_OPEN'\)/);
-  assert.doesNotMatch(calls[0].sql, /DELETE\s+FROM\s+af_signals/i);
-  assert.equal(calls[1].args[0], "signal_archive");
+  assert.equal(batchSql.length, 2);
+  assert.match(batchSql[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
+  assert.match(batchSql[0].sql, /s\\.status NOT IN \\('ACTIVE','TP1_OPEN'\\)/);
+  assert.doesNotMatch(batchSql[0].sql, /DELETE\\s+FROM\\s+af_signals/i);
+  assert.match(batchSql[1].sql, /INSERT INTO af_settings_audit/);
+  assert.match(batchSql[1].sql, /changes\\(\\)\\s*>\\s*0/);
+  assert.equal(batchSql[1].args[0], "1729032800");
 });
 
 test("archiving closed signals never removes active signals from monitoring", async () => {
