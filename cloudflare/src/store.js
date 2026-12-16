@@ -83,13 +83,13 @@ export async function resetAll(db, actor) {
 }
 
 /**
- * Hide every signal from Telegram lists without deleting immutable records or
- * changing forward-performance history. Returns the number newly archived.
+ * Archive closed signals from Telegram lists without deleting immutable records.
+ * Active signals are deliberately excluded so the forward monitor keeps tracking them.
  */
 export async function archiveAllSignals(db, actor) {
   const result = await db.prepare(
     "INSERT OR IGNORE INTO af_signal_archive(signal_id,archived_by) " +
-    "SELECT s.id,? FROM af_signals s WHERE NOT EXISTS " +
+    "SELECT s.id,? FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS " +
     "(SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)"
   ).bind(String(actor)).run();
   const count = Number(result.meta && result.meta.changes || 0);
