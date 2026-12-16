@@ -1,6 +1,6 @@
 # Isolated research staging target for ADNANI FUTURES AI.
 # This Worker and D1 database are separate from the currently active adnani-kucoin-staging Worker.
-# Telegram secrets must be added to this Worker after its first deployment; never commit them here.
+# Do NOT attach the production Telegram bot token to this Worker. Use a separate test bot only after validation.
 name = "adnani-kucoin-research-isolated"
 main = "dist/index.js"
 compatibility_date = "2026-12-12"
@@ -11,6 +11,7 @@ crons = ["*/1 * * * *"]
 
 [vars]
 ADMIN_TELEGRAM_IDS = "1729032800"
+SERVICE_NAME = "adnani-kucoin-research-isolated"
 PUBLIC_BASE_URL = "https://adnani-kucoin-research-isolated.tir140412.workers.dev"
 
 [[d1_databases]]
