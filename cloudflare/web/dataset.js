@@ -64,3 +64,12 @@ export async function buildDataset(input) {
   dataset.dataset_sha256 = await sha256(dataset);
   return dataset;
 }
+
+/** Reject discontinuous OHLCV input before indicators or trade-duration logic can bridge missing bars. */
+export function assertNoCandleGaps(gaps) {
+  if (!Array.isArray(gaps)) throw new Error("invalid candle gap metadata");
+  if (gaps.length) {
+    const [before, after] = gaps[0];
+    throw new Error(`Backtest aborted: ${gaps.length} candle gap(s) detected; first gap spans ${new Date(before).toISOString()} to ${new Date(after).toISOString()}. Reload complete continuous market data before evaluating performance.`);
+  }
+}
