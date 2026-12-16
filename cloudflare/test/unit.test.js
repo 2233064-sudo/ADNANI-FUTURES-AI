@@ -59,6 +59,13 @@ test("portfolio gate caps correlated same-direction exposure and cools down afte
   assert.equal(streak.loss_streak, 3);
   assert.match(portfolioGate(streak, s, { direction: "LONG" }, now), /loss-streak cooldown/);
   assert.equal(portfolioGate(streak, s, { direction: "LONG" }, Date.parse("2026-12-15T16:00:00Z")), null);
+  const simultaneous = portfolioState(0, [
+    ["2026-12-15T02:00:00Z", -1],
+    ["2026-12-15T02:00:00Z", 1],
+    ["2026-12-15T03:00:00Z", -1],
+  ], "2026-12-15");
+  assert.equal(simultaneous.loss_streak, 1, "same-candle wins and losses must be netted before streak calculation");
+  assert.equal(simultaneous.equity_r, -1);
 });
 test("signal id is deterministic", async () => {
   const a = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT"), b = await makeSignalId("XBTUSDTM", "1h", 1797249600000, "SHORT");
