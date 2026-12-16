@@ -102,8 +102,9 @@ BARS_PER_YEAR = lambda tf: 365 * 24 * 3_600_000 / tf_ms(tf)  # noqa: E731
 
 
 def backtest(symbol: str, tf: str, candles: list[Candle], htf: dict, funding: list, snapshot: dict,
-             window: int = 300, progress=None) -> dict:
-    bars = precompute(symbol, tf, candles, htf, funding, snapshot["filters"], window, progress=progress)
+             window: int = 300, progress=None, start: int | None = None) -> dict:
+    """Backtest from an explicit first evaluation index; earlier candles are warm-up only."""
+    bars = precompute(symbol, tf, candles, htf, funding, snapshot["filters"], window, start=start, progress=progress)
     trades = simulate_run(candles, bars, snapshot["settings"], funding, tf)
     s = snapshot["settings"]
     m = metrics(trades, s["account_equity"], s["risk_pct"], BARS_PER_YEAR(tf), len(bars))
@@ -142,9 +143,10 @@ def optimise(candles, bars, settings, funding, tf, grid: dict | None = None, min
 
 
 def walk_forward(symbol: str, tf: str, candles: list[Candle], htf: dict, funding: list, snapshot: dict,
-                 folds: int = 4, is_ratio: float = 0.7, window: int = 300, grid: dict | None = None, progress=None) -> dict:
+                 folds: int = 4, is_ratio: float = 0.7, window: int = 300, grid: dict | None = None, progress=None,
+                 start: int | None = None) -> dict:
     """Rolling walk-forward: optimise on IS slice, test frozen params on the following OOS slice."""
-    all_bars = precompute(symbol, tf, candles, htf, funding, snapshot["filters"], window, progress=progress)
+    all_bars = precompute(symbol, tf, candles, htf, funding, snapshot["filters"], window, start=start, progress=progress)
     if len(all_bars) < folds * 50:
         raise ValueError(f"not enough bars for {folds} folds ({len(all_bars)})")
     seg = len(all_bars) // folds
