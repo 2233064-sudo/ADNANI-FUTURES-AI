@@ -13,7 +13,7 @@ const J = (data, status = 200) => new Response(JSON.stringify(data), { status, h
 export function legacyPermission(path, method) {
   if (path === "session") return "read.basic";
   if (method === "GET") {
-    if (["overview", "signals", "health", "scanner"].includes(path) || path.startsWith("signals/")) return "read.basic";
+    if (["overview", "signals", "health", "scanner"].includes(path) || path.startsWith("signals/") || path.startsWith("signal/")) return "read.basic";
     if (["users", "telegram", "database", "logs", "audit", "api-status"].includes(path)) return "read.sensitive";
     return "read";
   }

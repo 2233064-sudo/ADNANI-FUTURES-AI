@@ -73,10 +73,17 @@ const pages = {};
 pages.dashboard = async () => {
   const o = await api("overview");
   const hb = o.heartbeat;
+  const [hs, q] = await Promise.all([api("health/summary").catch(() => null), api("quality").catch(() => null)]);
   return [title("داشبورد", "Dashboard"),
     h("div", { class: "grid" }, kpi("وضعیت اسکنر", o.settings.paused ? "⏸ متوقف" : "▶️ فعال", o.settings.paused ? "warn" : "ok"), kpi("آخرین اجرای cron", hb ? Math.round((Date.now() - hb.at) / 1000) + " ثانیه پیش" : "-"),
       kpi("سیگنال‌های فعال", `${o.portfolio.active}/${o.settings.max_concurrent}`), kpi("کل سیگنال‌ها", o.counts.signals), kpi("نتیجه امروز (R)", fmt(o.portfolio.today_r, 2)), kpi("Drawdown (R)", fmt(o.portfolio.drawdown_r, 2)),
       kpi("فیلترهای فعال", `${o.enabled_filters}/${o.total_filters}`), kpi("ارزیابی‌های ثبت‌شده", o.counts.scans)),
+    hs ? h("div", { class: "grid" }, kpi("حالت سیستم", "RESEARCH SIGNALS ONLY", "ok"), kpi("Cron", hs.cron.healthy ? "🟢 سالم" : "🔴 تأخیر", hs.cron.healthy ? "ok" : "err"), kpi("KuCoin (آخرین دقیقه)", hs.kucoin.last_minute_rate_limited === null ? "-" : hs.kucoin.last_minute_rate_limited ? "⚠️ محدودیت نرخ 429" : "🟢 عادی", hs.kucoin.last_minute_rate_limited ? "warn" : "ok"),
+      kpi("تلگرام", hs.telegram.configured ? "🟢 توکن تنظیم شده" : "⚪ توکن تنظیم نشده", hs.telegram.configured ? "ok" : "warn"), kpi("نمادهای پایش‌شده", hs.counts.symbols), kpi("سیگنال باز", hs.counts.active), kpi("سیگنال بسته", hs.counts.closed), kpi("منقضی", hs.counts.expired), kpi("لغو/نامعتبر", hs.counts.admin_closed),
+      kpi("جفت‌های دارای خطا", hs.counts.pair_errors, hs.counts.pair_errors ? "warn" : ""), kpi("آخرین بک‌تست", hs.last_backtest ? `#${hs.last_backtest.id} ${ds(hs.last_backtest.symbol)} ${hs.last_backtest.timeframe}` : "-"),
+      q ? kpi("NO TRADE (۷ روز)", q.rejections_7d.no_trade) : null, q ? kpi("رد به دلیل داده ناقص (۷ روز)", q.rejections_7d.data_issues, q.rejections_7d.data_issues ? "warn" : "") : null) : null,
+    hs && hs.last_errors.length ? h("details", {}, h("summary", {}, `آخرین خطاها/هشدارها (${hs.last_errors.length})`), table([{ t: "سطح", f: (e) => e.level }, { t: "منبع", f: (e) => e.source }, { t: "پیام", f: (e) => h("span", { class: "reason ltr" }, String(e.message).slice(0, 220)) }, { t: "زمان", f: (e) => iso(e.created_at) }], hs.last_errors)) : null,
+    q && q.rejections_7d.top.length ? h("details", {}, h("summary", {}, "دلایل اصلی رد سیگنال (۷ روز)"), table([{ t: "دلیل", f: (x) => h("span", { class: "ltr" }, x[0]) }, { t: "تعداد", num: 1, f: (x) => x[1] }], q.rejections_7d.top)) : null,
     h("h2", {}, "وضعیت جفت‌ها / Pairs"),
     table([{ t: "نماد", f: (p) => ds(p.symbol) }, { t: "TF", f: (p) => p.timeframe }, { t: "آخرین کندل ارزیابی‌شده", f: (p) => ts(p.last_bar) }, { t: "تصمیم", f: (p) => dir(p.last_decision) }, { t: "زمان ارزیابی", f: (p) => iso(p.last_eval_at) }, { t: "خطا", f: (p) => h("span", { class: "err" }, p.last_error || "") }], o.pairs),
     h("div", { class: "row" }, h("button", { onclick: async (e) => { e.target.disabled = true; try { await post("scan-now", {}); toast("اسکن شروع شد؛ چند ثانیه بعد صفحه اسکنر را ببینید."); } catch (x) { toast(x.message, true); } e.target.disabled = false; } }, "🔎 اسکن فوری همه جفت‌ها")),
@@ -96,12 +103,12 @@ pages.scanner = async () => {
   return out;
 };
 async function signalDetail(id) {
-  const { signal: s, events } = await api("signal/" + encodeURIComponent(id));
+  const { signal: s } = await api("signal/" + encodeURIComponent(id));
   return [title("جزئیات سیگنال", s.id), h("div", { class: "grid" }, kpi("جهت", dir(s.direction)), kpi("Entry", price(s.entry)), kpi("Stop Loss", price(s.stop_loss)), kpi("TP1", price(s.tp1)), kpi("TP2", price(s.tp2)), kpi("RR تا TP1", fmt(s.rr, 2)), kpi("Net RR (blended)", fmt(s.risk && s.risk.net_rr_blended, 2)), kpi("Score / Quality", `${fmt(s.setup_score, 1)} / ${s.quality}`), kpi("حجم (قرارداد)", s.risk ? s.risk.lots : "-"), kpi("وضعیت", s.status), kpi("نتیجه", s.result_r === null ? "-" : fmt(s.result_r, 2) + "R")),
     h("p", {}, "Confidence: ", h("b", {}, (s.confidence && s.confidence.label) || "Not validated")),
     h("h2", {}, "دلایل"), h("ul", {}, (s.reasons || []).map((r) => h("li", {}, r))),
     h("h2", {}, "فیلترها در لحظه صدور"), table([{ t: "فیلتر", f: (r) => r.name }, { t: "وضعیت", f: (r) => r.status }, { t: "رأی", f: (r) => r.vote }, { t: "سهم", num: 1, f: (r) => fmt(r.contribution, 1) }, { t: "دلیل", f: (r) => h("span", { class: "reason" }, r.reason) }], s.filters || []),
-    h("h2", {}, "رویدادها"), table([{ t: "رویداد", f: (e) => e.event }, { t: "زمان", f: (e) => iso(e.created_at) }, { t: "جزئیات", f: (e) => h("span", { class: "reason ltr" }, (e.details || "").slice(0, 200)) }], events),
+    await signalAdminBox(s), ...(await signalEventsBox(s.id)),
     h("p", { class: "muted" }, "سطوح سیگنال پس از انتشار در پایگاه داده قفل هستند (trigger) و بی‌صدا تغییر نمی‌کنند.")];
 }
 pages.signals = async (arg) => { if (arg) return signalDetail(arg); const a = await api("signals?status=active"), r = await api("signals?status=all&limit=30"); return [title("سیگنال‌ها", "Signals"), h("h2", {}, "فعال"), sigTable(a.signals), h("h2", {}, "اخیر"), sigTable(r.signals)]; };
@@ -247,6 +254,155 @@ pages.health = async () => {
     h("h2", {}, "آخرین اجرای cron"), h("pre", {}, JSON.stringify(x.cron.last, null, 2))];
 };
 
+
+// ------------------------------------------------------------------ research upgrade pages
+let ROLE = "VIEWER";
+const ROLE_FA = { SUPER_ADMIN: "مدیر ارشد", ADMIN: "مدیر", GROUP_MANAGER: "مدیر گروه", SUBGROUP_MANAGER: "مدیر زیرگروه", ANALYST: "تحلیل‌گر", VIEWER: "مشاهده‌گر" };
+const SECTION_ROLES = { // server enforces the same rules; this only hides pages the server would refuse
+  cleanup: ["SUPER_ADMIN", "ADMIN"], versions: ["SUPER_ADMIN", "ADMIN", "ANALYST"], groups: ["SUPER_ADMIN", "ADMIN", "GROUP_MANAGER", "SUBGROUP_MANAGER"],
+  filters: ["SUPER_ADMIN", "ADMIN", "ANALYST"], strategy: ["SUPER_ADMIN", "ADMIN", "ANALYST"], risk: ["SUPER_ADMIN", "ADMIN", "ANALYST"], backtest: ["SUPER_ADMIN", "ADMIN", "ANALYST"],
+  performance: ["SUPER_ADMIN", "ADMIN", "ANALYST"], history: ["SUPER_ADMIN", "ADMIN", "ANALYST"], telegram: ["SUPER_ADMIN", "ADMIN"], users: ["SUPER_ADMIN", "ADMIN"], logs: ["SUPER_ADMIN", "ADMIN"],
+  database: ["SUPER_ADMIN", "ADMIN"], api: ["SUPER_ADMIN", "ADMIN"], scanner: ["SUPER_ADMIN", "ADMIN", "ANALYST", "VIEWER"],
+};
+const canSee = (id) => !SECTION_ROLES[id] || SECTION_ROLES[id].includes(ROLE);
+function modal(children) {
+  const box = h("div", { class: "modal-bg" }, h("div", { class: "modal card" }, children));
+  box.addEventListener("click", (e) => { if (e.target === box) box.remove(); });
+  document.body.append(box);
+  return box;
+}
+
+pages.quality = async () => {
+  const q = await api("quality");
+  const mini = (rows) => table([{ t: "ID", f: (s) => h("a", { href: "#signals/" + encodeURIComponent(s.id) }, s.id) }, { t: "جهت", f: (s) => dir(s.direction) }, { t: "نماد", f: (s) => `${ds(s.symbol)} ${s.timeframe}` },
+    { t: "Score", num: 1, f: (s) => fmt(s.setup_score, 1) }, { t: "Q", f: (s) => s.quality }, { t: "وضعیت", f: (s) => s.lifecycle }, { t: "زمان باقی‌مانده", f: (s) => (s.minutes_left === null ? "-" : s.minutes_left + " دقیقه") }], rows);
+  const r = q.rejections_7d;
+  return [title("کیفیت سیگنال", "Signal Quality"), h("p", { class: "muted" }, "برچسب کیفیت، احتمال قطعی موفقیت نیست؛ تا اثبات مزیت آماری OOS فقط برای پژوهش است. " + q.note),
+    h("div", { class: "grid" }, kpi("ارزیابی‌های ۷ روز", r.evaluations), kpi("NO TRADE", r.no_trade), kpi("رد به دلیل داده ناقص", r.data_issues, r.data_issues ? "warn" : ""), kpi("رد به دلیل تأخیر (stale)", r.stale, r.stale ? "warn" : ""),
+      kpi("سیگنال کیفیت A", q.high_quality.length), kpi("نزدیک انقضا", q.near_expiry.length), kpi("تضاد با تایم‌فریم بالاتر", q.htf_conflicts.length, q.htf_conflicts.length ? "warn" : "")),
+    h("h2", {}, "بهترین سیگنال‌های فعال"), mini(q.best), h("h2", {}, "نزدیک به انقضا"), mini(q.near_expiry), h("h2", {}, "دارای تضاد با تایم‌فریم بالاتر"), mini(q.htf_conflicts),
+    h("h2", {}, "رایج‌ترین دلایل رد (۷ روز)"), table([{ t: "دلیل", f: (x) => h("span", { class: "ltr" }, x[0]) }, { t: "تعداد", num: 1, f: (x) => x[1] }], r.top),
+    h("h2", {}, "ستاپ‌های امتیازدار ولی ردشده (Score ≥ 30)"), table([{ t: "نماد", f: (x) => `${ds(x.symbol)} ${x.timeframe}` }, { t: "زمان", f: (x) => ts(x.bar_time) }, { t: "Score", num: 1, f: (x) => fmt(x.score, 1) }, { t: "دلایل", f: (x) => h("span", { class: "reason ltr" }, (x.rej || []).join(" · ")) }], q.rejected_recent)];
+};
+
+pages.cleanup = async () => {
+  const c = await api("cleanup");
+  const out = [title("مدیریت و پاک‌سازی سیگنال‌ها", "Signal Management & Cleanup"),
+    h("p", { class: "muted" }, "هیچ سیگنالی حذف نمی‌شود: پاک‌سازی سیگنال‌ها فقط آن‌ها را از فهرست‌ها آرشیو می‌کند و در آمار عملکرد باقی می‌مانند. سیگنال‌های فعال هرگز آرشیو نمی‌شوند. حذف دائمی فقط برای کش و لاگ‌های قدیمی است و تأیید دوم (تایپ DELETE) می‌خواهد.")];
+  const boxes = c.actions.map((a) => { const cb = h("input", { type: "checkbox", value: a.id }); return [a, cb]; });
+  const sel = { symbol: h("input", { class: "ltr", placeholder: "XBTUSDTM" }), timeframe: h("input", { class: "ltr", placeholder: "1h" }), status: h("input", { class: "ltr", placeholder: "SL / EXPIRED / TP1_TP2" }), from: h("input", { type: "date" }), to: h("input", { type: "date" }) };
+  const params = () => { const p = {}; for (const [k, el] of Object.entries(sel)) if (el.value) p[k] = el.value; return p; };
+  let running = null;
+  const stopBtn = h("button", { class: "danger", disabled: true, onclick: async () => { if (!running) return; try { await post("cleanup/cancel", { run_id: running }); toast("درخواست توقف ثبت شد"); } catch (e) { toast(e.message, true); } } }, "⏹ توقف عملیات");
+  async function run(actions) {
+    if (!actions.length) return toast("حداقل یک عملیات را انتخاب کنید", true);
+    let pv; try { pv = await post("cleanup/preview", { actions, params: params() }); } catch (e) { return toast(e.message, true); }
+    const confirmIn = h("input", { class: "ltr", placeholder: "DELETE" });
+    const go = h("button", { onclick: async () => {
+      if (pv.requires_delete_confirmation && confirmIn.value !== "DELETE") return toast("برای حذف دائمی، DELETE را دقیقاً تایپ کنید", true);
+      go.disabled = true; running = pv.run_id; stopBtn.disabled = false;
+      try { const r = await post("cleanup/execute", { run_id: pv.run_id, token: pv.token, confirm_text: confirmIn.value });
+        m.querySelector(".modal").replaceChildren(h("h2", {}, `گزارش اجرای #${r.run_id}: ${r.status}`), table([{ t: "عملیات", f: (x) => x[0] }, { t: "تعداد اثرگذار", num: 1, f: (x) => x[1].affected }, { t: "دائمی", f: (x) => (x[1].permanent ? "بله" : "خیر") }], Object.entries(r.actions)), h("button", { onclick: () => { m.remove(); route(); } }, "بستن"));
+      } catch (e) { toast(e.message, true); go.disabled = false; } finally { running = null; stopBtn.disabled = true; }
+    } }, pv.requires_delete_confirmation ? "⚠️ تأیید و اجرا (شامل حذف دائمی)" : "✅ تأیید و اجرا");
+    const m = modal([h("h2", {}, `پیش‌نمایش #${pv.run_id} – مجموع ${pv.total} مورد`), table([{ t: "عملیات", f: (i) => i.label || i.id }, { t: "تعداد", num: 1, f: (i) => i.count }], pv.items),
+      h("p", { class: "muted" }, `این پیش‌نمایش ${Math.round(pv.expires_in_s / 60)} دقیقه اعتبار دارد و فقط توسط شما قابل اجراست.`),
+      pv.requires_delete_confirmation ? h("label", {}, "تأیید دوم – DELETE را تایپ کنید:", confirmIn) : null,
+      h("div", { class: "row" }, pv.total ? go : h("span", { class: "muted" }, "موردی برای اجرا نیست."), h("button", { class: "ghost", onclick: () => m.remove() }, "انصراف"))]);
+  }
+  out.push(h("div", { class: "card" }, h("h2", {}, "عملیات"), h("div", { class: "params" }, boxes.map(([a, cb]) => h("label", { class: "chk" }, cb, a.label, a.permanent ? h("span", { class: "pill warn" }, "حذف دائمی") : null))),
+    h("h2", {}, "فیلتر پاک‌سازی انتخابی"), h("div", { class: "params" }, h("label", {}, "نماد", sel.symbol), h("label", {}, "تایم‌فریم", sel.timeframe), h("label", {}, "وضعیت", sel.status), h("label", {}, "از تاریخ", sel.from), h("label", {}, "تا تاریخ", sel.to)),
+    h("div", { class: "row" },
+      h("button", { onclick: () => run(boxes.filter(([, cb]) => cb.checked).map(([a]) => a.id)) }, "👁 پیش‌نمایش عملیات انتخاب‌شده"),
+      h("button", { class: "primary", onclick: () => run(["archive_expired", "archive_cancelled", "archive_invalidated", "invalidate_duplicates", "invalidate_stale", "archive_closed", "purge_cache"]) }, "🧠 اجرای پاک‌سازی هوشمند"), stopBtn),
+    h("p", { class: "muted" }, "پاک‌سازی هوشمند: آرشیو منقضی/لغوشده/نامعتبر/بسته‌شده، علامت‌گذاری تکراری‌ها و سیگنال‌های قدیمی در فهرست فعال و پاک‌سازی کش؛ لاگ‌ها جدا و فقط با تأیید DELETE.")));
+  const pol = c.policy;
+  out.push(h("div", { class: "card" }, h("h2", {}, "پاک‌سازی خودکار دوره‌ای"), h("p", {}, `وضعیت: ${pol.auto_cleanup ? "فعال (روزی یک بار، ساعت ۰۳ UTC)" : "غیرفعال"} · عملیات: ${(pol.auto_cleanup_actions || []).join(", ") || "-"} · نگهداری لاگ: ${pol.log_retention_days} روز · نگهداری لاگ اسکن: ${pol.scan_log_retention_days} روز`),
+    h("p", { class: "muted" }, "افزودن purge_logs به عملیات خودکار، رضایت صریح و ثبت‌شده در audit برای حذف دائمی لاگ‌های قدیمی است."), ...(await settingsPage(["maintenance"], "سیاست نگهداری", "Retention Policy", null)).slice(1)));
+  out.push(h("h2", {}, "تاریخچه اجرای پاک‌سازی"), table([{ t: "#", f: (r) => r.id }, { t: "وضعیت", f: (r) => r.status }, { t: "عملیات", f: (r) => h("span", { class: "ltr" }, r.actions.join(", ")) }, { t: "نتیجه", f: (r) => (r.result ? Object.entries(r.result.actions || {}).map(([k, v]) => `${k}: ${v.affected}`).join(" · ") : r.preview ? "پیش‌نمایش: " + r.preview.items.map((i) => i.count).join("/") : "-") }, { t: "توسط", f: (r) => r.actor }, { t: "زمان", f: (r) => iso(r.created_at) }], c.runs));
+  return out;
+};
+
+pages.groups = async (arg) => {
+  const g = await api("groups");
+  const byId = new Map(g.groups.map((x) => [x.id, x]));
+  const kids = (pid) => g.groups.filter((x) => x.parent_id === pid || (pid === null && !byId.has(x.parent_id) && x.parent_id !== null && false));
+  const roots = g.groups.filter((x) => x.parent_id === null || !byId.has(x.parent_id));
+  const tree = h("ul", { class: "tree" });
+  const walk = (list, ul) => { for (const x of list) { const li = h("li", {}, h("a", { href: "#groups/" + x.id }, x.name), ` · ${x.members} عضو`, x.enabled ? "" : h("span", { class: "pill warn" }, "غیرفعال"), x.effective && !x.effective.enabled ? h("span", { class: "pill warn" }, "غیرفعال به دلیل والد") : null); const sub = g.groups.filter((y) => y.parent_id === x.id); if (sub.length) { const u = h("ul"); walk(sub, u); li.append(u); } ul.append(li); } };
+  walk(roots, tree);
+  const out = [title("گروه‌ها و زیرگروه‌ها", "Groups & Subgroups"), h("p", { class: "muted" }, `نقش شما: ${ROLE_FA[ROLE] || ROLE}. وراثت: زیرگروه ← گروه والد ← پیش‌فرض سیستم؛ منبع هر مقدار نمایش داده می‌شود. همه تغییرات نسخه‌دار و در audit ثبت می‌شوند.`)];
+  const nameIn = h("input", { placeholder: "نام گروه" }), parentSel = h("select", {}, g.can_create_root ? h("option", { value: "" }, "— گروه اصلی —") : null, g.groups.map((x) => h("option", { value: x.id }, x.effective.path.join(" / "))));
+  out.push(h("div", { class: "card" }, h("h2", {}, "ساخت گروه / زیرگروه"), h("div", { class: "row" }, nameIn, parentSel, h("button", { onclick: async () => { try { const r = await post("groups", { name: nameIn.value, parent_id: parentSel.value || null }); toast("ساخته شد"); location.hash = "#groups/" + r.id; } catch (e) { toast(e.message, true); } } }, "➕ ساخت"))));
+  out.push(h("div", { class: "card" }, h("h2", {}, "ساختار"), g.groups.length ? tree : h("p", { class: "muted" }, "هنوز گروهی وجود ندارد.")));
+  if (arg) {
+    const d = await api("groups/" + arg);
+    const eff = d.effective, own = d.group.settings || {};
+    const inputs = {};
+    const rows = Object.entries(g.schema).map(([k, sp]) => {
+      const v = k in own ? own[k] : eff.settings[k];
+      const el = sp.type === "bool" ? h("input", { type: "checkbox", checked: !!v }) : sp.type === "quality" ? h("select", {}, ["A", "B", "C"].map((q) => h("option", { value: q, selected: q === v }, q))) : ["int", "float"].includes(sp.type) ? h("input", { type: "number", step: sp.type === "int" ? "1" : "any", min: sp.min, max: sp.max, value: v, class: "ltr" }) : h("input", { class: "ltr", value: Array.isArray(v) ? v.join(",") : v ?? "" });
+      const inherit = h("input", { type: "checkbox", checked: !(k in own), title: "ارث‌بری" });
+      inputs[k] = { el, inherit, sp };
+      return [k, sp, el, inherit];
+    });
+    const read = () => { const s = {}; for (const [k, { el, inherit, sp }] of Object.entries(inputs)) { if (inherit.checked) { if (k in own) s[k] = null; continue; } s[k] = sp.type === "bool" ? el.checked : ["int", "float"].includes(sp.type) ? Number(el.value) : ["symbols", "timeframes", "directions", "filters", "alerts"].includes(sp.type) ? el.value.split(",").map((x) => x.trim()).filter(Boolean) : el.value; } return s; };
+    const reason = h("input", { placeholder: "دلیل تغییر (برای تاریخچه)" });
+    const src = (k) => (eff.source[k] === "system" ? "پیش‌فرض سیستم" : eff.source[k] === `group:${d.group.id}` ? "همین گروه" : "به ارث از " + (byId.get(Number(eff.source[k].split(":")[1]))?.name || eff.source[k]));
+    out.push(h("div", { class: "card" }, h("h2", {}, `تنظیمات «${eff.path.join(" / ")}» (نسخه ${d.group.version})`), eff.enabled ? null : h("p", { class: "warn" }, "این گروه یا یکی از والدهایش غیرفعال است؛ سیگنالی دریافت نمی‌کند."),
+      table([{ t: "تنظیم", f: (r) => r[1].fa }, { t: "مقدار", f: (r) => r[2] }, { t: "ارث‌بری", f: (r) => r[3] }, { t: "منبع مقدار فعلی", f: (r) => src(r[0]) }], rows),
+      h("div", { class: "row" }, reason, h("button", { onclick: async () => { try { await post("groups/" + d.group.id, { settings: read(), reason: reason.value, expected_version: d.group.version }); toast("ذخیره شد"); route(); } catch (e) { toast(e.message, true); } } }, "💾 ذخیره"),
+        h("button", { class: "ghost", onclick: async () => { try { await post("groups/" + d.group.id, { enabled: !d.group.enabled, expected_version: d.group.version }); route(); } catch (e) { toast(e.message, true); } } }, d.group.enabled ? "⏸ غیرفعال‌سازی" : "▶️ فعال‌سازی"),
+        h("button", { class: "ghost", onclick: async () => { const np = prompt("شناسه والد جدید (خالی = گروه اصلی):", d.group.parent_id ?? ""); if (np === null) return; try { await post(`groups/${d.group.id}/move`, { parent_id: np || null }); toast("منتقل شد"); route(); } catch (e) { toast(e.message, true); } } }, "↪️ انتقال"),
+        h("button", { class: "danger", onclick: async () => { if (!confirm("گروه حذف شود؟ (حذف نرم؛ تاریخچه حفظ می‌شود)")) return; try { await api("groups/" + d.group.id, { method: "DELETE" }); toast("حذف شد"); location.hash = "#groups"; } catch (e) { toast(e.message, true); } } }, "🗑 حذف"))));
+    const uidIn = h("input", { class: "ltr", placeholder: "Telegram user id" });
+    out.push(h("div", { class: "card" }, h("h2", {}, `اعضا (${d.members.length})`), h("div", { class: "row" }, uidIn, h("button", { onclick: async () => { try { await post("groups/members", { telegram_user_id: uidIn.value, group_id: d.group.id }); toast("عضو اضافه/منتقل شد"); route(); } catch (e) { toast(e.message, true); } } }, "➕ افزودن / انتقال به این گروه")),
+      table([{ t: "کاربر", f: (m) => `${m.telegram_user_id} ${m.username ? "@" + m.username : ""}` }, { t: "وضعیت", f: (m) => m.status || "-" }, { t: "افزوده در", f: (m) => iso(m.added_at) }, { t: "", f: (m) => h("button", { class: "ghost", onclick: async () => { try { await post("groups/members", { telegram_user_id: m.telegram_user_id, group_id: null }); route(); } catch (e) { toast(e.message, true); } } }, "حذف از گروه") }], d.members)));
+    const ruid = h("input", { class: "ltr", placeholder: "Telegram user id" }), rsel = h("select", {}, ["GROUP_MANAGER", "SUBGROUP_MANAGER"].map((r) => h("option", { value: r }, ROLE_FA[r])));
+    out.push(h("div", { class: "card" }, h("h2", {}, "مدیر این گروه"), h("div", { class: "row" }, ruid, rsel, h("button", { onclick: async () => { try { await post("roles", { telegram_user_id: ruid.value, role: rsel.value, group_id: d.group.id }); toast("نقش داده شد"); } catch (e) { toast(e.message, true); } } }, "تعیین نقش"), h("button", { class: "ghost", onclick: async () => { try { await post("roles", { telegram_user_id: ruid.value, role: rsel.value, group_id: d.group.id, revoke: true }); toast("نقش گرفته شد"); } catch (e) { toast(e.message, true); } } }, "لغو نقش"))));
+    out.push(h("h2", {}, "تاریخچه نسخه‌ها"), table([{ t: "نسخه", f: (x) => x.version }, { t: "تنظیمات", f: (x) => h("code", { class: "ltr" }, JSON.stringify(x.settings)) }, { t: "توسط", f: (x) => x.actor }, { t: "دلیل", f: (x) => x.reason }, { t: "زمان", f: (x) => iso(x.created_at) }], d.history));
+  }
+  if (["SUPER_ADMIN", "ADMIN"].includes(ROLE)) {
+    const r = await api("roles");
+    const u = h("input", { class: "ltr", placeholder: "Telegram user id" }), s = h("select", {}, ["ADMIN", "ANALYST", "VIEWER"].map((x) => h("option", { value: x }, ROLE_FA[x])));
+    out.push(h("div", { class: "card" }, h("h2", {}, "نقش‌ها"), h("p", { class: "muted" }, `مدیران ارشد از ADMIN_TELEGRAM_IDS: ${r.env_super_admins.join(", ") || "-"}`), h("div", { class: "row" }, u, s, h("button", { onclick: async () => { try { await post("roles", { telegram_user_id: u.value, role: s.value }); toast("ثبت شد"); route(); } catch (e) { toast(e.message, true); } } }, "اعطای نقش")),
+      table([{ t: "کاربر", f: (x) => x.telegram_user_id }, { t: "نقش", f: (x) => ROLE_FA[x.role] || x.role }, { t: "گروه", f: (x) => x.group_name || "-" }, { t: "توسط", f: (x) => x.granted_by }, { t: "", f: (x) => h("button", { class: "ghost", onclick: async () => { try { await post("roles", { telegram_user_id: x.telegram_user_id, role: x.role, group_id: x.group_id, revoke: true }); route(); } catch (e) { toast(e.message, true); } } }, "لغو") }], r.roles)));
+  }
+  return out;
+};
+
+pages.versions = async () => {
+  const v = await api("versions");
+  const label = h("input", { placeholder: "نام نسخه، مثلاً baseline-dec" }), note = h("input", { placeholder: "یادداشت" });
+  const a = h("select", {}, h("option", { value: "defaults" }, "پیش‌فرض"), h("option", { value: "live" }, "تنظیمات فعلی"), v.versions.map((x) => h("option", { value: x.id }, `v${x.id} ${x.label}`)));
+  const b = a.cloneNode(true); b.value = "live";
+  const diffBox = h("div");
+  const out = [title("نسخه‌های تنظیمات و Shadow", "Config Versions & Shadow"),
+    h("p", { class: "muted" }, "هر بازگردانی ابتدا یک نسخه پشتیبان خودکار از وضعیت فعلی می‌سازد و سپس همه تغییرات را یکجا (اتمیک) اعمال می‌کند. نسخه Shadow روی همان کندل‌ها اجرا می‌شود ولی هیچ سیگنالی صادر یا ارسال نمی‌کند؛ پیش از تأیید باید با ابزار walk-forward / OOS سنجیده شود."),
+    h("div", { class: "card" }, h("h2", {}, "ذخیره نسخه از تنظیمات فعلی"), h("div", { class: "row" }, label, note, h("button", { onclick: async () => { try { await post("versions", { label: label.value, note: note.value }); toast("ذخیره شد"); route(); } catch (e) { toast(e.message, true); } } }, "💾 ذخیره نسخه"))),
+    h("div", { class: "card" }, h("h2", {}, "مقایسه"), h("div", { class: "row" }, a, " ↔ ", b, h("button", { onclick: async () => { try { const d = await api(`versions/compare?a=${a.value}&b=${b.value}`); diffBox.replaceChildren(table([{ t: "مسیر", f: (x) => h("code", { class: "ltr" }, x.path) }, { t: "از", f: (x) => h("code", { class: "ltr" }, JSON.stringify(x.from)) }, { t: "به", f: (x) => h("code", { class: "ltr" }, JSON.stringify(x.to)) }], d.diff)); } catch (e) { toast(e.message, true); } } }, "مقایسه")), diffBox),
+    h("div", { class: "card" }, h("h2", {}, "عملیات گروهی فیلترها"), h("div", { class: "row" },
+      h("button", { onclick: async () => { if (!confirm("همه فیلترها فعال شوند؟ (نسخه پشتیبان خودکار ساخته می‌شود)")) return; try { const r = await post("filters/bulk", { enabled: true }); toast(`${r.changed} تغییر؛ پشتیبان v${r.rollback_version}`); route(); } catch (e) { toast(e.message, true); } } }, "✅ فعال‌سازی همه فیلترها"),
+      h("button", { class: "ghost", onclick: async () => { const ids = prompt("شناسه فیلترهایی که غیرفعال شوند (با کاما):", ""); if (!ids) return; try { const r = await post("filters/bulk", { enabled: false, ids: ids.split(",").map((x) => x.trim()).filter(Boolean) }); toast(`${r.changed} تغییر؛ پشتیبان v${r.rollback_version}`); route(); } catch (e) { toast(e.message, true); } } }, "⏸ غیرفعال‌سازی فیلترهای انتخابی"),
+      h("button", { class: "danger", onclick: async () => { if (!confirm("بازگشت به تنظیمات پیش‌فرض؟ (پشتیبان خودکار ساخته می‌شود)")) return; try { const r = await post("versions/defaults/restore", {}); toast(`${r.changed} تغییر؛ پشتیبان v${r.rollback_version}`); route(); } catch (e) { toast(e.message, true); } } }, "♻️ بازگشت به پیش‌فرض")),
+      h("p", { class: "muted" }, "کنترل‌های کیفیت داده (کندل ناقص، شکاف، تأخیر، حداقل تعداد کندل) فیلتر قابل خاموش‌کردن نیستند؛ خاموش کردن فیلترها هرگز اجازه صدور سیگنال با داده خراب نمی‌دهد.")),
+    v.shadow ? h("div", { class: "card" }, h("h2", {}, `Shadow فعال: v${v.shadow.id}`), h("div", { class: "grid" }, kpi("ارزیابی‌ها", v.shadow.report.evaluations), kpi("توافق با تنظیمات فعلی", v.shadow.report.agreement === null ? "-" : pct(v.shadow.report.agreement)), kpi("سیگنال فرضی Shadow", v.shadow.report.shadow_trades), kpi("سیگنال واقعی", v.shadow.report.live_trades)), h("p", { class: "muted" }, v.shadow.report.note), h("button", { class: "ghost", onclick: async () => { try { await post("versions/shadow", { id: null }); route(); } catch (e) { toast(e.message, true); } } }, "توقف Shadow")) : null,
+    h("h2", {}, "نسخه‌ها"), table([{ t: "#", f: (x) => "v" + x.id }, { t: "نام", f: (x) => x.label }, { t: "منبع", f: (x) => x.source }, { t: "وضعیت", f: (x) => x.status }, { t: "توسط", f: (x) => x.created_by || x.actor || "-" }, { t: "زمان", f: (x) => iso(x.created_at) },
+      { t: "", f: (x) => h("span", {}, h("button", { class: "ghost", onclick: async () => { if (!confirm(`بازگردانی v${x.id}؟`)) return; try { const r = await post(`versions/${x.id}/restore`, {}); toast(`${r.changed} تغییر؛ پشتیبان v${r.rollback_version}`); route(); } catch (e) { toast(e.message, true); } } }, "بازگردانی"), " ", h("button", { class: "ghost", onclick: async () => { try { await post("versions/shadow", { id: x.id }); toast("Shadow فعال شد"); route(); } catch (e) { toast(e.message, true); } } }, "Shadow")) }], v.versions)];
+  return out;
+};
+
+async function signalAdminBox(s) {
+  if (!["SUPER_ADMIN", "ADMIN"].includes(ROLE) || !["ACTIVE", "TP1_OPEN"].includes(s.status) || s.admin_state) return s.admin_state ? h("p", { class: "warn" }, `وضعیت مدیریتی: ${s.admin_state} – ${s.admin_reason || ""} (${iso(s.admin_at)} توسط ${s.admin_by})`) : null;
+  const why = h("input", { placeholder: "دلیل (الزامی)" });
+  const act = (state) => async () => { if (!confirm(`سیگنال ${state === "CANCELLED" ? "لغو" : "نامعتبر"} شود؟ نتیجه واقعی آن همچنان برای آمار اندازه‌گیری می‌شود.`)) return; try { await post(`signals/${encodeURIComponent(s.id)}/state`, { state, reason: why.value }); toast("ثبت شد"); route(); } catch (e) { toast(e.message, true); } };
+  return h("div", { class: "card" }, h("h2", {}, "مدیریت سیگنال"), h("div", { class: "row" }, why, h("button", { class: "ghost", onclick: act("CANCELLED") }, "لغو سیگنال"), h("button", { class: "danger", onclick: act("INVALIDATED") }, "نامعتبر")));
+}
+async function signalEventsBox(id) {
+  const e = await api(`signals/${encodeURIComponent(id)}/events`);
+  return [h("h2", {}, "رویدادهای چرخه عمر"), table([{ t: "رویداد", f: (x) => x.event }, { t: "شناسه رویداد", f: (x) => h("code", { class: "ltr" }, x.event_uid || x.id) }, { t: "قیمت", num: 1, f: (x) => price(x.price) }, { t: "دلیل", f: (x) => x.reason || "-" }, { t: "عامل", f: (x) => x.actor || "-" }, { t: "زمان", f: (x) => iso(x.created_at) }], e.events)];
+}
+
 // ------------------------------------------------------------------ router
 async function route() {
   const [name, arg] = (location.hash.slice(1) || "dashboard").split("/");
@@ -259,8 +415,9 @@ async function route() {
 async function heartbeat() { try { const x = await api("health"); const el = document.getElementById("hb"); el.textContent = x.cron.healthy ? "🟢 cron سالم" : "🔴 cron متوقف/کند"; } catch { /* ignore */ } }
 (async () => {
   const nav = document.getElementById("nav");
-  for (const [id, fa, en] of SECTIONS) nav.append(h("a", { href: "#" + id, "data-p": id, title: en }, fa));
-  const s = await api("session"); CSRF = s.csrf;
+  const s = await api("session"); CSRF = s.csrf; ROLE = s.role || "VIEWER";
+  for (const [id, fa, en] of SECTIONS) if (canSee(id)) nav.append(h("a", { href: "#" + id, "data-p": id, title: en }, fa));
+  const rb = document.getElementById("role"); if (rb) rb.textContent = ROLE_FA[ROLE] || ROLE;
   document.getElementById("logout").addEventListener("click", async () => { await fetch("/dashboard/logout", { method: "POST", headers: { "x-csrf-token": CSRF } }); location.href = "/dashboard/login"; });
   window.addEventListener("hashchange", route); route(); heartbeat(); setInterval(heartbeat, 60000);
 })();

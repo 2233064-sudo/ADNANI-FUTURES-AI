@@ -36,7 +36,7 @@ export const GLOBAL_SCHEMA = {
   log_retention_days: { type: "int", default: 30, min: 7, max: 3650, help: "Delete system logs older than N days (cleanup)", group: "maintenance" },
   scan_log_retention_days: { type: "int", default: 60, min: 7, max: 3650, help: "Delete scan decisions older than N days (cleanup; the newest 500 are always kept)", group: "maintenance" },
   auto_cleanup: { type: "bool", default: false, help: "Run the selected cleanup actions automatically once a day at 03:00 UTC", group: "maintenance" },
-  auto_cleanup_actions: { type: "list", default: ["archive_expired", "purge_cache", "purge_logs"], help: "Actions for automatic cleanup", group: "maintenance" },
+  auto_cleanup_actions: { type: "list", default: ["archive_expired", "purge_cache"], help: "Actions for automatic cleanup (adding purge_logs is an explicit, audited opt-in to permanent log deletion)", group: "maintenance" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
 // Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
