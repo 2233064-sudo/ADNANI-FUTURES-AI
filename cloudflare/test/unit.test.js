@@ -87,7 +87,7 @@ test("portfolio query supplies real LONG and SHORT counts to the issuance gate",
   assert.equal(st.active_long, 2);
   assert.equal(st.active_short, 1);
   const s = { max_concurrent: 5, max_daily_loss_r: 3, max_drawdown_r: 10,
-    max_same_direction: 1, max_consecutive_losses: 0 };
+    max_same_direction: 2, max_consecutive_losses: 0 };
   assert.match(portfolioGate(st, s, { direction: "LONG" }), /same-direction exposure cap/);
   assert.equal(portfolioGate(st, s, { direction: "SHORT" }), null);
 });
