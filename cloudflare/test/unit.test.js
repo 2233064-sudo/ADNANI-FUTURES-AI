@@ -6,7 +6,8 @@ import { validateSetting, GLOBAL_SCHEMA } from "../src/settings.js";
 import { safeEqual } from "../src/auth.js";
 import { REGISTRY, validateParams, defaults } from "../src/filters.js";
 import { validateLevels, positionSize, RiskError } from "../src/risk.js";
-import { makeSignalId } from "../src/service.js";
+import { makeSignalId, activeSignals } from "../src/service.js";
+import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 
 test("python-compatible formatting (half-even rounding)", () => {
@@ -57,4 +58,39 @@ test("kline validation rejects malformed rows and gaps are detected", () => {
   assert.equal(parseKline([1, "x", 12, 9, 10, 5]), null);
   const c = [0, 1, 3].map((i) => parseKline([i * tfMs("1h"), 10, 12, 9, 11, 5]));
   assert.equal(findGaps(c, "1h").length, 1);
+});
+
+
+test("signal archive is soft, idempotent and audit logged", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      const stmt = {
+        sql, args: [],
+        bind(...args) { this.args = args; return this; },
+        async run() {
+          calls.push({ sql: this.sql, args: this.args });
+          return { meta: { changes: this.sql.includes("af_signal_archive") ? 3 : 1 } };
+        }
+      };
+      return stmt;
+    }
+  };
+  const n = await archiveAllSignals(db, "1729032800");
+  assert.equal(n, 3);
+  assert.match(calls[0].sql, /INSERT OR IGNORE INTO af_signal_archive/);
+  assert.doesNotMatch(calls[0].sql, /DELETE\s+FROM\s+af_signals/i);
+  assert.equal(calls[1].args[0], "signal_archive");
+});
+
+test("archived signals are excluded from active tracking", async () => {
+  let sql = "";
+  const db = {
+    prepare(q) {
+      sql = q;
+      return { bind() { return this; }, async all() { return { results: [] }; } };
+    }
+  };
+  await activeSignals(db);
+  assert.match(sql, /af_signal_archive/);
 });

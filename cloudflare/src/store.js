@@ -82,6 +82,25 @@ export async function resetAll(db, actor) {
   for (const [k, s] of Object.entries(GLOBAL_SCHEMA)) if (JSON.stringify(cur[k]) !== JSON.stringify(s.default)) await setSetting(db, k, s.default, actor);
 }
 
+/**
+ * Hide every signal from Telegram lists without deleting immutable records or
+ * changing forward-performance history. Returns the number newly archived.
+ */
+export async function archiveAllSignals(db, actor) {
+  const result = await db.prepare(
+    "INSERT OR IGNORE INTO af_signal_archive(signal_id,archived_by) " +
+    "SELECT s.id,? FROM af_signals s WHERE NOT EXISTS " +
+    "(SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)"
+  ).bind(String(actor)).run();
+  const count = Number(result.meta && result.meta.changes || 0);
+  if (count) {
+    await db.prepare(
+      "INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES ('signal_archive','all',NULL,?,?)"
+    ).bind(JSON.stringify({ archived_count: count }), String(actor)).run();
+  }
+  return count;
+}
+
 export async function audit(db, limit = 50) {
   return (await db.prepare("SELECT * FROM af_settings_audit ORDER BY id DESC LIMIT ?").bind(limit).all()).results;
 }
