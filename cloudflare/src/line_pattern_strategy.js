@@ -66,7 +66,6 @@ export function validateLinePatternConfig(input = {}) {
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
   if (c.backtestDecisionsPerTick > 5) throw new Error("backtestDecisionsPerTick cannot exceed 5");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
-  if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
   for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
