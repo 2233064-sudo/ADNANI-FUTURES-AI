@@ -1,4 +1,4 @@
-import { KuCoin, tfMs, findGaps } from "./kucoin.js";
+import { KuCoin, tfMs, findGaps, KLINE_PAGE } from "./kucoin.js";
 import * as store from "./store.js";
 import { lastClosedBar } from "./service.js";
 import { patternWalkForwardStep } from "./line_pattern_backtest.js";
@@ -44,7 +44,21 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
     // ticks resume the CPU-bounded simulation without repeatedly hitting KuCoin.
     let dataset = await store.kvGet(db, datasetKey(symbol), null);
     if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
-      const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / 200) + 2 });
+      // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
+      // A backtest download is deferred (not failed) when this invocation has too
+      // little KuCoin request budget left. The persisted job resumes on the next tick.
+      const estimatedRequests = Math.ceil(config.backtestBars / KLINE_PAGE) + 3; // pages + funding + safety margin
+      const usedRequests = Number(kc.calls || 0);
+      const requestBudget = 35;
+      if (usedRequests + estimatedRequests > requestBudget) {
+        return {
+          active: true, completed: false, deferred: true,
+          reason: "request budget reserved for live scanner and scheduled tasks",
+          used_requests: usedRequests, estimated_requests: estimatedRequests,
+          request_budget: requestBudget, index: job.index, total: job.symbols.length, job,
+        };
+      }
+      const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / KLINE_PAGE) + 2 });
       if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
       const exact = candles.slice(-config.backtestBars);
       if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
