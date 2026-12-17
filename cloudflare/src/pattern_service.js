@@ -145,10 +145,20 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   if (best) {
     const p = best.analysis.signal;
     try {
-      const [contract, funding] = await Promise.all([
+      const [contract, funding, ticker] = await Promise.all([
         kc.contract(best.symbol),
         kc.fundingCurrent(best.symbol).catch(() => null),
+        kc.ticker(best.symbol),
       ]);
+      const livePrice = Number(ticker?.price);
+      if (!Number.isFinite(livePrice) || livePrice <= 0) throw new Error("live price unavailable; refusing to publish a stale setup");
+      const crossedBeforeEntry = p.direction === "LONG"
+        ? livePrice <= p.stopLoss || livePrice >= p.takeProfit
+        : livePrice >= p.stopLoss || livePrice <= p.takeProfit;
+      if (crossedBeforeEntry) {
+        issueMessage = `cancelled before entry: live price ${livePrice} crossed SL/TP levels`;
+        await store.log(db, "INFO", "pattern-entry", `${best.symbol}: ${issueMessage}`);
+      } else {
       const fundingRate = funding && Number.isFinite(Number(funding.value)) ? Number(funding.value) : 0;
       const riskPerUnit = Math.abs(p.entry - p.stopLoss);
       const d = {
@@ -178,6 +188,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
         });
         issued = { signal, pattern: meta, chartUrl };
         await notify("pattern_signal", issued);
+      }
       }
     } catch (e) {
       issueMessage = e.message;
