@@ -32,7 +32,7 @@ Keep both Telegram secrets absent on the isolated Worker until a separate test b
 - The isolated D1 currently contains no `pattern:*` state keys; the new strategy has not yet been activated or written to this database.
 - The isolated Worker is still on its previous deployed version. The current PR head has not been deployed.
 - The active Worker, its primary D1, Telegram secrets and webhook have not been changed.
-- GitHub Actions still fails before any step starts (`runner_id=0`, empty runner name, no steps). The source test suites have not been executed for this PR.
-- Cloudflare Workers Builds reports that the account has not reached its build-minute limit, but the isolated Worker has no Workers Builds configuration and the account has no build tokens. This is not currently an available alternate deployment path.
-- The PR is still a draft and is not merged. The feature branch is 124 commits ahead of and 4 commits behind `main`; it must be reconciled before a main-branch release.
+- GitHub Actions still fails before any step starts (`runner_id=0`, empty runner name, no steps). A retry on `ubuntu-22.04` failed identically; CI was restored to `ubuntu-24.04`. The source test suites have not been executed for this PR.
+- Cloudflare Workers Builds has remaining build minutes, but the isolated Worker has no Builds configuration and the account has no build tokens. Cloudflare's current API documentation requires a one-time GitHub App authorization and a user-owned Cloudflare API token with Workers Builds Configuration: Edit plus Workers Scripts: Read. The connected Cloudflare API integration does not provide that user-owned token, so I cannot complete this authorization/configuration from the current connection.
+- The PR is still a draft and is not merged. The feature branch is now 137 commits ahead of and 0 commits behind `main`; the current main history is included.
 - This system is research/Paper-only. No exchange orders may be placed.
