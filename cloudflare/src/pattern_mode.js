@@ -88,6 +88,8 @@ export async function patternStatusText(db) {
     `تعداد تطبیق: ${c.matchCount} | حداقل تطبیق: ${c.minMatches}`,
     `پیوت: ${c.pivotLeft}/${c.pivotRight} | محدوده خطوط: ${c.lineLookback} | تلرانس: ${c.toleranceAtr} ATR`,
     `حداقل RR خالص: ${c.minNetRR} | حداقل امتیاز: ${c.minScore}`,
+    `ابطال: ${c.invalidationBars} کندل | همبستگی کمتر از ${c.invalidationCorrelation}`,
+    `وزن امتیاز: شباهت ${c.scoreWeightSimilarity} | غلبه ${c.scoreWeightDominance} | برخورد ${c.scoreWeightTouches} | RR ${c.scoreWeightRR}`,
     `بک‌تست: ${c.backtestBars} کندل | ${c.backtestFolds} فولد | هر ${c.backtestStepBars} کندل`,
     "حالت اجرا: Paper / فقط سیگنال پژوهشی؛ ارسال سفارش واقعی غیرفعال است.",
     "تغییر پارامتر: /pattern set timeframe 1m یا /pattern set minSimilarity 0.85",
