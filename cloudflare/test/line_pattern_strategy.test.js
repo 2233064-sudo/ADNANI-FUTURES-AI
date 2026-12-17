@@ -64,9 +64,9 @@ test("strategy ignores forming candles and requires configured closed history", 
 });
 
 test("path correlation rejects incomplete realised path and scores aligned paths", () => {
-  const scenario = { path: Array.from({ length: 201 }, (_, i) => Math.exp(i * 0.001)) };
+  const scenario = { path: Array.from({ length: 201 }, (_, i) => Math.exp(i * 0.001 + Math.sin(i * 0.3) * 0.0002)) };
   assert.equal(patternPathCorrelation(scenario, candles(5), 10), null);
-  const actual = Array.from({ length: 11 }, (_, i) => ({ close: 100 * Math.exp(i * 0.001) }));
+  const actual = Array.from({ length: 11 }, (_, i) => ({ close: 100 * scenario.path[i] }));
   assert.ok(patternPathCorrelation(scenario, actual, 10) > 0.99);
 });
 
