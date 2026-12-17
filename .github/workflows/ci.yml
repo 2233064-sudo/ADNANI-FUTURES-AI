@@ -18,6 +18,9 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: cloudflare
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,12 +31,12 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - run: pip install -r requirements-dev.txt
+        working-directory: .
       - run: python -m pytest -q
+        working-directory: .
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm --prefix cloudflare install --package-lock=false --ignore-scripts
-      - run: npm --prefix cloudflare test
-        working-directory: .
-      - run: node cloudflare/build.mjs
-      - run: for f in cloudflare/dist/*.js cloudflare/dist/legacy/*.mjs cloudflare/web/*.js; do node --check "$f"; done
+      - run: npm test
+      - run: node build.mjs
+      - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
