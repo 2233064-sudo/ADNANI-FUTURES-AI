@@ -101,6 +101,7 @@ test("default configuration requires all 20 requested non-overlapping matches", 
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.matchCount, 20);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 20);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.80);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.backtestDecisionsPerTick, 3);
 });
 
 test("configuration validation prevents impossible or unsafe ranges", () => {
