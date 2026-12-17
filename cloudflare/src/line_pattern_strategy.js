@@ -46,6 +46,7 @@ export function validateLinePatternConfig(input = {}) {
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
+  if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
