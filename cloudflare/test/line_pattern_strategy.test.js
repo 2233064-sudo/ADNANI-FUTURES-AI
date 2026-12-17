@@ -27,7 +27,7 @@ test("confirmed pivots exclude the unconfirmed right edge", () => {
   const cs = [
     { high: 1, low: 0 }, { high: 2, low: -1 }, { high: 8, low: -2 },
     { high: 3, low: -1 }, { high: 2, low: 0 }, { high: 9, low: -3 },
-    { high: 2, low: -1 }, { high: 1, low: 0 },
+    { high: 2, low: -1 },
   ];
   const p = confirmedPivots(cs, 2, 2);
   assert.ok(p.highs.some((x) => x.idx === 2));
