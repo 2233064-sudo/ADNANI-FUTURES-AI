@@ -11,7 +11,7 @@ const datasetKey = (symbol) => `pattern:backtest:data:${symbol}`;
 const REQUEST_BUDGET = 38;
 function estimateDatasetRequests(config) {
   const klinePages = Math.ceil(config.backtestBars / KLINE_PAGE) + 2;
-  const fundingDays = (config.backtestBars - 1) * tfMs(config.timeframe) / 86400000;
+  const fundingDays = config.backtestBars * tfMs(config.timeframe) / 86400000;
   const fundingChunks = Math.max(1, Math.ceil(fundingDays / 30));
   return { klinePages, fundingChunks, total: klinePages + fundingChunks };
 }
