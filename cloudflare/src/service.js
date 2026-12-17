@@ -289,8 +289,13 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       catch (e) { await log(db, "WARN", "track", `${key}: ${e.message}`); }
       if (seen.size >= 2) break;
     }
-    // 3) evaluate pairs whose bar closed since their last evaluation (oldest first)
-    if (!s.paused) {
+    // 3) Strategy mode is isolated from the legacy filter engine. Risk/lifecycle gates stay in issue().
+    const patternModeModule = await import("./pattern_mode.js");
+    if ((await patternModeModule.patternMode(db)).active) {
+      const patternService = await import("./pattern_service.js");
+      out.pattern = await patternService.tickPattern(env, { kc, now, notify });
+    } else if (!s.paused) {
+      // 4) evaluate pairs whose bar closed since their last evaluation (oldest first)
       const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
       const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
         // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
@@ -324,6 +329,12 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
   try {
+  const patternModeModule = await import("./pattern_mode.js");
+  if ((await patternModeModule.patternMode(db)).active) {
+    const patternService = await import("./pattern_service.js");
+    const result = await patternService.tickPattern(env, { kc, now, notify });
+    return [{ symbol: "ALL", timeframe: (await patternModeModule.patternConfig(db)).timeframe, pattern: result, signal: result.issued ? { id: result.issued } : null }];
+  }
   const loader = new DataLoader(kc, db, snap.settings, now);
   const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
