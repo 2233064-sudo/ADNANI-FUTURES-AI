@@ -1,0 +1,174 @@
+import { KuCoin, tfMs, findGaps } from "./kucoin.js";
+import * as store from "./store.js";
+import { activeSignals, issue, lastClosedBar } from "./service.js";
+import { patternConfig, patternMode } from "./pattern_mode.js";
+import { analyzeLinePattern, patternPathCorrelation, patternChartUrl } from "./line_pattern_strategy.js";
+
+const cacheKey = (symbol) => `pattern:candles:${symbol}`;
+const signalKey = (id) => `pattern:signal:${id}`;
+const closedOnly = (rows, tf, now) => rows.filter((x) => x.ts + tfMs(tf) <= now);
+
+async function bootstrapSymbol(db, kc, symbol, config, now) {
+  const tf = config.timeframe, step = tfMs(tf), end = lastClosedBar(tf, now);
+  const start = end - (config.historyBars - 1) * step;
+  const rows = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.historyBars / 200) + 2 });
+  const candles = closedOnly(rows, tf, now);
+  if (candles.length < config.historyBars) {
+    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap ${candles.length}/${config.historyBars} closed candles`);
+    return null;
+  }
+  const exact = candles.slice(-config.historyBars);
+  if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) {
+    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap rejected (latest bar missing or gap)`);
+    return null;
+  }
+  const row = { symbol, timeframe: tf, candles: exact, updated_at: now, complete: true };
+  await store.kvSet(db, cacheKey(symbol), row);
+  return row;
+}
+
+async function updateSymbol(db, kc, symbol, config, now, cached) {
+  if (!cached || !Array.isArray(cached.candles) || cached.candles.length < config.historyBars) return bootstrapSymbol(db, kc, symbol, config, now);
+  const tf = config.timeframe, step = tfMs(tf), end = lastClosedBar(tf, now);
+  const last = cached.candles[cached.candles.length - 1];
+  if (last.ts === end) return cached;
+  if (last.ts > end) {
+    const trimmed = { ...cached, candles: cached.candles.filter((x) => x.ts <= end) };
+    return updateSymbol(db, kc, symbol, config, now, trimmed);
+  }
+  if (end - last.ts > step * 180) return bootstrapSymbol(db, kc, symbol, config, now);
+  const added = closedOnly(await kc.klines(symbol, tf, last.ts + step, end, { nowMs: now, maxPages: 3 }), tf, now);
+  if (!added.length || added[added.length - 1].ts !== end) return null;
+  const merged = [...cached.candles, ...added].sort((a, b) => a.ts - b.ts);
+  const dedup = [...new Map(merged.map((x) => [x.ts, x])).values()].slice(-config.historyBars);
+  if (findGaps(dedup, tf).length) {
+    await store.log(db, "WARN", "pattern-data", `${symbol}: update rejected because of candle gap`);
+    return null;
+  }
+  const row = { symbol, timeframe: tf, candles: dedup, updated_at: now, complete: true };
+  await store.kvSet(db, cacheKey(symbol), row);
+  return row;
+}
+
+async function monitorPatternPaths(db, symbols, config, notify) {
+  const open = await activeSignals(db, null, config.timeframe, { tracking: true });
+  for (const signal of open) {
+    const meta = await store.kvGet(db, signalKey(signal.id), null);
+    if (!meta || meta.path_checked || !symbols[signal.symbol]) continue;
+    const cs = symbols[signal.symbol].candles;
+    const idx = cs.findIndex((x) => x.ts === signal.bar_time);
+    if (idx < 0 || idx + 10 >= cs.length) continue;
+    const actual = cs.slice(idx, idx + 11);
+    const corr = patternPathCorrelation(meta.scenario, actual, 10);
+    if (corr === null) continue;
+    meta.path_checked = true;
+    meta.path_correlation = corr;
+    meta.path_invalidated = corr < 0.3;
+    meta.path_checked_at = Date.now();
+    await store.kvSet(db, signalKey(signal.id), meta);
+    if (corr < 0.3) {
+      await notify("pattern_invalid", { signal, correlation: corr, checked_bars: 10 });
+    }
+  }
+}
+
+/**
+ * Called under the shared scan lease. One missing symbol is bootstrapped per minute (15-ish
+ * KuCoin pages for 3000 one-minute candles); once warm, each symbol needs only its newest page.
+ */
+export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {} } = {}) {
+  const db = env.DB, snap = await store.snapshot(db), config = await patternConfig(db);
+  const mode = await patternMode(db);
+  if (!mode.active) return { inactive: true };
+  const symbols = snap.settings.symbols;
+  const caches = {};
+  const missing = [];
+  for (const symbol of symbols) {
+    const row = await store.kvGet(db, cacheKey(symbol), null);
+    if (!row || row.timeframe !== config.timeframe || !Array.isArray(row.candles) || row.candles.length < config.historyBars) missing.push(symbol);
+    else caches[symbol] = row;
+  }
+
+  // Keep the first bootstrap request bounded. The other symbols continue to be scanned from their warm cache.
+  if (missing.length) {
+    const symbol = missing[0];
+    try { caches[symbol] = await bootstrapSymbol(db, kc, symbol, config, now); }
+    catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${symbol}: ${e.message}`); }
+  }
+
+  // Refresh every warm symbol from the last stored closed candle to the latest closed candle.
+  for (const symbol of symbols) {
+    if (missing[0] === symbol) continue;
+    if (!caches[symbol]) continue;
+    try {
+      const row = await updateSymbol(db, kc, symbol, config, now, caches[symbol]);
+      if (row) caches[symbol] = row;
+    } catch (e) { await store.log(db, "WARN", "pattern-update", `${symbol}: ${e.message}`); }
+  }
+
+  await monitorPatternPaths(db, caches, config, notify);
+  const candidates = [];
+  if (!snap.settings.paused) {
+    for (const symbol of symbols) {
+      const row = caches[symbol];
+      if (!row || row.candles.length < config.historyBars) continue;
+      const end = lastClosedBar(config.timeframe, now);
+      if (row.candles[row.candles.length - 1].ts !== end || findGaps(row.candles, config.timeframe).length) continue;
+      const analysis = analyzeLinePattern(row.candles, config, now);
+      if (!analysis.signal) continue;
+      candidates.push({ symbol, analysis, candles: row.candles });
+    }
+  }
+  candidates.sort((a, b) => b.analysis.signal.score - a.analysis.signal.score || a.symbol.localeCompare(b.symbol));
+  const best = candidates[0] || null;
+  let issued = null, issueMessage = "no candidate met all conditions";
+  if (best) {
+    const p = best.analysis.signal;
+    try {
+      const [contract, funding] = await Promise.all([
+        kc.contract(best.symbol),
+        kc.fundingCurrent(best.symbol).catch(() => null),
+      ]);
+      const fundingRate = funding && Number.isFinite(Number(funding.value)) ? Number(funding.value) : 0;
+      const riskPerUnit = Math.abs(p.entry - p.stopLoss);
+      const d = {
+        decision: p.direction, symbol: best.symbol, timeframe: config.timeframe, bar_time: p.barTime,
+        setup_score: p.score, quality: p.score >= 85 ? "A" : p.score >= 75 ? "B" : "C",
+        results: [], reasons: [
+          `Line + Bars Pattern setup ${p.setup}`,
+          `Similarity ${p.similarity.toFixed(3)}; dominance ${(p.dominance * 100).toFixed(1)}%`,
+          `Line touches ${p.lineTouches}; net RR ${p.netRR.toFixed(2)}`,
+        ],
+        levels: { entry: p.entry, stop_loss: p.stopLoss, tp1: p.takeProfit, tp2: p.takeProfit, risk_per_unit: riskPerUnit, sl_atr: riskPerUnit / best.analysis.lines.atr },
+        net_rr: p.netRR,
+      };
+      const [signal, msg] = await issue(db, d, snap.settings, contract, fundingRate);
+      issueMessage = msg;
+      if (signal) {
+        const meta = {
+          strategy: "line_pattern", setup: p.setup, direction: p.direction, similarity: p.similarity,
+          dominance: p.dominance, match_count: p.matchCount, line_touches: p.lineTouches,
+          score_parts: p.scoreParts, net_rr: p.netRR, scenario: p.scenario,
+          bullish_scenario: best.analysis.patterns.bullish, bearish_scenario: best.analysis.patterns.bearish,
+          path_checked: false, path_invalidated: false,
+        };
+        await store.kvSet(db, signalKey(signal.id), meta);
+        const chartUrl = patternChartUrl(best.candles, best.analysis.lines, best.analysis.patterns, {
+          direction: p.direction, setup: p.setup, score: p.score, netRR: p.netRR, entry: p.entry,
+        });
+        issued = { signal, pattern: meta, chartUrl };
+        await notify("pattern_signal", issued);
+      }
+    } catch (e) {
+      issueMessage = e.message;
+      await store.log(db, "ERROR", "pattern-issue", `${best.symbol}: ${e.message}`);
+    }
+  }
+
+  return {
+    active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length,
+    scanned: Object.keys(caches).length, candidates: candidates.length,
+    best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
+    issued: issued ? issued.signal.id : null, issue: issueMessage, kucoinCalls: kc.calls,
+  };
+}
