@@ -8,76 +8,145 @@ import { tfMs } from "./kucoin.js";
 
 const configBacktestFolds = (cfg) => Number(cfg?.backtestFolds || 4);
 
-export function patternWalkForward(symbol, candles, funding = [], inputConfig = {}, {
-  folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3, decisionStepBars = inputConfig.backtestStepBars || 5, progress = null,
+function foldBounds(warmup, usable, folds, fold) {
+  return {
+    start: warmup + Math.floor(usable * (fold + 1) / (folds + 1)),
+    end: warmup + Math.floor(usable * (fold + 2) / (folds + 1)),
+  };
+}
+
+/**
+ * Advance a persisted walk-forward simulation by a bounded number of decisions.
+ * The Worker can call this on successive cron ticks so a large 5,000-bar scan
+ * never monopolizes one invocation's CPU budget.
+ */
+export function patternWalkForwardStep(symbol, candles, funding = [], inputConfig = {}, stateInput = null, {
+  folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3,
+  decisionStepBars = inputConfig.backtestStepBars || 5, maxDecisions = 3, progress = null,
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
   if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
+  if (!Number.isInteger(folds) || folds < 2 || folds > 10) throw new Error("folds must be between 2 and 10");
+  if (!Number.isInteger(maxDecisions) || maxDecisions < 1 || maxDecisions > 20) throw new Error("maxDecisions must be an integer from 1 to 20");
   if (!Array.isArray(candles) || candles.length < config.historyBars + folds * 20) {
     throw new Error(`not enough candles: need at least ${config.historyBars + folds * 20}`);
   }
-  if (!Number.isInteger(folds) || folds < 2 || folds > 10) throw new Error("folds must be between 2 and 10");
-  const step = tfMs(config.timeframe), warmup = config.historyBars;
-  const usable = candles.length - warmup;
-  const trades = [], foldReports = [];
-  let busyUntil = -1;
-  for (let fold = 0; fold < folds; fold++) {
-    // Expanding-window walk-forward: earlier bars form the history/training window;
-    // only the next chronological slice is scored as out-of-sample.
-    const testStart = warmup + Math.floor(usable * (fold + 1) / (folds + 1));
-    const testEnd = warmup + Math.floor(usable * (fold + 2) / (folds + 1));
-    const foldTrades = [];
-    for (let i = testStart; i < testEnd; i += decisionStepBars) {
-      if (i <= busyUntil) continue;
-      const history = candles.slice(i - warmup, i);
-      const signalAt = candles[i].ts;
-      const decision = analyzeLinePattern(history, config, signalAt);
-      if (!decision.signal) continue;
-      const p = decision.signal;
-      const future = candles.slice(i, Math.min(testEnd, i + config.projectionBars));
-      if (!future.length) continue;
-      // Model manual execution at the next bar open. If price has already crossed SL/TP
-      // before entry, the setup is skipped rather than counted as a trade.
-      const actualEntry = Number(future[0].open);
-      if (!Number.isFinite(actualEntry) || actualEntry <= 0) continue;
-      const crossedBeforeEntry = p.direction === "LONG"
-        ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
-        : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
-      if (crossedBeforeEntry) continue;
-      // Use only the latest funding rate known at decision time. Future funding rows
-      // are passed to the execution simulator, never leaked into the entry decision.
-      const knownFunding = [...funding].filter((x) => Number(x[0]) <= signalAt).sort((a, b) => a[0] - b[0]).at(-1);
-      const estimatedFundingRate = knownFunding ? Number(knownFunding[1]) : config.fundingRate;
-      const actualRR = calculateNetRR(p.direction, actualEntry, p.stopLoss, p.takeProfit,
-        { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
-      if (actualRR < config.minNetRR) continue;
-      const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
-        signalAt, future, config.projectionBars, {
-          fee: config.takerFee, slipBps: config.slippageBps, funding,
-          finalize: future.length >= config.projectionBars,
-        });
-      if (outcome.result_r === null) continue;
-      const trade = {
-        symbol, timeframe: config.timeframe, fold: fold + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
-        direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry, stop_loss: p.stopLoss, take_profit: p.takeProfit,
-        net_rr: actualRR, similarity: p.similarity, dominance: p.dominance, score: p.score,
-        status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
-        fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
-      };
-      trades.push(trade); foldTrades.push(trade);
-      busyUntil = i + outcome.bars_held + cooldownBars;
+
+  const step = tfMs(config.timeframe), warmup = config.historyBars, usable = candles.length - warmup;
+  const fingerprint = JSON.stringify({
+    symbol, timeframe: config.timeframe, folds, decisionStepBars, equity, riskPct, cooldownBars,
+    config, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
+  });
+  let state = stateInput ? {
+    ...stateInput,
+    trades: [...(stateInput.trades || [])],
+    foldReports: [...(stateInput.foldReports || [])],
+    foldTrades: [...(stateInput.foldTrades || [])],
+  } : {
+    fingerprint, symbol, foldIndex: 0,
+    nextIndex: foldBounds(warmup, usable, folds, 0).start,
+    busyUntil: -1, trades: [], foldReports: [], foldTrades: [],
+    decisionsProcessed: 0, totalDecisions: Array.from({ length: folds }, (_, f) => {
+      const x = foldBounds(warmup, usable, folds, f);
+      return Math.ceil(Math.max(0, x.end - x.start) / decisionStepBars);
+    }).reduce((a, x) => a + x, 0),
+    completed: false,
+  };
+  if (state.fingerprint !== fingerprint) throw new Error("backtest state does not match the current symbol, data or config");
+
+  let processed = 0;
+  while (state.foldIndex < folds && processed < maxDecisions) {
+    const bounds = foldBounds(warmup, usable, folds, state.foldIndex);
+    if (state.nextIndex >= bounds.end) {
+      state.foldReports.push({
+        fold: state.foldIndex + 1,
+        test_start: candles[bounds.start]?.ts || null,
+        test_end: candles[Math.max(bounds.start, bounds.end - 1)]?.ts || null,
+        test_bars: Math.max(0, bounds.end - bounds.start),
+        trades: state.foldTrades.length,
+        metrics: metrics(state.foldTrades, equity, riskPct),
+      });
+      if (progress) progress(state.foldIndex + 1, folds);
+      state.foldIndex++;
+      state.foldTrades = [];
+      if (state.foldIndex < folds) state.nextIndex = foldBounds(warmup, usable, folds, state.foldIndex).start;
+      continue;
     }
-    foldReports.push({ fold: fold + 1, test_start: candles[testStart]?.ts || null, test_end: candles[Math.max(testStart, testEnd - 1)]?.ts || null,
-      test_bars: Math.max(0, testEnd - testStart), trades: foldTrades.length,
-      metrics: metrics(foldTrades, equity, riskPct) });
-    if (progress) progress(fold + 1, folds);
+
+    const i = state.nextIndex;
+    state.nextIndex += decisionStepBars;
+    state.decisionsProcessed++;
+    processed++;
+    if (i <= state.busyUntil) continue;
+
+    const history = candles.slice(i - warmup, i);
+    const signalAt = candles[i].ts;
+    const decision = analyzeLinePattern(history, config, signalAt);
+    if (!decision.signal) continue;
+    const p = decision.signal;
+    const future = candles.slice(i, Math.min(bounds.end, i + config.projectionBars));
+    if (!future.length) continue;
+    const actualEntry = Number(future[0].open);
+    if (!Number.isFinite(actualEntry) || actualEntry <= 0) continue;
+    const crossedBeforeEntry = p.direction === "LONG"
+      ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
+      : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
+    if (crossedBeforeEntry) continue;
+
+    // Entry decisions use only funding known at signal time. Realised funding rows
+    // are supplied to the simulator solely for the subsequent trade outcome.
+    const knownFunding = [...funding].filter((x) => Number(x[0]) <= signalAt).sort((a, b) => a[0] - b[0]).at(-1);
+    const estimatedFundingRate = knownFunding ? Number(knownFunding[1]) : config.fundingRate;
+    const actualRR = calculateNetRR(p.direction, actualEntry, p.stopLoss, p.takeProfit,
+      { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
+    if (actualRR < config.minNetRR) continue;
+
+    const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
+      signalAt, future, config.projectionBars, {
+        fee: config.takerFee, slipBps: config.slippageBps, funding,
+        finalize: future.length >= config.projectionBars,
+      });
+    if (outcome.result_r === null) continue;
+
+    const trade = {
+      symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
+      direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
+      stop_loss: p.stopLoss, take_profit: p.takeProfit, net_rr: actualRR,
+      similarity: p.similarity, dominance: p.dominance, score: p.score,
+      status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
+      fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
+    };
+    state.trades.push(trade);
+    state.foldTrades.push(trade);
+    state.busyUntil = i + outcome.bars_held + cooldownBars;
   }
-  const summary = metrics(trades, equity, riskPct);
-  return { symbol, timeframe: config.timeframe, mode: "walk-forward-oos", candles: candles.length,
-    warmup_bars: warmup, folds: foldReports, trades, metrics: summary,
-    assumptions: { fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
-      funding_rows: funding.length, max_holding_bars: config.projectionBars, cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars,
-      no_lookahead: true, orders_sent: false } };
+
+  const completed = state.foldIndex >= folds;
+  state.completed = completed;
+  if (!completed) return { completed: false, processed, state };
+  const report = {
+    symbol, timeframe: config.timeframe, mode: "walk-forward-oos", candles: candles.length,
+    warmup_bars: warmup, folds: state.foldReports, trades: state.trades,
+    metrics: metrics(state.trades, equity, riskPct),
+    assumptions: {
+      fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
+      funding_rows: funding.length, max_holding_bars: config.projectionBars,
+      cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars,
+      no_lookahead: true, orders_sent: false,
+    },
+  };
+  return { completed: true, processed, state, report };
+}
+
+export function patternWalkForward(symbol, candles, funding = [], inputConfig = {}, options = {}) {
+  let state = null, result;
+  do {
+    result = patternWalkForwardStep(symbol, candles, funding, inputConfig, state, {
+      ...options, maxDecisions: 20,
+    });
+    state = result.state;
+  } while (!result.completed);
+  return result.report;
 }
 
 export function patternWalkForwardBatch(seriesBySymbol, config = {}, options = {}) {
