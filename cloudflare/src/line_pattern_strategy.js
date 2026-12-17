@@ -1,0 +1,335 @@
+// Independent "Lines + Bars Pattern" research strategy.
+// Uses closed OHLCV only. Historical match windows AND their continuations must end
+// before the current 60-bar query window. No exchange calls or order execution here.
+
+export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
+  timeframe: "1m",
+  historyBars: 3000,
+  patternBars: 60,
+  matchCount: 20,
+  minSimilarity: 0.80,
+  dominancePct: 0.60,
+  projectionBars: 200,
+  minMatches: 5,
+  pivotLeft: 5,
+  pivotRight: 5,
+  lineLookback: 300,
+  minTouches: 2,
+  toleranceAtr: 0.25,
+  breakAtr: 0.10,
+  stopBufferAtr: 0.10,
+  minNetRR: 2.5,
+  minScore: 70,
+  takerFee: 0.0006,
+  slippageBps: 3,
+  fundingRate: 0,
+});
+
+const finite = (x) => Number.isFinite(Number(x));
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const mean = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000, "2h": 7200000, "4h": 14400000, "8h": 28800000, "12h": 43200000, "1d": 86400000 }[tf] || 60000);
+
+export function validateLinePatternConfig(input = {}) {
+  const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches"];
+  for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
+  if (c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must cover pattern, continuation and line history");
+  if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
+  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps"]) {
+    if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
+  }
+  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100) throw new Error("percentage threshold out of range");
+  return c;
+}
+
+export function atr14(candles, period = 14) {
+  if (!Array.isArray(candles) || candles.length < period + 1) return null;
+  let sum = 0;
+  for (let i = candles.length - period; i < candles.length; i++) {
+    const p = candles[i - 1], c = candles[i];
+    sum += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+  }
+  const a = sum / period;
+  return a > 0 && finite(a) ? a : null;
+}
+
+export function confirmedPivots(candles, left = 5, right = 5) {
+  const highs = [], lows = [];
+  for (let i = left; i < candles.length - right; i++) {
+    const h = candles[i].high, l = candles[i].low;
+    let isHigh = true, isLow = true;
+    for (let j = i - left; j <= i + right; j++) {
+      if (j === i) continue;
+      if (candles[j].high >= h) isHigh = false;
+      if (candles[j].low <= l) isLow = false;
+      if (!isHigh && !isLow) break;
+    }
+    if (isHigh) highs.push({ idx: i, ts: candles[i].ts, price: h, kind: "H" });
+    if (isLow) lows.push({ idx: i, ts: candles[i].ts, price: l, kind: "L" });
+  }
+  return { highs, lows };
+}
+
+function clusterLevels(pivots, tolerance, kind, minTouches) {
+  const sorted = pivots.slice().sort((a, b) => a.price - b.price);
+  const groups = [];
+  for (const p of sorted) {
+    let g = groups.find((x) => Math.abs(p.price - x.mean) <= tolerance);
+    if (!g) { g = { values: [], mean: p.price, kind }; groups.push(g); }
+    g.values.push(p);
+    g.mean = mean(g.values.map((x) => x.price));
+  }
+  return groups.filter((g) => g.values.length >= minTouches).map((g) => ({
+    level: mean(g.values.map((x) => x.price)),
+    touches: g.values.length,
+    kind,
+    firstIdx: Math.min(...g.values.map((x) => x.idx)),
+    lastIdx: Math.max(...g.values.map((x) => x.idx)),
+  })).sort((a, b) => a.level - b.level);
+}
+
+function lineFromPair(a, b, touches, tolerance, kind) {
+  if (b.idx <= a.idx) return null;
+  const slope = (b.price - a.price) / (b.idx - a.idx);
+  if ((kind === "up" && slope <= 0) || (kind === "down" && slope >= 0)) return null;
+  const intercept = a.price - slope * a.idx;
+  const hits = touches.filter((p) => Math.abs(p.price - (slope * p.idx + intercept)) <= tolerance);
+  if (hits.length < 2) return null;
+  return { kind, slope, intercept, touches: hits.length, firstIdx: a.idx, lastIdx: b.idx, valueAt: (idx) => slope * idx + intercept };
+}
+
+function bestTrendline(pivots, kind, tolerance) {
+  let best = null;
+  for (let i = 0; i < pivots.length; i++) for (let j = i + 1; j < pivots.length; j++) {
+    const l = lineFromPair(pivots[i], pivots[j], pivots, tolerance, kind);
+    if (!l) continue;
+    if (!best || l.touches > best.touches || (l.touches === best.touches && l.lastIdx > best.lastIdx)) best = l;
+  }
+  return best;
+}
+
+export function buildPriceLines(candles, config = DEFAULT_LINE_PATTERN_CONFIG) {
+  const c = validateLinePatternConfig(config);
+  const a = atr14(candles, 14);
+  if (!a) return null;
+  const start = Math.max(0, candles.length - c.lineLookback);
+  const piv = confirmedPivots(candles, c.pivotLeft, c.pivotRight);
+  const highs = piv.highs.filter((p) => p.idx >= start);
+  const lows = piv.lows.filter((p) => p.idx >= start);
+  const tol = c.toleranceAtr * a;
+  const supports = clusterLevels(lows, tol, "support", c.minTouches);
+  const resistances = clusterLevels(highs, tol, "resistance", c.minTouches);
+  return {
+    atr: a,
+    tolerance: tol,
+    pivots: { highs, lows },
+    supports,
+    resistances,
+    risingLow: bestTrendline(lows, "up", tol),
+    fallingHigh: bestTrendline(highs, "down", tol),
+  };
+}
+
+export function zscore(values) {
+  if (!values.length || values.some((x) => !finite(x) || Number(x) <= 0)) return null;
+  const xs = values.map((x) => Math.log(Number(x))), m = mean(xs);
+  const variance = mean(xs.map((x) => (x - m) ** 2));
+  const sd = Math.sqrt(variance);
+  if (sd < 1e-12) return null;
+  return xs.map((x) => (x - m) / sd);
+}
+
+export function pearson(a, b) {
+  if (!a || !b || a.length !== b.length || a.length < 2) return null;
+  const ma = mean(a), mb = mean(b);
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; num += x * y; da += x * x; db += y * y; }
+  const den = Math.sqrt(da * db);
+  return den > 1e-12 ? clamp(num / den, -1, 1) : null;
+}
+
+/**
+ * The query is the last N closed candles. A candidate is admitted only if its
+ * entire forward continuation ends before the query starts. Candidate pattern
+ * windows are stepped by patternBars, so the 20 selected pattern pieces cannot overlap.
+ */
+export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG) {
+  const c = validateLinePatternConfig(config);
+  if (candles.length < c.historyBars) return { matches: [], bullish: null, bearish: null, queryStart: null };
+  const queryStart = candles.length - c.patternBars;
+  const query = zscore(candles.slice(queryStart).map((x) => x.close));
+  if (!query) return { matches: [], bullish: null, bearish: null, queryStart };
+  const candidates = [];
+  const maxStart = queryStart - c.patternBars - c.projectionBars;
+  for (let start = 0; start <= maxStart; start += c.patternBars) {
+    const segment = candles.slice(start, start + c.patternBars);
+    const continuation = candles.slice(start + c.patternBars, start + c.patternBars + c.projectionBars);
+    if (segment.length !== c.patternBars || continuation.length !== c.projectionBars) continue;
+    const z = zscore(segment.map((x) => x.close));
+    const similarity = pearson(query, z);
+    if (similarity === null || similarity < c.minSimilarity) continue;
+    const base = segment[segment.length - 1].close;
+    const final = continuation[continuation.length - 1].close;
+    const change = final / base - 1;
+    const direction = change > 0 ? "LONG" : change < 0 ? "SHORT" : "FLAT";
+    if (direction === "FLAT") continue;
+    const path = [1, ...continuation.map((x) => x.close / base)];
+    candidates.push({ start, end: start + c.patternBars - 1, continuationEnd: start + c.patternBars + c.projectionBars - 1,
+      similarity, direction, change, path, sourceTs: segment[0].ts, endTs: continuation[continuation.length - 1].ts });
+  }
+  candidates.sort((a, b) => b.similarity - a.similarity || b.end - a.end);
+  const matches = candidates.slice(0, c.matchCount);
+  const bulls = matches.filter((x) => x.direction === "LONG");
+  const bears = matches.filter((x) => x.direction === "SHORT");
+  const total = bulls.length + bears.length;
+  const bullishPct = total ? bulls.length / total : 0;
+  const bearishPct = total ? bears.length / total : 0;
+  const bullish = bulls[0] || null, bearish = bears[0] || null;
+  return { matches, bullish, bearish, bullishPct, bearishPct, dominant: bullishPct >= bearishPct ? "LONG" : "SHORT",
+    dominance: Math.max(bullishPct, bearishPct), totalDirectional: total, queryStart };
+}
+
+function nearestBelow(levels, price) { return levels.filter((x) => x.level < price).sort((a, b) => b.level - a.level)[0] || null; }
+function nearestAbove(levels, price) { return levels.filter((x) => x.level > price).sort((a, b) => a.level - b.level)[0] || null; }
+function recentExtreme(pivots, direction, fallback) {
+  const p = pivots.slice(-12);
+  if (!p.length) return fallback;
+  return direction === "high" ? Math.max(...p.map((x) => x.price)) : Math.min(...p.map((x) => x.price));
+}
+function netRR(direction, entry, sl, tp, c, holdingHours) {
+  const feeSlip = c.takerFee + c.slippageBps / 10000;
+  const cost = (a, b) => (a + b) * feeSlip;
+  const signedFunding = (direction === "LONG" ? 1 : -1) * c.fundingRate * entry * holdingHours / 8;
+  const reward = Math.abs(tp - entry) - cost(entry, tp) - signedFunding;
+  const risk = Math.abs(entry - sl) + cost(entry, sl) + signedFunding;
+  return risk > 0 ? reward / risk : 0;
+}
+function validLevels(direction, entry, sl, tp) {
+  return direction === "LONG" ? sl < entry && entry < tp : tp < entry && entry < sl;
+}
+
+function projectedTarget(match, price, direction) {
+  if (!match) return null;
+  const vals = match.path.slice(1).map((x) => price * x);
+  if (!vals.length) return null;
+  return direction === "LONG" ? Math.max(...vals) : Math.min(...vals);
+}
+
+function scoreSignal(similarity, dominance, touches, rr) {
+  const parts = {
+    similarity: 40 * clamp(similarity, 0, 1),
+    dominance: 25 * clamp(dominance, 0, 1),
+    lineTouches: 15 * clamp(touches / 6, 0, 1),
+    riskReward: 20 * clamp(rr / 2.5, 0, 1),
+  };
+  return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
+}
+
+function makeSetup(direction, type, candles, lines, patterns, c) {
+  const n = candles.length, last = candles[n - 1], prev = candles[n - 2], before = candles[n - 3];
+  const entry = last.close, a = lines.atr, tol = lines.tolerance;
+  const rising = lines.risingLow, falling = lines.fallingHigh;
+  const support = nearestBelow(lines.supports, entry), resistance = nearestAbove(lines.resistances, entry);
+  const dominantMatch = direction === "LONG" ? patterns.bullish : patterns.bearish;
+  const trend = direction === "LONG" ? rising : falling;
+  let sl = null, tp = null, touches = 0, reference = null;
+  if (type === "A") {
+    if (!trend) return null;
+    const y = trend.valueAt(n - 1);
+    const rejected = direction === "LONG"
+      ? last.low <= y + tol && last.close > y && last.close > last.open
+      : last.high >= y - tol && last.close < y && last.close < last.open;
+    if (!rejected) return null;
+    if (direction === "LONG") {
+      sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
+      tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+    } else {
+      sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
+      tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
+    }
+    touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
+  } else {
+    // A confirmed break, then a failed retest, then a directional closed confirmation candle.
+    const candidates = direction === "LONG"
+      ? [...lines.resistances.map((x) => ({ level: x.level, touches: x.touches, type: "resistance" })), ...(falling ? [{ level: falling.valueAt(n - 1), touches: falling.touches, type: "falling_trendline" }] : [])]
+      : [...lines.supports.map((x) => ({ level: x.level, touches: x.touches, type: "support" })), ...(rising ? [{ level: rising.valueAt(n - 1), touches: rising.touches, type: "rising_trendline" }] : [])];
+    for (const x of candidates) {
+      const broke = direction === "LONG" ? before.close > x.level + c.breakAtr * a : before.close < x.level - c.breakAtr * a;
+      const retest = direction === "LONG" ? prev.low <= x.level + tol && prev.close > x.level : prev.high >= x.level - tol && prev.close < x.level;
+      const confirmed = direction === "LONG" ? last.close > x.level && last.close > last.open : last.close < x.level && last.close < last.open;
+      if (broke && retest && confirmed) { reference = x; break; }
+    }
+    if (!reference) return null;
+    if (direction === "LONG") {
+      sl = Math.min(prev.low, last.low) - c.stopBufferAtr * a;
+      tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+    } else {
+      sl = Math.max(prev.high, last.high) + c.stopBufferAtr * a;
+      tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
+    }
+    touches = Number(reference.touches || 2);
+  }
+  if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return null;
+  const holdHours = c.projectionBars * tfMs(c.timeframe) / 3600000;
+  const rr = netRR(direction, entry, sl, tp, c, holdHours);
+  if (!finite(rr) || rr < c.minNetRR) return null;
+  const similarity = dominantMatch?.similarity ?? 0;
+  const parts = scoreSignal(similarity, patterns.dominance, touches, rr);
+  if (parts.score < c.minScore) return null;
+  return { direction, setup: type, entry, stopLoss: sl, takeProfit: tp, netRR: rr, score: parts.score, scoreParts: parts.parts,
+    similarity, dominance: patterns.dominance, dominantPatterns: patterns.dominant, matchCount: patterns.matches.length,
+    lineTouches: touches, reference, scenario: dominantMatch, barTime: last.ts };
+}
+
+export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.now()) {
+  const c = validateLinePatternConfig(inputConfig);
+  const step = tfMs(c.timeframe);
+  const candles = inputCandles.filter((x) => x && finite(x.ts) && finite(x.close) && x.close > 0 && Number(x.ts) + step <= nowMs);
+  if (candles.length < c.historyBars) return { signal: null, reason: `need ${c.historyBars} closed candles, have ${candles.length}`, candles: candles.length };
+  const cs = candles.slice(-c.historyBars);
+  const lines = buildPriceLines(cs, c);
+  if (!lines) return { signal: null, reason: "ATR unavailable" };
+  const patterns = findPatternMatches(cs, c);
+  if (patterns.matches.length < c.minMatches || patterns.totalDirectional < c.minMatches) return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length };
+  if (patterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: patterns.dominance };
+  const direction = patterns.dominant;
+  const candidates = [makeSetup(direction, "A", cs, lines, patterns, c), makeSetup(direction, "B", cs, lines, patterns, c)].filter(Boolean);
+  candidates.sort((a, b) => b.score - a.score);
+  return { signal: candidates[0] || null, candidates, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+}
+
+/** Correlation of the first ten realised log-price steps with the stored projected scenario. */
+export function patternPathCorrelation(scenario, actualCandles, maxBars = 10) {
+  if (!scenario || !Array.isArray(scenario.path) || !Array.isArray(actualCandles) || actualCandles.length < maxBars + 1) return null;
+  const expected = scenario.path.slice(1, maxBars + 1).map((x, i, a) => Math.log(x / (i ? a[i - 1] : 1)));
+  const actual = actualCandles.slice(0, maxBars + 1).map((x) => x.close);
+  const returns = actual.slice(1).map((x, i) => Math.log(x / actual[i]));
+  return pearson(expected, returns);
+}
+
+/** QuickChart image URL for Telegram; no chart image is sent if URL encoding exceeds the provider limit. */
+export function patternChartUrl(candles, lines, patterns, signal) {
+  const recent = candles.slice(-100), labels = recent.map((_, i) => String(i - recent.length + 1));
+  const close = recent.map((x) => x.close);
+  const datasets = [{ label: "Close", data: close, borderColor: "#1687ff", borderWidth: 2, pointRadius: 0, fill: false }];
+  const addLine = (line, label, color) => {
+    if (!line) return;
+    datasets.push({ label, data: recent.map((_, i) => line.valueAt(candles.length - recent.length + i)), borderColor: color, borderDash: [6, 4], borderWidth: 1, pointRadius: 0, fill: false });
+  };
+  addLine(lines.risingLow, "Rising support", "#16a34a");
+  addLine(lines.fallingHigh, "Falling resistance", "#dc2626");
+  for (const x of lines.supports.slice(-3)) datasets.push({ label: "Support", data: recent.map(() => x.level), borderColor: "#0d9488", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
+  for (const x of lines.resistances.slice(0, 3)) datasets.push({ label: "Resistance", data: recent.map(() => x.level), borderColor: "#d97706", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
+  const scenario = (m, label, color) => {
+    if (!m) return;
+    const vals = m.path.slice(0, 101).map((x) => signal.entry * x);
+    datasets.push({ label, data: [...Array(Math.max(0, close.length - 1)).fill(null), signal.entry, ...vals.slice(1)], borderColor: color, borderDash: [5, 5], pointRadius: 0, borderWidth: 2, fill: false });
+  };
+  scenario(patterns.bullish, "Bull scenario", "#16a34a");
+  scenario(patterns.bearish, "Bear scenario", "#dc2626");
+  const cfg = { type: "line", data: { labels: [...labels, ...Array(Math.max(0, datasets.reduce((m, d) => Math.max(m, d.data.length), labels.length) - labels.length)).fill("")], datasets },
+    options: { plugins: { title: { display: true, text: `${signal.direction} ${signal.setup} | score ${signal.score} | RR ${signal.netRR.toFixed(2)}` }, legend: { display: true } }, scales: { x: { display: false } } } };
+  const raw = JSON.stringify(cfg);
+  return raw.length < 12000 ? `https://quickchart.io/chart?width=1000&height=600&format=png&backgroundColor=white&c=${encodeURIComponent(raw)}` : null;
+}
