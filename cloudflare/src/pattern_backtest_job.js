@@ -1,11 +1,12 @@
 import { KuCoin, tfMs, findGaps } from "./kucoin.js";
 import * as store from "./store.js";
 import { lastClosedBar } from "./service.js";
-import { patternWalkForward } from "./line_pattern_backtest.js";
+import { patternWalkForwardStep } from "./line_pattern_backtest.js";
 import { patternConfig } from "./pattern_mode.js";
 import { validateLinePatternConfig } from "./line_pattern_strategy.js";
 
 const JOB_KEY = "pattern:backtest:job";
+const datasetKey = (symbol) => `pattern:backtest:data:${symbol}`;
 
 export async function startPatternBacktest(db, symbols, actor) {
   const existing = await store.kvGet(db, JOB_KEY, null);
@@ -35,35 +36,68 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
     await store.kvSet(db, JOB_KEY, job);
     return { active: false, completed: true, job };
   }
+
   const symbol = job.symbols[job.index], tf = config.timeframe, step = tfMs(tf);
   const end = lastClosedBar(tf, now), start = end - (config.backtestBars - 1) * step;
   try {
-    const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / 200) + 2 });
-    if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
-    const exact = candles.slice(-config.backtestBars);
-    if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
-    const funding = await kc.fundingHistory(symbol, start, end + step);
-    const report = patternWalkForward(symbol, exact, funding, config, {
-      folds: config.backtestFolds, decisionStepBars: config.backtestStepBars,
+    // Download the 5,000-bar dataset once per symbol and persist it. Subsequent cron
+    // ticks resume the CPU-bounded simulation without repeatedly hitting KuCoin.
+    let dataset = await store.kvGet(db, datasetKey(symbol), null);
+    if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
+      const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / 200) + 2 });
+      if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
+      const exact = candles.slice(-config.backtestBars);
+      if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
+      const funding = await kc.fundingHistory(symbol, start, end + step);
+      dataset = { candles: exact, funding, saved_at: now };
+      await store.kvSet(db, datasetKey(symbol), dataset);
+      job.progressState = null;
+    }
+
+    const chunk = patternWalkForwardStep(symbol, dataset.candles, dataset.funding, config, job.progressState || null, {
+      folds: config.backtestFolds,
+      decisionStepBars: config.backtestStepBars,
+      maxDecisions: config.backtestDecisionsPerTick,
     });
-    job.reports[symbol] = report;
+    job.errors ||= {};
     delete job.errors[symbol];
-    job.index++;
+    job.current_symbol = symbol;
+    job.progressState = chunk.state;
     job.updated_at = now;
-    if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+
+    if (chunk.completed) {
+      job.reports[symbol] = chunk.report;
+      job.index++;
+      job.progressState = null;
+      delete job.current_symbol;
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
+      if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+      await store.kvSet(db, JOB_KEY, job);
+      return {
+        active: job.active, completed: job.completed, processed: symbol,
+        index: job.index, total: job.symbols.length, metrics: chunk.report.metrics, job,
+      };
+    }
+
     await store.kvSet(db, JOB_KEY, job);
-    return { active: job.active, completed: job.completed, processed: symbol, index: job.index, total: job.symbols.length, metrics: report.metrics, job };
+    return {
+      active: true, completed: false, processing: symbol, index: job.index,
+      total: job.symbols.length, decisions: chunk.state.decisionsProcessed,
+      decisions_total: chunk.state.totalDecisions, folds_completed: chunk.state.foldIndex,
+      folds_total: config.backtestFolds, job,
+    };
   } catch (e) {
     job.errors[symbol] = String(e.message || e).slice(0, 400);
     job.attempts ||= {};
     job.attempts[symbol] = Number(job.attempts[symbol] || 0) + 1;
     const attempts = job.attempts[symbol];
-    // Bounded retries prevent a permanently unavailable symbol from pinning the whole
-    // multi-symbol backtest forever. The failure remains visible in the final report.
     if (attempts >= 3) {
       job.index++;
       job.skipped ||= {};
       job.skipped[symbol] = { attempts, error: job.errors[symbol], skipped_at: now };
+      job.progressState = null;
+      delete job.current_symbol;
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
     }
     job.updated_at = now;
@@ -77,9 +111,10 @@ export function formatPatternBacktest(job) {
   const lines = [
     "🧪 <b>بک‌تست Walk-forward استراتژی الگو</b>",
     `وضعیت: ${job.completed ? "✅ تکمیل" : job.active ? "⏳ در حال اجرا" : "⚪ شروع نشده"}`,
-    `پیشرفت: ${job.index || 0}/${(job.symbols || []).length}`,
+    `پیشرفت ارزها: ${job.index || 0}/${(job.symbols || []).length}`,
+    job.current_symbol ? `ارز در حال پردازش: ${job.current_symbol} | تصمیم‌ها: ${job.progressState?.decisionsProcessed || 0}/${job.progressState?.totalDecisions || 0} | فولدهای تکمیل‌شده: ${job.progressState?.foldIndex || 0}/${job.folds || 0}` : "",
     `تایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
-  ];
+  ].filter(Boolean);
   for (const symbol of job.symbols || []) {
     const r = job.reports?.[symbol], e = job.errors?.[symbol];
     if (r) {
