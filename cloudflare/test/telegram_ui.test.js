@@ -26,6 +26,7 @@ test("keyboards: every engine button routes to a command; feature gating", () =>
   assert.equal(parse("⚙ تنظیمات")[0], "settings"); // without emoji variation selector
   assert.equal(parse("🎯 استراتژی الگو")[0], "pattern");
   assert.equal(parse("↩️ بازگشت به حالت قبل")[0], "pattern_restore");
+  assert.deepEqual(parse("/pattern backtest start"), ["pattern", ["backtest", "start"]]);
   const none = userKeyboard(new Set()).keyboard.flat().map((b) => b.text);
   assert.deepEqual(none, ["👤 اشتراک من", "💎 طرح‌ها", "🆘 راهنما"]);
   const u = userKeyboard(new Set(["signals"])).keyboard.flat().map((b) => b.text);
