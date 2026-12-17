@@ -31,7 +31,12 @@ function manualScan(env, chat, ctx) {
       const lines = ["🔎 نتیجه اسکن / Scan result"];
       for (const r of res) {
         if (r.error) { lines.push(`⚠️ ${r.symbol} ${r.timeframe}: خطای داده`); continue; }
-        lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(r.decision.setup_score, 1)}`);
+        if (r.pattern) {
+          const p = r.pattern;
+          lines.push(`🎯 ${p.active ? "استراتژی الگو فعال" : "غیرفعال"} | اسکن ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "سیگنال " + p.issued : "بدون سیگنال واجد شرایط"}`);
+          continue;
+        }
+        lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(r.decision?.setup_score || 0, 1)}`);
       }
       await send(env, chat, lines.join("\n"));
     } catch (e) { await store.log(env.DB, "ERROR", "scan", e.message); await send(env, chat, "اسکن به دلیل خطای موقت کامل نشد؛ دوباره تلاش کنید.").catch(() => {}); }
