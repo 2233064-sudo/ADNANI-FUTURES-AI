@@ -35,6 +35,9 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Minimum signal score | 70 |
 | Score weights | 40 / 25 / 15 / 20 |
 | Path invalidation | 10 bars, correlation below 0.30 |
+| Symbol refresh batch | 4 symbols per cron tick |
+| Maximum signal age | 15 bars |
+| Maximum entry drift | 0.25 ATR |
 | Backtest sample | 5000 bars, 4 folds, every 10th bar |
 
 All values above are stored in the strategy config in `line_pattern_strategy.js` and can be overridden persistently with `/pattern set KEY VALUE`. The current strategy config is also stored in D1.
