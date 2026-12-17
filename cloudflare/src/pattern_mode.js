@@ -20,7 +20,7 @@ export async function updatePatternConfig(db, key, raw, actor) {
   if (key !== "timeframe") {
     value = Number(raw);
     if (!Number.isFinite(value)) throw new Error(`invalid numeric value for ${key}`);
-    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
+    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
   }
   if (!(value in TIMEFRAMES) && key === "timeframe") throw new Error(`unsupported timeframe ${value}`);
   const current = await patternConfig(db);
@@ -88,7 +88,7 @@ export async function patternStatusText(db) {
     `تعداد تطبیق: ${c.matchCount} | حداقل تطبیق: ${c.minMatches}`,
     `پیوت: ${c.pivotLeft}/${c.pivotRight} | محدوده خطوط: ${c.lineLookback} | تلرانس: ${c.toleranceAtr} ATR`,
     `حداقل RR خالص: ${c.minNetRR} | حداقل امتیاز: ${c.minScore}`,
-    `بک‌تست: ${c.backtestBars} کندل | ${c.backtestFolds} فولد`,
+    `بک‌تست: ${c.backtestBars} کندل | ${c.backtestFolds} فولد | هر ${c.backtestStepBars} کندل`,
     "حالت اجرا: Paper / فقط سیگنال پژوهشی؛ ارسال سفارش واقعی غیرفعال است.",
     "تغییر پارامتر: /pattern set timeframe 1m یا /pattern set minSimilarity 0.85",
   ].join("\n");
