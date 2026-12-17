@@ -1,7 +1,7 @@
 // Walk-forward, out-of-sample validation for the isolated Lines + Bars Pattern strategy.
 // Each decision sees only the trailing closed history window. Future candles are passed only
 // to the execution simulator after a signal has been frozen.
-import { analyzeLinePattern, validateLinePatternConfig } from "./line_pattern_strategy.js";
+import { analyzeLinePattern, validateLinePatternConfig, calculateNetRR } from "./line_pattern_strategy.js";
 import { simulate } from "./sim.js";
 import { metrics } from "./metrics.js";
 import { tfMs } from "./kucoin.js";
@@ -44,12 +44,12 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
         ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
         : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
       if (crossedBeforeEntry) continue;
-      const feeSlip = config.takerFee + config.slippageBps / 10000;
-      const feeCost = (actualEntry + p.takeProfit) * feeSlip;
-      const fundingCost = (p.direction === "LONG" ? 1 : -1) * config.fundingRate * actualEntry * (config.projectionBars * step / 3600000) / 8;
-      const actualReward = Math.abs(p.takeProfit - actualEntry) - feeCost - fundingCost;
-      const actualRisk = Math.abs(actualEntry - p.stopLoss) + (actualEntry + p.stopLoss) * feeSlip + fundingCost;
-      const actualRR = actualRisk > 0 ? actualReward / actualRisk : 0;
+      // Use only the latest funding rate known at decision time. Future funding rows
+      // are passed to the execution simulator, never leaked into the entry decision.
+      const knownFunding = [...funding].filter((x) => Number(x[0]) <= signalAt).sort((a, b) => a[0] - b[0]).at(-1);
+      const estimatedFundingRate = knownFunding ? Number(knownFunding[1]) : config.fundingRate;
+      const actualRR = calculateNetRR(p.direction, actualEntry, p.stopLoss, p.takeProfit,
+        { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
       if (actualRR < config.minNetRR) continue;
       const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
         signalAt, future, config.projectionBars, {
