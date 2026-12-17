@@ -8,10 +8,22 @@ import { validateLinePatternConfig } from "./line_pattern_strategy.js";
 const JOB_KEY = "pattern:backtest:job";
 const datasetKey = (symbol) => `pattern:backtest:data:${symbol}`;
 
+const REQUEST_BUDGET = 38;
+function estimateDatasetRequests(config) {
+  const klinePages = Math.ceil(config.backtestBars / KLINE_PAGE) + 2;
+  const fundingDays = (config.backtestBars - 1) * tfMs(config.timeframe) / 86400000;
+  const fundingChunks = Math.max(1, Math.ceil(fundingDays / 30));
+  return { klinePages, fundingChunks, total: klinePages + fundingChunks };
+}
+
 export async function startPatternBacktest(db, symbols, actor) {
   const existing = await store.kvGet(db, JOB_KEY, null);
   if (existing?.active) throw new Error("a pattern backtest is already running");
   const config = await patternConfig(db);
+  const estimate = estimateDatasetRequests(config);
+  if (estimate.total > REQUEST_BUDGET) {
+    throw new Error(`backtest dataset needs ${estimate.total} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows); current timeframe/history exceeds the safe per-run budget of ${REQUEST_BUDGET}. Reduce timeframe or backtestBars.`);
+  }
   const now = Date.now();
   const job = {
     active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
@@ -47,15 +59,23 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
       // A backtest download is deferred (not failed) when this invocation has too
       // little KuCoin request budget left. The persisted job resumes on the next tick.
-      const estimatedRequests = Math.ceil(config.backtestBars / KLINE_PAGE) + 3; // bounded pages + one funding-history request
+      const estimate = estimateDatasetRequests(config);
+      const estimatedRequests = estimate.total;
       const usedRequests = Number(kc.calls || 0);
-      const requestBudget = 38; // leave at least 12 of the 50 Free-plan subrequests for other scheduled work
-      if (usedRequests + estimatedRequests > requestBudget) {
+      if (estimatedRequests > REQUEST_BUDGET) {
+        job.active = false;
+        job.blocked = true;
+        job.blocked_reason = `dataset needs ${estimatedRequests} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows), above the safe per-run budget of ${REQUEST_BUDGET}`;
+        job.updated_at = now;
+        await store.kvSet(db, JOB_KEY, job);
+        return { active: false, completed: false, blocked: true, reason: job.blocked_reason, job };
+      }
+      if (usedRequests + estimatedRequests > REQUEST_BUDGET) {
         return {
           active: true, completed: false, deferred: true,
           reason: "request budget reserved for live scanner and scheduled tasks",
           used_requests: usedRequests, estimated_requests: estimatedRequests,
-          request_budget: requestBudget, index: job.index, total: job.symbols.length, job,
+          request_budget: REQUEST_BUDGET, index: job.index, total: job.symbols.length, job,
         };
       }
       const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / KLINE_PAGE) + 2 });
