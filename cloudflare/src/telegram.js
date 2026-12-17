@@ -54,7 +54,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
 /pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
 /pattern backtest start – شروع بک‌تست همه ارزها | /pattern backtest status – گزارش پیشرفت
-/ pause   /resume – توقف/ادامه صدور سیگنال
+/pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
 /errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
 /adduser ID admin   /removeuser ID – مدیران ربات
