@@ -112,7 +112,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  const refreshLimit = Math.max(1, Math.min(20, Number(config.refreshSymbolsPerTick) || 4));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
   const refreshBatch = warm.length
@@ -133,7 +133,9 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       const row = caches[symbol];
       if (!row || row.candles.length < config.historyBars) continue;
       const end = lastClosedBar(config.timeframe, now);
-      if (row.candles[row.candles.length - 1].ts !== end || findGaps(row.candles, config.timeframe).length) continue;
+      const lastTs = row.candles[row.candles.length - 1].ts;
+      const ageBars = Math.floor((end - lastTs) / tfMs(config.timeframe));
+      if (ageBars < 0 || ageBars > config.maxSignalDelayBars || findGaps(row.candles, config.timeframe).length) continue;
       const analysis = analyzeLinePattern(row.candles, config, now);
       if (!analysis.signal) continue;
       candidates.push({ symbol, analysis, candles: row.candles });
@@ -145,6 +147,10 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   if (best) {
     const p = best.analysis.signal;
     try {
+      if (now - p.barTime > config.maxSignalDelayBars * tfMs(config.timeframe)) {
+        issueMessage = "candidate expired: latest closed bar is older than maxSignalDelayBars";
+        throw new Error(issueMessage);
+      }
       const [contract, funding, ticker] = await Promise.all([
         kc.contract(best.symbol),
         kc.fundingCurrent(best.symbol).catch(() => null),
