@@ -13,7 +13,7 @@ export async function startPatternBacktest(db, symbols, actor) {
   const now = Date.now();
   const job = {
     active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
-    reports: {}, errors: {}, started_at: now, updated_at: now, started_by: String(actor),
+    reports: {}, errors: {}, attempts: {}, started_at: now, updated_at: now, started_by: String(actor),
     timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds,
   };
   if (!job.symbols.length) throw new Error("no symbols configured for backtest");
@@ -54,10 +54,21 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
     return { active: job.active, completed: job.completed, processed: symbol, index: job.index, total: job.symbols.length, metrics: report.metrics, job };
   } catch (e) {
     job.errors[symbol] = String(e.message || e).slice(0, 400);
+    job.attempts ||= {};
+    job.attempts[symbol] = Number(job.attempts[symbol] || 0) + 1;
+    const attempts = job.attempts[symbol];
+    // Bounded retries prevent a permanently unavailable symbol from pinning the whole
+    // multi-symbol backtest forever. The failure remains visible in the final report.
+    if (attempts >= 3) {
+      job.index++;
+      job.skipped ||= {};
+      job.skipped[symbol] = { attempts, error: job.errors[symbol], skipped_at: now };
+      if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+    }
     job.updated_at = now;
     await store.kvSet(db, JOB_KEY, job);
-    await store.log(db, "WARN", "pattern-backtest", `${symbol}: ${job.errors[symbol]}`);
-    return { active: true, completed: false, failed: symbol, error: job.errors[symbol], index: job.index, total: job.symbols.length, job };
+    await store.log(db, "WARN", "pattern-backtest", `${symbol}: attempt ${attempts}/3: ${job.errors[symbol]}`);
+    return { active: job.active, completed: job.completed, failed: symbol, attempts, skipped: attempts >= 3, error: job.errors[symbol], index: job.index, total: job.symbols.length, job };
   }
 }
 
