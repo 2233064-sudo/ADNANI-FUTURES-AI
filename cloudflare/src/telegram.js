@@ -591,14 +591,43 @@ let SUBS = null;
 export const setSubscriberNotifier = (f) => { SUBS = f; };
 /** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
 export async function deliver(env, kind, s, notifySubscribers = null) {
-  const text = kind === "signal" ? signalCard(s) : signalUpdateCard(s);
-  const opts = { parse_mode: "HTML", ...(isOpen(s) ? { reply_markup: signalMarkup(s) } : {}) };
-  for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
+  const isPattern = kind === "pattern_signal";
+  const isPatternInvalid = kind === "pattern_invalid";
+  const signal = isPattern || isPatternInvalid ? s.signal : s;
+  let text = isPattern || kind === "signal" ? signalCard(signal) : isPatternInvalid
+    ? `⚠️ <b>الگو باطل شد</b>\n${displaySymbol(signal.symbol)} | ${signal.direction}\nهمبستگی مسیر واقعی با سناریو پس از ${s.checked_bars} کندل: <b>${Number(s.correlation).toFixed(3)}</b> (کمتر از 0.30)\nاین هشدار به معنی تغییر خودکار SL/TP نیست؛ سطوح ثبت‌شده ثابت می‌مانند.`
+    : signalUpdateCard(signal);
+  if (isPattern) {
+    const p = s.pattern || {};
+    text += `\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>\nستاپ: ${p.setup || "-"} | شباهت: ${Number(p.similarity || 0).toFixed(3)}\nغلبه سناریو: ${(Number(p.dominance || 0) * 100).toFixed(1)}% | برخورد خطوط: ${p.line_touches || 0}\nامتیاز: ${signal.setup_score}/100 | RR خالص: ${Number(p.net_rr || 0).toFixed(2)}\nحالت: Paper`;
+  }
+  const opts = { parse_mode: "HTML", ...(isOpen(signal) ? { reply_markup: signalMarkup(signal) } : {}) };
+  const sendOne = async (chat, body) => {
+    if (isPattern && s.chartUrl) {
+      await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML" });
+    } else await send(env, chat, body, undefined, opts);
+  };
+  for (const chat of await adminChats(env)) {
+    try { await sendOne(chat, text); }
+    catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); }
+  }
   const st = (await store.snapshot(env.DB)).settings;
   if (!st.notify_subscribers) return;
-  if (notifySubscribers) { try { await notifySubscribers(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } return; }
-  if (s && s.admin_state) return; // cancelled / invalidated signals are never announced
-  try { await deliverToSubscribers(env, kind, s, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
+  if (notifySubscribers && !isPattern && !isPatternInvalid) {
+    try { await notifySubscribers(env, text, opts); }
+    catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
+    return;
+  }
+  if (signal && signal.admin_state) return;
+  try {
+    if (isPattern) {
+      await deliverToSubscribers(env, "signal", signal, text, opts, { sendFn: async (_env, chat, body) => sendOne(chat, body) });
+    } else if (isPatternInvalid) {
+      await deliverToSubscribers(env, "update", signal, text, opts, { sendFn: async (_env, chat, body) => send(env, chat, body, undefined, opts) });
+    } else {
+      await deliverToSubscribers(env, kind, signal, text, opts);
+    }
+  } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
 }
 
 const ALERT_OF = (status) => (status === "SL" ? "sl" : /^TP1_(OPEN|TP2|BE)$/.test(status) ? "tp" : /EXPIRED/.test(status) ? "expiry" : null);
