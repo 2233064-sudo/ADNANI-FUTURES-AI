@@ -26,6 +26,8 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   backtestBars: 5000,
   backtestFolds: 4,
   backtestStepBars: 10,
+  refreshSymbolsPerTick: 4,
+  maxSignalDelayBars: 15,
   invalidationBars: 10,
   invalidationCorrelation: 0.30,
   scoreWeightSimilarity: 40,
@@ -42,10 +44,12 @@ const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000
 
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
-  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "invalidationBars", "touchScoreCap"];
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
+  if (c.refreshSymbolsPerTick > 20) throw new Error("refreshSymbolsPerTick cannot exceed 20");
+  if (c.maxSignalDelayBars > 60) throw new Error("maxSignalDelayBars cannot exceed 60");
   if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
