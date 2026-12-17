@@ -154,7 +154,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
         };
         await store.kvSet(db, signalKey(signal.id), meta);
         const chartUrl = patternChartUrl(best.candles, best.analysis.lines, best.analysis.patterns, {
-          direction: p.direction, setup: p.setup, score: p.score, netRR: p.netRR, entry: p.entry,
+          direction: p.direction, setup: p.setup, score: p.score, netRR: p.netRR, entry: p.entry, stopLoss: p.stopLoss, takeProfit: p.takeProfit,
         });
         issued = { signal, pattern: meta, chartUrl };
         await notify("pattern_signal", issued);
