@@ -36,7 +36,31 @@ export function normalizeFundingHistory(rows, startMs, endMs) {
 }
 
 export class KuCoin {
-  constructor(fetchImpl = null, base = BASE_URL) { this.fetch = fetchImpl || ((u, o) => fetch(u, o)); this.base = base; this.calls = 0; this.lastError = null; }
+  constructor(fetchImpl = null, base = BASE_URL) {
+    this.fetch = fetchImpl || ((u, o) => fetch(u, o));
+    this.base = base;
+    this.calls = 0;
+    this.lastError = null;
+    this.requestTail = Promise.resolve();
+    this.lastRequestAt = 0;
+    // Futures Kline requests have a public-pool weight of 3. Serialize requests
+    // with a conservative 300ms minimum start interval, including concurrent callers.
+    this.requestIntervalMs = 300;
+  }
+  async request(url) {
+    const previous = this.requestTail;
+    let release;
+    this.requestTail = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const wait = Math.max(0, this.lastRequestAt + this.requestIntervalMs - Date.now());
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      this.lastRequestAt = Date.now();
+      return await this.fetch(url, { signal: AbortSignal.timeout(12000) });
+    } finally {
+      release();
+    }
+  }
   /** GET with retry. 429/5xx honour KuCoin's gw-ratelimit-reset / Retry-After hints (Cloudflare egress IPs are shared). */
   async get(path, params = {}, retries = 3) {
     const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
@@ -47,7 +71,7 @@ export class KuCoin {
       this.calls++;
       let wait = delays[Math.min(a, delays.length - 1)];
       try {
-        const r = await this.fetch(url, { signal: AbortSignal.timeout(12000) });
+        const r = await this.request(url);
         if (r.status === 429 || r.status >= 500) {
           const reset = Number(r.headers.get("gw-ratelimit-reset")), ra = Number(r.headers.get("retry-after"));
           const hint = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Number.isFinite(reset) && reset > 0 ? reset + 250 : 0;
