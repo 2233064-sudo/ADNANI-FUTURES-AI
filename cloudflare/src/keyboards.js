@@ -35,7 +35,7 @@ export function userKeyboard(features) {
 export const BUTTONS = {
   "📡 وضعیت رصد": ["status"], "🔎 اسکن اکنون": ["scan"], "🎯 فهرست پایش": ["watchlist"], "🕘 تاریخچه": ["history"],
   "📊 بررسی سیگنال‌ها": ["signals"], "📊 سیگنال‌ها": ["signals"], "📌 سیگنال‌های فعال": ["active"], "📈 عملکرد": ["performance"],
-  "🎛 فیلترها": ["filters"], "⚙️ تنظیمات": ["settings"],
+  "🎛 فیلترها": ["filters"], "⚙️ تنظیمات": ["settings"], "🧠 موتورها و AI": ["engines"], "🧠 موتورها": ["engines"],
   "🎯 استراتژی الگو": ["pattern"], "↩️ بازگشت به حالت قبل": ["pattern_restore"], "🖥 داشبورد": ["dashboard"], "🧪 بک‌تست": ["backtest"],
   "⏸ توقف اسکن": ["pause"], "▶️ ادامه اسکن": ["resume"], "⚠️ خطاها": ["errors"], "🌐 نمای بازار": ["market"], "🔬 تحلیل ارز": ["coin"], "🔔 هشدار قیمت": ["alerts"], "🧮 حجم پوزیشن": ["size"], "🆘 راهنما": ["help"], "🆘 راهنما": ["help"],
 };
