@@ -9,7 +9,7 @@ test("backtest data download is deferred without consuming attempts when request
   try {
     await startPatternBacktest(db, ["XBTUSDTM"], "test-admin");
     const result = await processPatternBacktest(db, {
-      calls: 9,
+      calls: 11,
       async klines() { downloads++; throw new Error("must not download in this invocation"); },
     }, Date.now());
 
