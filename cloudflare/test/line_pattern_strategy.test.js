@@ -79,8 +79,8 @@ test("all numeric thresholds and score weights are configurable but constrained"
   assert.equal(c.invalidationBars, 20);
   assert.equal(c.scoreWeightSimilarity, 35);
   assert.equal(c.backtestStepBars, 15);
-  assert.equal(c.refreshSymbolsPerTick, 6);
-  assert.equal(c.maxSignalDelayBars, 12);
+  assert.equal(c.refreshSymbolsPerTick, 4);
+  assert.equal(c.maxSignalDelayBars, 15);
   assert.throws(() => validateLinePatternConfig({ scoreWeightRR: 21 }), /sum to 100/);
   assert.throws(() => validateLinePatternConfig({ invalidationBars: 201 }), /cannot exceed projectionBars/);
 });
