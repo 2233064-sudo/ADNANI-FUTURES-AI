@@ -6,8 +6,10 @@ import { simulate } from "./sim.js";
 import { metrics } from "./metrics.js";
 import { tfMs } from "./kucoin.js";
 
+const configBacktestFolds = (cfg) => Number(cfg?.backtestFolds || 4);
+
 export function patternWalkForward(symbol, candles, funding = [], inputConfig = {}, {
-  folds = 4, equity = 10000, riskPct = 1, cooldownBars = 3, progress = null,
+  folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3, decisionStepBars = inputConfig.backtestStepBars || 5, progress = null,
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
   if (!Array.isArray(candles) || candles.length < config.historyBars + folds * 20) {
@@ -24,7 +26,7 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
     const testStart = warmup + Math.floor(usable * (fold + 1) / (folds + 1));
     const testEnd = warmup + Math.floor(usable * (fold + 2) / (folds + 1));
     const foldTrades = [];
-    for (let i = testStart; i < testEnd; i++) {
+    for (let i = testStart; i < testEnd; i += decisionStepBars) {
       if (i <= busyUntil) continue;
       const history = candles.slice(i - warmup, i);
       const signalAt = candles[i].ts;
@@ -58,7 +60,7 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
   return { symbol, timeframe: config.timeframe, mode: "walk-forward-oos", candles: candles.length,
     warmup_bars: warmup, folds: foldReports, trades, metrics: summary,
     assumptions: { fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
-      funding_rows: funding.length, max_holding_bars: config.projectionBars, cooldown_bars: cooldownBars,
+      funding_rows: funding.length, max_holding_bars: config.projectionBars, cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars,
       no_lookahead: true, orders_sent: false } };
 }
 
