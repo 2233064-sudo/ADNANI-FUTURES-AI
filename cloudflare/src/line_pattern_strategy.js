@@ -230,7 +230,7 @@ function recentExtreme(pivots, direction, fallback) {
   if (!p.length) return fallback;
   return direction === "high" ? Math.max(...p.map((x) => x.price)) : Math.min(...p.map((x) => x.price));
 }
-function netRR(direction, entry, sl, tp, c, holdingHours) {
+export function calculateNetRR(direction, entry, sl, tp, c, holdingHours) {
   const feeSlip = c.takerFee + c.slippageBps / 10000;
   const cost = (a, b) => (a + b) * feeSlip;
   const signedFunding = (direction === "LONG" ? 1 : -1) * c.fundingRate * entry * holdingHours / 8;
@@ -308,7 +308,7 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
   }
   if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return null;
   const holdHours = c.projectionBars * tfMs(c.timeframe) / 3600000;
-  const rr = netRR(direction, entry, sl, tp, c, holdHours);
+  const rr = calculateNetRR(direction, entry, sl, tp, c, holdHours);
   if (!finite(rr) || rr < c.minNetRR) return null;
   const similarity = dominantMatch?.similarity ?? 0;
   const parts = scoreSignal(similarity, patterns.dominance, touches, rr, c);
