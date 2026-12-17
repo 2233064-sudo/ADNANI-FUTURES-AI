@@ -52,10 +52,11 @@ export function validateLinePatternConfig(input = {}) {
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
-  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR", "fundingRate"]) {
+  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
   if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   if (c.takerFee > 0.05 || c.slippageBps > 1000 || Math.abs(c.fundingRate) > 0.1) throw new Error("fee, slippage or funding rate exceeds safety bounds");
   const scoreWeightSum = c.scoreWeightSimilarity + c.scoreWeightDominance + c.scoreWeightTouches + c.scoreWeightRR;
