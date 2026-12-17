@@ -25,7 +25,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   fundingRate: 0,
   backtestBars: 5000,
   backtestFolds: 4,
-  backtestStepBars: 5,
+  backtestStepBars: 10,
 });
 
 const finite = (x) => Number.isFinite(Number(x));
