@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
+  pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig,
+} from "../src/line_pattern_strategy.js";
+
+function candles(n = 3000) {
+  const out = [];
+  let close = 100;
+  for (let i = 0; i < n; i++) {
+    const wave = Math.sin(i * 0.13) * 1.8 + Math.sin(i * 0.031) * 3;
+    close = 100 + wave + i * 0.002;
+    out.push({ ts: i * 60000, open: close - 0.15, high: close + 0.8, low: close - 0.8, close, volume: 100 + (i % 17) });
+  }
+  return out;
+}
+
+test("z-score uses log prices and Pearson recognises identical shapes", () => {
+  const a = zscore([100, 101, 102, 103, 104]);
+  const b = zscore([200, 202, 204, 206, 208]);
+  assert.ok(a && b);
+  assert.ok(Math.abs(pearson(a, b) - 1) < 1e-10);
+});
+
+test("confirmed pivots exclude the unconfirmed right edge", () => {
+  const cs = [
+    { high: 1, low: 0 }, { high: 2, low: -1 }, { high: 8, low: -2 },
+    { high: 3, low: -1 }, { high: 2, low: 0 }, { high: 9, low: -3 },
+    { high: 2, low: -1 }, { high: 1, low: 0 },
+  ];
+  const p = confirmedPivots(cs, 2, 2);
+  assert.ok(p.highs.some((x) => x.idx === 2));
+  assert.ok(!p.highs.some((x) => x.idx === 5));
+});
+
+test("ATR is based on true range and returns null for insufficient candles", () => {
+  assert.equal(atr14(candles(10)), null);
+  assert.ok(atr14(candles(30)) > 0);
+});
+
+test("pattern matches are historical, non-overlapping and end before the query", () => {
+  const cs = candles(3000);
+  const c = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0.0, matchCount: 20 };
+  const result = findPatternMatches(cs, c);
+  assert.ok(result.matches.length > 0);
+  const queryStart = cs.length - c.patternBars;
+  for (const m of result.matches) {
+    assert.ok(m.end < queryStart);
+    assert.ok(m.continuationEnd < queryStart);
+  }
+  const sorted = result.matches.slice().sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].end + 1);
+});
+
+test("strategy ignores forming candles and requires configured closed history", () => {
+  const cs = candles(3001);
+  const now = cs[3000].ts + 30000;
+  const r = analyzeLinePattern(cs, { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0 }, now);
+  assert.equal(r.candles, 3000);
+  const short = analyzeLinePattern(cs.slice(0, 1000), DEFAULT_LINE_PATTERN_CONFIG, now);
+  assert.equal(short.signal, null);
+  assert.match(short.reason, /need 3000 closed candles/);
+});
+
+test("path correlation rejects incomplete realised path and scores aligned paths", () => {
+  const scenario = { path: Array.from({ length: 201 }, (_, i) => Math.exp(i * 0.001)) };
+  assert.equal(patternPathCorrelation(scenario, candles(5), 10), null);
+  const actual = Array.from({ length: 11 }, (_, i) => ({ close: 100 * Math.exp(i * 0.001) }));
+  assert.ok(patternPathCorrelation(scenario, actual, 10) > 0.99);
+});
+
+test("configuration validation prevents impossible or unsafe ranges", () => {
+  assert.throws(() => validateLinePatternConfig({ historyBars: 200 }), /historyBars/);
+  assert.throws(() => validateLinePatternConfig({ minSimilarity: 1.5 }), /percentage/);
+});
