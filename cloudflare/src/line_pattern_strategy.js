@@ -196,6 +196,10 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   // Compute log prices and prefix moments once. Candidate correlations are then
   // O(patternBars) dot products without repeatedly allocating/z-scoring each window.
   const logs = candles.map((x) => Math.log(x.close));
+  // A common offset leaves Pearson correlation unchanged and reduces cancellation
+  // in the rolling variance calculation for high-priced, low-volatility markets.
+  const logOrigin = logs[0] || 0;
+  for (let i = 0; i < logs.length; i++) logs[i] -= logOrigin;
   const prefix = new Float64Array(logs.length + 1);
   const prefixSq = new Float64Array(logs.length + 1);
   for (let i = 0; i < logs.length; i++) {
