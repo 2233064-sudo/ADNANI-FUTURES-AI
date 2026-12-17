@@ -57,6 +57,7 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 - Backtest entries are simulated at the next candle open; a gap through SL or TP before entry cancels the setup.
 - Backtest outcomes include fees, slippage and historical funding.
 - The backtest job downloads each symbol's dataset once, persists it in D1, and resumes a bounded number of walk-forward decisions per cron tick. This avoids a long CPU-heavy run in a single Worker invocation.
+- Backtest history downloads are deferred without counting as failures when the current invocation has insufficient KuCoin request budget; at least 12 of the Worker Free-plan subrequests remain reserved for other scheduled work.
 - The engine remains Paper / research-only. No real-order adapter or live-trading switch is added by this change.
 
 ## Important operational note
