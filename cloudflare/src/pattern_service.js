@@ -89,17 +89,37 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     else caches[symbol] = row;
   }
 
-  // Keep the first bootstrap request bounded. The other symbols continue to be scanned from their warm cache.
-  if (missing.length) {
-    const symbol = missing[0];
-    try { caches[symbol] = await bootstrapSymbol(db, kc, symbol, config, now); }
-    catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${symbol}: ${e.message}`); }
+  // Fair, persistent round-robin bootstrap: one failed symbol must never starve the rest.
+  // The cursor advances before the request, so a timeout/gap is retried only after a full rotation.
+  let bootstrapped = null;
+  if (missing.length && symbols.length) {
+    const cursorRow = await store.kvGet(db, "pattern:bootstrap:cursor", { next: 0 });
+    const startAt = Number.isInteger(cursorRow?.next) ? cursorRow.next % symbols.length : 0;
+    let chosen = null, chosenIndex = -1;
+    for (let offset = 0; offset < symbols.length; offset++) {
+      const i = (startAt + offset) % symbols.length;
+      if (missing.includes(symbols[i])) { chosen = symbols[i]; chosenIndex = i; break; }
+    }
+    if (chosen !== null) {
+      await store.kvSet(db, "pattern:bootstrap:cursor", { next: (chosenIndex + 1) % symbols.length });
+      try {
+        const row = await bootstrapSymbol(db, kc, chosen, config, now);
+        if (row) { caches[chosen] = row; bootstrapped = chosen; }
+      } catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${chosen}: ${e.message}`); }
+    }
   }
 
-  // Refresh every warm symbol from the last stored closed candle to the latest closed candle.
-  for (const symbol of symbols) {
-    if (missing[0] === symbol) continue;
-    if (!caches[symbol]) continue;
+  // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
+  // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
+  const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
+  const refreshLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
+  const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
+  const refreshBatch = warm.length
+    ? Array.from({ length: Math.min(refreshLimit, warm.length) }, (_, i) => warm[(refreshStart + i) % warm.length])
+    : [];
+  if (warm.length) await store.kvSet(db, "pattern:refresh:cursor", { next: (refreshStart + refreshBatch.length) % warm.length });
+  for (const symbol of refreshBatch) {
     try {
       const row = await updateSymbol(db, kc, symbol, config, now, caches[symbol]);
       if (row) caches[symbol] = row;
@@ -175,7 +195,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     }
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
   return {
-    active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length,
+    active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length, bootstrapped, refreshed: refreshBatch,
     scanned: Object.keys(caches).length, candidates: candidates.length,
     best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
     issued: issued ? issued.signal.id : null, issue: issueMessage, backtest, kucoinCalls: kc.calls,
