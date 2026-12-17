@@ -85,6 +85,12 @@ test("all numeric thresholds and score weights are configurable but constrained"
   assert.throws(() => validateLinePatternConfig({ invalidationBars: 201 }), /cannot exceed projectionBars/);
 });
 
+test("default configuration requires all 20 requested non-overlapping matches", () => {
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.matchCount, 20);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 20);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.80);
+});
+
 test("configuration validation prevents impossible or unsafe ranges", () => {
   assert.throws(() => validateLinePatternConfig({ historyBars: 200 }), /historyBars/);
   assert.throws(() => validateLinePatternConfig({ minSimilarity: 1.5 }), /percentage/);
