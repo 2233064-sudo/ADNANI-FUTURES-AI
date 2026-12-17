@@ -122,6 +122,7 @@ test("net RR includes fee, slippage and direction-aware funding estimate", () =>
 });
 
 test("new scan fairness settings reject unsafe values", () => {
-  assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 21 }), /refreshSymbolsPerTick/);
+  assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 9 }), /refreshSymbolsPerTick/);
   assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
+  assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 6 }), /backtestDecisionsPerTick/);
 });
