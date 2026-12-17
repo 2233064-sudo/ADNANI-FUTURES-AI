@@ -12,6 +12,7 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
   folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3, decisionStepBars = inputConfig.backtestStepBars || 5, progress = null,
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
+  if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
   if (!Array.isArray(candles) || candles.length < config.historyBars + folds * 20) {
     throw new Error(`not enough candles: need at least ${config.historyBars + folds * 20}`);
   }
@@ -33,9 +34,24 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
       const decision = analyzeLinePattern(history, config, signalAt);
       if (!decision.signal) continue;
       const p = decision.signal;
-      const future = candles.slice(i, Math.min(candles.length, i + config.projectionBars));
+      const future = candles.slice(i, Math.min(testEnd, i + config.projectionBars));
       if (!future.length) continue;
-      const outcome = simulate(p.direction, p.entry, p.stopLoss, p.takeProfit, p.takeProfit,
+      // Model manual execution at the next bar open. If price has already crossed SL/TP
+      // before entry, the setup is skipped rather than counted as a trade.
+      const actualEntry = Number(future[0].open);
+      if (!Number.isFinite(actualEntry) || actualEntry <= 0) continue;
+      const crossedBeforeEntry = p.direction === "LONG"
+        ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
+        : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
+      if (crossedBeforeEntry) continue;
+      const feeSlip = config.takerFee + config.slippageBps / 10000;
+      const feeCost = (actualEntry + p.takeProfit) * feeSlip;
+      const fundingCost = (p.direction === "LONG" ? 1 : -1) * config.fundingRate * actualEntry * (config.projectionBars * step / 3600000) / 8;
+      const actualReward = Math.abs(p.takeProfit - actualEntry) - feeCost - fundingCost;
+      const actualRisk = Math.abs(actualEntry - p.stopLoss) + (actualEntry + p.stopLoss) * feeSlip + fundingCost;
+      const actualRR = actualRisk > 0 ? actualReward / actualRisk : 0;
+      if (actualRR < config.minNetRR) continue;
+      const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
         signalAt, future, config.projectionBars, {
           fee: config.takerFee, slipBps: config.slippageBps, funding,
           finalize: future.length >= config.projectionBars,
@@ -43,8 +59,8 @@ export function patternWalkForward(symbol, candles, funding = [], inputConfig = 
       if (outcome.result_r === null) continue;
       const trade = {
         symbol, timeframe: config.timeframe, fold: fold + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
-        direction: p.direction, setup: p.setup, entry: p.entry, stop_loss: p.stopLoss, take_profit: p.takeProfit,
-        net_rr: p.netRR, similarity: p.similarity, dominance: p.dominance, score: p.score,
+        direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry, stop_loss: p.stopLoss, take_profit: p.takeProfit,
+        net_rr: actualRR, similarity: p.similarity, dominance: p.dominance, score: p.score,
         status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
         fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
       };
