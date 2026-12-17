@@ -57,17 +57,17 @@ async function monitorPatternPaths(db, symbols, config, notify) {
     if (!meta || meta.path_checked || !symbols[signal.symbol]) continue;
     const cs = symbols[signal.symbol].candles;
     const idx = cs.findIndex((x) => x.ts === signal.bar_time);
-    if (idx < 0 || idx + 10 >= cs.length) continue;
-    const actual = cs.slice(idx, idx + 11);
-    const corr = patternPathCorrelation(meta.scenario, actual, 10);
+    if (idx < 0 || idx + config.invalidationBars >= cs.length) continue;
+    const actual = cs.slice(idx, idx + config.invalidationBars + 1);
+    const corr = patternPathCorrelation(meta.scenario, actual, config.invalidationBars);
     if (corr === null) continue;
     meta.path_checked = true;
     meta.path_correlation = corr;
-    meta.path_invalidated = corr < 0.3;
+    meta.path_invalidated = corr < config.invalidationCorrelation;
     meta.path_checked_at = Date.now();
     await store.kvSet(db, signalKey(signal.id), meta);
     if (corr < 0.3) {
-      await notify("pattern_invalid", { signal, correlation: corr, checked_bars: 10 });
+      await notify("pattern_invalid", { signal, correlation: corr, checked_bars: config.invalidationBars, threshold: config.invalidationCorrelation });
     }
   }
 }
