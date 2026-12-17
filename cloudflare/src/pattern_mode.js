@@ -92,7 +92,6 @@ export async function patternStatusText(db) {
     `اسکن چرخشی: ${c.refreshSymbolsPerTick} ارز در هر اجرا`,
     `ابطال: ${c.invalidationBars} کندل | همبستگی کمتر از ${c.invalidationCorrelation}`,
     `وزن امتیاز: شباهت ${c.scoreWeightSimilarity} | غلبه ${c.scoreWeightDominance} | برخورد ${c.scoreWeightTouches} | RR ${c.scoreWeightRR}`,
-    `اسکن نمادها: ${c.refreshSymbolsPerTick} ارز در هر اجرا | حداکثر تأخیر سیگنال: ${c.maxSignalDelayBars} کندل`,
     `بک‌تست: ${c.backtestBars} کندل | ${c.backtestFolds} فولد | هر ${c.backtestStepBars} کندل`,
     "حالت اجرا: Paper / فقط سیگنال پژوهشی؛ ارسال سفارش واقعی غیرفعال است.",
     "تغییر پارامتر: /pattern set timeframe 1m یا /pattern set minSimilarity 0.85",
