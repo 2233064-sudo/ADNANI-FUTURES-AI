@@ -88,6 +88,8 @@ export async function patternStatusText(db) {
     `تعداد تطبیق: ${c.matchCount} | حداقل تطبیق: ${c.minMatches}`,
     `پیوت: ${c.pivotLeft}/${c.pivotRight} | محدوده خطوط: ${c.lineLookback} | تلرانس: ${c.toleranceAtr} ATR`,
     `حداقل RR خالص: ${c.minNetRR} | حداقل امتیاز: ${c.minScore}`,
+    `تازگی سیگنال: حداکثر ${c.maxSignalDelayBars} کندل | انحراف ورود: ${c.maxEntryDriftAtr} ATR`,
+    `اسکن چرخشی: ${c.refreshSymbolsPerTick} ارز در هر اجرا`,
     `ابطال: ${c.invalidationBars} کندل | همبستگی کمتر از ${c.invalidationCorrelation}`,
     `وزن امتیاز: شباهت ${c.scoreWeightSimilarity} | غلبه ${c.scoreWeightDominance} | برخورد ${c.scoreWeightTouches} | RR ${c.scoreWeightRR}`,
     `اسکن نمادها: ${c.refreshSymbolsPerTick} ارز در هر اجرا | حداکثر تأخیر سیگنال: ${c.maxSignalDelayBars} کندل`,
