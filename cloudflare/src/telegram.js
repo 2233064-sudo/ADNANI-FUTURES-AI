@@ -710,14 +710,23 @@ export const KB_VERSION = "5";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
-  if (!telegramConfigured(env)) return false; // do not consume the one-time announcement without a bot
-  const cur = await db.prepare("SELECT value FROM af_kv WHERE key='ui:kb_version'").first();
-  if (cur && cur.value === KB_VERSION) return false;
-  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES('ui:kb_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(KB_VERSION, new Date().toISOString()).run();
-  for (const chat of await adminChats(env)) {
+  if (!telegramConfigured(env)) return false;
+  const chats = await adminChats(env);
+  if (!chats.length) return false;
+  let delivered = 0;
+  for (const chat of chats) {
+    // Track delivery per admin chat. A failed Telegram request must remain retryable
+    // on the next cron tick instead of consuming a single global version marker.
+    const key = `ui:kb_version:${chat}`;
+    const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+    if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>ابزارهای جدید ربات فعال شد</b>\n\n🌐 <b>نمای بازار</b>: قیمت، تغییر ۲۴ساعته، حجم، Open Interest و فاندینگ همه ارزها\n🔬 <b>تحلیل ارز</b>: وضعیت فیلترها و دلیل NO TRADE هر ارز در ۱H و ۴H\n🔔 <b>هشدار قیمت</b>: <code>/alert BTC 50000</code>\n🧮 <b>حجم پوزیشن</b>: <code>/size 1000</code> — حجم، ضرر احتمالی و اهرم امن با ریسک ۱٪ (دکمه‌اش زیر رصد لحظه‌ای هم هست)\n🗓 <b>گزارش روزانه</b>: هر شب ساعت ۲۱ تهران برای مدیر\n\nاین ابزارها برای همه مشترکین فعال هم در منو اضافه شد.", adminKeyboard(), { parse_mode: "HTML" });
-    } catch (e) { await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`); }
+      await send(env, chat, "🚀 <b>به‌روزرسانی منوی مدیر فعال شد</b>\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>: مشاهده وضعیت و فعال‌سازی فقط با تأیید مدیر\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای قبلی\n🧪 <b>بک‌تست پژوهشی</b>: <code>/pattern backtest start</code> و <code>/pattern backtest status</code>\n\nسایر ابزارهای بازار، تحلیل ارز، هشدار قیمت و مدیریت ریسک بدون تغییر باقی مانده‌اند. این سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
+      delivered++;
+    } catch (e) {
+      await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`);
+    }
   }
-  return true;
+  return delivered > 0;
 }
