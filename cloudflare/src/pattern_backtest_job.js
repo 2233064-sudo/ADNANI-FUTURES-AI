@@ -3,6 +3,7 @@ import * as store from "./store.js";
 import { lastClosedBar } from "./service.js";
 import { patternWalkForward } from "./line_pattern_backtest.js";
 import { patternConfig } from "./pattern_mode.js";
+import { validateLinePatternConfig } from "./line_pattern_strategy.js";
 
 const JOB_KEY = "pattern:backtest:job";
 
@@ -14,7 +15,7 @@ export async function startPatternBacktest(db, symbols, actor) {
   const job = {
     active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
     reports: {}, errors: {}, attempts: {}, started_at: now, updated_at: now, started_by: String(actor),
-    timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds,
+    timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds, config,
   };
   if (!job.symbols.length) throw new Error("no symbols configured for backtest");
   await store.kvSet(db, JOB_KEY, job);
@@ -28,7 +29,7 @@ export async function patternBacktestStatus(db) {
 export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
   const job = await patternBacktestStatus(db);
   if (!job.active) return { active: false, completed: !!job.completed, job };
-  const config = await patternConfig(db);
+  const config = validateLinePatternConfig(job.config || await patternConfig(db));
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
     await store.kvSet(db, JOB_KEY, job);
