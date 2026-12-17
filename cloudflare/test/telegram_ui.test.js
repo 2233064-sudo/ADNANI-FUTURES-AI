@@ -71,6 +71,13 @@ test("scan summary groups by coin and reports queued pairs", async () => {
   assert.ok(l.includes("• BTC-USDT:  1H ⚪ 12  |  4H 🔴 SHORT ✅") && l.includes("• ETH-USDT:  1H ⏳  |  4H ⚠️") && l.includes("1 جفت در صف"));
 });
 
+test("pattern mode manual scan summary does not assume legacy decision fields", async () => {
+  const { scanSummary } = await import("../src/telegram.js");
+  const lines = scanSummary([{ symbol: "ALL", timeframe: "1m", signal: null,
+    pattern: { active: true, scanned: 12, symbols: 12, candidates: 2, issued: null, bootstrapping: 0 } }]).join("\n");
+  assert.ok(lines.includes("استراتژی فعال") && lines.includes("12/12 ارز") && lines.includes("کاندیدا 2"));
+});
+
 test("NO-TRADE reasons are rendered in Persian", async () => {
   const { faReason, registerFilterNames } = await import("../src/format.js");
   const { REGISTRY } = await import("../src/filters.js");
