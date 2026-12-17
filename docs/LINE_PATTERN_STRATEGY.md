@@ -39,7 +39,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Symbol refresh batch | 4 symbols per cron tick |
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
-| Backtest sample | 5000 bars, 4 folds, every 10th bar |
+| Backtest sample | 5000 bars, 4 folds, every 10th bar |\n| Backtest CPU budget | 3 decisions per cron tick (resumable) |
 
 All values above are stored in the strategy config in `line_pattern_strategy.js` and can be overridden persistently with `/pattern set KEY VALUE`. The current strategy config is also stored in D1.
 
@@ -52,7 +52,7 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 - The 20 selected pattern windows are greedily selected by descending correlation and cannot overlap.
 - Backtest entries are simulated at the next candle open; a gap through SL or TP before entry cancels the setup.
 - Backtest outcomes include fees, slippage and historical funding.
-- The backtest job processes one symbol per cron tick and persists progress in D1.
+- The backtest job downloads each symbol's dataset once, persists it in D1, and resumes a bounded number of walk-forward decisions per cron tick. This avoids a long CPU-heavy run in a single Worker invocation.
 - The engine remains Paper / research-only. No real-order adapter or live-trading switch is added by this change.
 
 ## Important operational note
