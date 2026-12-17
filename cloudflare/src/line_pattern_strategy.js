@@ -25,6 +25,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   fundingRate: 0,
   backtestBars: 5000,
   backtestFolds: 4,
+  backtestStepBars: 5,
 });
 
 const finite = (x) => Number.isFinite(Number(x));
@@ -34,11 +35,12 @@ const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000
 
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
-  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds"];
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
+  if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
   for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps"]) {
