@@ -1,0 +1,80 @@
+import { KuCoin, tfMs, findGaps } from "./kucoin.js";
+import * as store from "./store.js";
+import { lastClosedBar } from "./service.js";
+import { patternWalkForward } from "./line_pattern_backtest.js";
+import { patternConfig } from "./pattern_mode.js";
+
+const JOB_KEY = "pattern:backtest:job";
+
+export async function startPatternBacktest(db, symbols, actor) {
+  const existing = await store.kvGet(db, JOB_KEY, null);
+  if (existing?.active) throw new Error("a pattern backtest is already running");
+  const config = await patternConfig(db);
+  const now = Date.now();
+  const job = {
+    active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
+    reports: {}, errors: {}, started_at: now, updated_at: now, started_by: String(actor),
+    timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds,
+  };
+  if (!job.symbols.length) throw new Error("no symbols configured for backtest");
+  await store.kvSet(db, JOB_KEY, job);
+  return job;
+}
+
+export async function patternBacktestStatus(db) {
+  return await store.kvGet(db, JOB_KEY, { active: false, completed: false, symbols: [], index: 0, reports: {}, errors: {} });
+}
+
+export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
+  const job = await patternBacktestStatus(db);
+  if (!job.active) return { active: false, completed: !!job.completed, job };
+  const config = await patternConfig(db);
+  if (job.index >= job.symbols.length) {
+    job.active = false; job.completed = true; job.updated_at = now;
+    await store.kvSet(db, JOB_KEY, job);
+    return { active: false, completed: true, job };
+  }
+  const symbol = job.symbols[job.index], tf = config.timeframe, step = tfMs(tf);
+  const end = lastClosedBar(tf, now), start = end - (config.backtestBars - 1) * step;
+  try {
+    const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / 200) + 2 });
+    if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
+    const exact = candles.slice(-config.backtestBars);
+    if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
+    const funding = await kc.fundingHistory(symbol, start, end + step);
+    const report = patternWalkForward(symbol, exact, funding, config, {
+      folds: config.backtestFolds, decisionStepBars: config.backtestStepBars,
+    });
+    job.reports[symbol] = report;
+    delete job.errors[symbol];
+    job.index++;
+    job.updated_at = now;
+    if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+    await store.kvSet(db, JOB_KEY, job);
+    return { active: job.active, completed: job.completed, processed: symbol, index: job.index, total: job.symbols.length, metrics: report.metrics, job };
+  } catch (e) {
+    job.errors[symbol] = String(e.message || e).slice(0, 400);
+    job.updated_at = now;
+    await store.kvSet(db, JOB_KEY, job);
+    await store.log(db, "WARN", "pattern-backtest", `${symbol}: ${job.errors[symbol]}`);
+    return { active: true, completed: false, failed: symbol, error: job.errors[symbol], index: job.index, total: job.symbols.length, job };
+  }
+}
+
+export function formatPatternBacktest(job) {
+  const lines = [
+    "🧪 <b>بک‌تست Walk-forward استراتژی الگو</b>",
+    `وضعیت: ${job.completed ? "✅ تکمیل" : job.active ? "⏳ در حال اجرا" : "⚪ شروع نشده"}`,
+    `پیشرفت: ${job.index || 0}/${(job.symbols || []).length}`,
+    `تایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
+  ];
+  for (const symbol of job.symbols || []) {
+    const r = job.reports?.[symbol], e = job.errors?.[symbol];
+    if (r) {
+      const m = r.metrics;
+      lines.push(`\n<b>${symbol}</b> | معاملات: ${m.total_trades} | Win: ${m.win_rate === null ? "-" : (m.win_rate * 100).toFixed(1) + "%"} | PF: ${m.profit_factor ?? "-"} | MDD: ${m.max_drawdown_r}R | Expectancy: ${m.expectancy_r ?? "-"}R | ${m.sample_status}`);
+    } else if (e) lines.push(`\n<b>${symbol}</b> | ⚠️ ${e}`);
+    else lines.push(`\n<b>${symbol}</b> | در صف`);
+  }
+  return lines.join("\n");
+}
