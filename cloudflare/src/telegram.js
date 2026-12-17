@@ -259,7 +259,7 @@ export async function enginesText(env) {
   const ids = Object.keys(ENGINES).filter((id) => id !== "baseline"), rows = [];
   for (let i = 0; i < ids.length; i += 2) rows.push(ids.slice(i, i + 2).map((id) => ({ text: `${on.has(id) ? "✅" : "⛔"} ${ENGINES[id].fa.split(":")[0].slice(0, 22)}`, callback_data: `af:e:${id}` })));
   rows.push([{ text: "🔄 به‌روزرسانی", callback_data: "af:e:refresh" }]);
-  return [lines.join("\\n"), { inline_keyboard: rows }];
+  return [lines.join("\n"), { inline_keyboard: rows }];
 }
 
 // ------------------------------------------------------------------ admin actions
