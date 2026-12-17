@@ -137,7 +137,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(20, Number(config.refreshSymbolsPerTick) || 4));
+  const refreshLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
   const refreshBatch = warm.length
