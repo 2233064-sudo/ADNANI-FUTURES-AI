@@ -30,7 +30,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
 const finite = (x) => Number.isFinite(Number(x));
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const mean = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
-const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000, "2h": 7200000, "4h": 14400000, "8h": 28800000, "12h": 43200000, "1d": 86400000 }[tf] || 60000);
+const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000, "2h": 7200000, "4h": 14400000, "8h": 28800000, "12h": 43200000, "1d": 86400000, "1w": 604800000 }[tf] || 60000);
 
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
@@ -248,22 +248,25 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
     if (!rejected) return null;
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
-      tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+      const opposing = falling?.valueAt(n - 1);
+      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
     } else {
       sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
-      tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
+      const opposing = rising?.valueAt(n - 1);
+      tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTarget(dominantMatch, entry, direction);
     }
     touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
   } else {
     // A confirmed break, then a failed retest, then a directional closed confirmation candle.
     const candidates = direction === "LONG"
-      ? [...lines.resistances.map((x) => ({ level: x.level, touches: x.touches, type: "resistance" })), ...(falling ? [{ level: falling.valueAt(n - 1), touches: falling.touches, type: "falling_trendline" }] : [])]
-      : [...lines.supports.map((x) => ({ level: x.level, touches: x.touches, type: "support" })), ...(rising ? [{ level: rising.valueAt(n - 1), touches: rising.touches, type: "rising_trendline" }] : [])];
+      ? [...lines.resistances.map((x) => ({ levelAt: () => x.level, touches: x.touches, type: "resistance" })), ...(falling ? [{ levelAt: (idx) => falling.valueAt(idx), touches: falling.touches, type: "falling_trendline" }] : [])]
+      : [...lines.supports.map((x) => ({ levelAt: () => x.level, touches: x.touches, type: "support" })), ...(rising ? [{ levelAt: (idx) => rising.valueAt(idx), touches: rising.touches, type: "rising_trendline" }] : [])];
     for (const x of candidates) {
-      const broke = direction === "LONG" ? before.close > x.level + c.breakAtr * a : before.close < x.level - c.breakAtr * a;
-      const retest = direction === "LONG" ? prev.low <= x.level + tol && prev.close > x.level : prev.high >= x.level - tol && prev.close < x.level;
-      const confirmed = direction === "LONG" ? last.close > x.level && last.close > last.open : last.close < x.level && last.close < last.open;
-      if (broke && retest && confirmed) { reference = x; break; }
+      const levelBefore = x.levelAt(n - 3), levelPrev = x.levelAt(n - 2), levelLast = x.levelAt(n - 1);
+      const broke = direction === "LONG" ? before.close > levelBefore + c.breakAtr * a : before.close < levelBefore - c.breakAtr * a;
+      const retest = direction === "LONG" ? prev.low <= levelPrev + tol && prev.close > levelPrev : prev.high >= levelPrev - tol && prev.close < levelPrev;
+      const confirmed = direction === "LONG" ? last.close > levelLast && last.close > last.open : last.close < levelLast && last.close < last.open;
+      if (broke && retest && confirmed) { reference = { type: x.type, value: levelLast, touches: x.touches }; break; }
     }
     if (!reference) return null;
     if (direction === "LONG") {
