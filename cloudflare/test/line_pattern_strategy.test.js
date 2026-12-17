@@ -70,7 +70,21 @@ test("path correlation rejects incomplete realised path and scores aligned paths
   assert.ok(patternPathCorrelation(scenario, actual, 10) > 0.99);
 });
 
+test("all numeric thresholds and score weights are configurable but constrained", () => {
+  const c = validateLinePatternConfig({
+    invalidationBars: 20, invalidationCorrelation: 0.25,
+    scoreWeightSimilarity: 35, scoreWeightDominance: 25, scoreWeightTouches: 20, scoreWeightRR: 20,
+    touchScoreCap: 8, backtestStepBars: 15,
+  });
+  assert.equal(c.invalidationBars, 20);
+  assert.equal(c.scoreWeightSimilarity, 35);
+  assert.equal(c.backtestStepBars, 15);
+  assert.throws(() => validateLinePatternConfig({ scoreWeightRR: 21 }), /sum to 100/);
+  assert.throws(() => validateLinePatternConfig({ invalidationBars: 201 }), /cannot exceed projectionBars/);
+});
+
 test("configuration validation prevents impossible or unsafe ranges", () => {
   assert.throws(() => validateLinePatternConfig({ historyBars: 200 }), /historyBars/);
   assert.throws(() => validateLinePatternConfig({ minSimilarity: 1.5 }), /percentage/);
+  assert.throws(() => validateLinePatternConfig({ minNetRR: 0 }), /greater than zero/);
 });
