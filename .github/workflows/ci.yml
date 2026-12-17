@@ -28,8 +28,3 @@ jobs:
       - run: node build.mjs
       - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
       - run: node --test test/*.test.js
-  runner-probe:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm GitHub-hosted runner allocation
-        run: echo "runner-allocation-ok"
