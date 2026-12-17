@@ -66,7 +66,7 @@ async function monitorPatternPaths(db, symbols, config, notify) {
     meta.path_invalidated = corr < config.invalidationCorrelation;
     meta.path_checked_at = Date.now();
     await store.kvSet(db, signalKey(signal.id), meta);
-    if (corr < 0.3) {
+    if (corr < config.invalidationCorrelation) {
       await notify("pattern_invalid", { signal, correlation: corr, checked_bars: config.invalidationBars, threshold: config.invalidationCorrelation });
     }
   }
