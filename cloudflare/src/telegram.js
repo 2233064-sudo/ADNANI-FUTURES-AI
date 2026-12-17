@@ -628,8 +628,15 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   const opts = { parse_mode: "HTML", ...(isOpen(signal) ? { reply_markup: signalMarkup(signal) } : {}) };
   const sendOne = async (chat, body) => {
     if (isPattern && s.chartUrl) {
-      await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML" });
-    } else await send(env, chat, body, undefined, opts);
+      try {
+        await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML" });
+        return;
+      } catch (e) {
+        // Chart provider/Telegram photo failures must not suppress the actual signal.
+        await store.log(env.DB, "WARN", "deliver", `pattern chart fallback ${chat}: ${e.message}`);
+      }
+    }
+    await send(env, chat, body, undefined, opts);
   };
   for (const chat of await adminChats(env)) {
     try { await sendOne(chat, text); }
