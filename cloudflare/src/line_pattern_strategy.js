@@ -54,6 +54,7 @@ export function validateLinePatternConfig(input = {}) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
   if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   const scoreWeightSum = c.scoreWeightSimilarity + c.scoreWeightDominance + c.scoreWeightTouches + c.scoreWeightRR;
   if (Math.abs(scoreWeightSum - 100) > 1e-9) throw new Error("score weights must sum to 100");
   return c;
