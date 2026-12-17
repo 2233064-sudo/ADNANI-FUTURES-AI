@@ -185,42 +185,72 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   const c = validateLinePatternConfig(config);
   if (candles.length < c.historyBars) return { matches: [], bullish: null, bearish: null, queryStart: null };
   const queryStart = candles.length - c.patternBars;
-  const query = zscore(candles.slice(queryStart).map((x) => x.close));
-  if (!query) return { matches: [], bullish: null, bearish: null, queryStart };
+  const queryLogs = candles.slice(queryStart).map((x) => Math.log(x.close));
+  const queryMean = mean(queryLogs);
+  const queryDev = queryLogs.map((x) => x - queryMean);
+  const querySq = queryDev.reduce((sum, x) => sum + x * x, 0);
+  if (!(querySq > 1e-12)) return { matches: [], bullish: null, bearish: null, queryStart };
+
+  // Compute log prices and prefix moments once. Candidate correlations are then
+  // O(patternBars) dot products without repeatedly allocating/z-scoring each window.
+  const logs = candles.map((x) => Math.log(x.close));
+  const prefix = new Float64Array(logs.length + 1);
+  const prefixSq = new Float64Array(logs.length + 1);
+  for (let i = 0; i < logs.length; i++) {
+    prefix[i + 1] = prefix[i] + logs[i];
+    prefixSq[i + 1] = prefixSq[i] + logs[i] * logs[i];
+  }
+
   const candidates = [];
-  const maxStart = queryStart - c.patternBars - c.projectionBars;
+  const n = c.patternBars;
+  const maxStart = queryStart - n - c.projectionBars;
   for (let start = 0; start <= maxStart; start++) {
-    const segment = candles.slice(start, start + c.patternBars);
-    const continuation = candles.slice(start + c.patternBars, start + c.patternBars + c.projectionBars);
-    if (segment.length !== c.patternBars || continuation.length !== c.projectionBars) continue;
-    const z = zscore(segment.map((x) => x.close));
-    const similarity = pearson(query, z);
-    if (similarity === null || similarity < c.minSimilarity) continue;
-    const base = segment[segment.length - 1].close;
-    const final = continuation[continuation.length - 1].close;
+    const sumX = prefix[start + n] - prefix[start];
+    const sumX2 = prefixSq[start + n] - prefixSq[start];
+    const varianceSum = sumX2 - (sumX * sumX) / n;
+    if (!(varianceSum > 1e-12)) continue;
+    let dot = 0;
+    for (let j = 0; j < n; j++) dot += queryDev[j] * logs[start + j];
+    const similarity = clamp(dot / Math.sqrt(querySq * varianceSum), -1, 1);
+    if (similarity < c.minSimilarity) continue;
+
+    const base = candles[start + n - 1].close;
+    const final = candles[start + n + c.projectionBars - 1].close;
     const change = final / base - 1;
     const direction = change > 0 ? "LONG" : change < 0 ? "SHORT" : "FLAT";
     if (direction === "FLAT") continue;
-    const path = [1, ...continuation.map((x) => x.close / base)];
-    candidates.push({ start, end: start + c.patternBars - 1, continuationEnd: start + c.patternBars + c.projectionBars - 1,
-      similarity, direction, change, path, sourceTs: segment[0].ts, endTs: continuation[continuation.length - 1].ts });
+    candidates.push({
+      start, end: start + n - 1, continuationEnd: start + n + c.projectionBars - 1,
+      similarity, direction, change,
+      sourceTs: candles[start].ts, endTs: candles[start + n + c.projectionBars - 1].ts,
+    });
   }
+
   candidates.sort((a, b) => b.similarity - a.similarity || b.end - a.end);
-  // Greedy highest-correlation selection with non-overlapping 60-bar pattern windows.
-  // Each forward continuation must independently finish before queryStart.
+  // Greedy highest-correlation selection with non-overlapping pattern windows.
+  // Build the 200-bar projected path only for the final selected matches.
   const matches = [];
   for (const candidate of candidates) {
-    if (matches.every((picked) => candidate.end < picked.start || candidate.start > picked.end)) matches.push(candidate);
+    if (matches.every((picked) => candidate.end < picked.start || candidate.start > picked.end)) {
+      const base = candles[candidate.end].close;
+      const path = [1];
+      for (let i = candidate.end + 1; i <= candidate.continuationEnd; i++) path.push(candles[i].close / base);
+      matches.push({ ...candidate, path });
+    }
     if (matches.length >= c.matchCount) break;
   }
+
   const bulls = matches.filter((x) => x.direction === "LONG");
   const bears = matches.filter((x) => x.direction === "SHORT");
   const total = bulls.length + bears.length;
   const bullishPct = total ? bulls.length / total : 0;
   const bearishPct = total ? bears.length / total : 0;
   const bullish = bulls[0] || null, bearish = bears[0] || null;
-  return { matches, bullish, bearish, bullishPct, bearishPct, dominant: bullishPct >= bearishPct ? "LONG" : "SHORT",
-    dominance: Math.max(bullishPct, bearishPct), totalDirectional: total, queryStart };
+  return {
+    matches, bullish, bearish, bullishPct, bearishPct,
+    dominant: bullishPct >= bearishPct ? "LONG" : "SHORT",
+    dominance: Math.max(bullishPct, bearishPct), totalDirectional: total, queryStart,
+  };
 }
 
 function nearestBelow(levels, price) { return levels.filter((x) => x.level < price).sort((a, b) => b.level - a.level)[0] || null; }
