@@ -26,6 +26,13 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   backtestBars: 5000,
   backtestFolds: 4,
   backtestStepBars: 10,
+  invalidationBars: 10,
+  invalidationCorrelation: 0.30,
+  scoreWeightSimilarity: 40,
+  scoreWeightDominance: 25,
+  scoreWeightTouches: 15,
+  scoreWeightRR: 20,
+  touchScoreCap: 6,
 });
 
 const finite = (x) => Number.isFinite(Number(x));
@@ -35,7 +42,7 @@ const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000
 
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
-  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars"];
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
@@ -43,10 +50,12 @@ export function validateLinePatternConfig(input = {}) {
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
-  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps"]) {
+  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
-  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100) throw new Error("percentage threshold out of range");
+  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  const scoreWeightSum = c.scoreWeightSimilarity + c.scoreWeightDominance + c.scoreWeightTouches + c.scoreWeightRR;
+  if (Math.abs(scoreWeightSum - 100) > 1e-9) throw new Error("score weights must sum to 100");
   return c;
 }
 
@@ -223,12 +232,12 @@ function projectedTarget(match, price, direction) {
   return direction === "LONG" ? Math.max(...vals) : Math.min(...vals);
 }
 
-function scoreSignal(similarity, dominance, touches, rr) {
+function scoreSignal(similarity, dominance, touches, rr, c) {
   const parts = {
-    similarity: 40 * clamp(similarity, 0, 1),
-    dominance: 25 * clamp(dominance, 0, 1),
-    lineTouches: 15 * clamp(touches / 6, 0, 1),
-    riskReward: 20 * clamp(rr / 2.5, 0, 1),
+    similarity: c.scoreWeightSimilarity * clamp(similarity, 0, 1),
+    dominance: c.scoreWeightDominance * clamp(dominance, 0, 1),
+    lineTouches: c.scoreWeightTouches * clamp(touches / c.touchScoreCap, 0, 1),
+    riskReward: c.scoreWeightRR * clamp(rr / c.minNetRR, 0, 1),
   };
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
 }
@@ -285,7 +294,7 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
   const rr = netRR(direction, entry, sl, tp, c, holdHours);
   if (!finite(rr) || rr < c.minNetRR) return null;
   const similarity = dominantMatch?.similarity ?? 0;
-  const parts = scoreSignal(similarity, patterns.dominance, touches, rr);
+  const parts = scoreSignal(similarity, patterns.dominance, touches, rr, c);
   if (parts.score < c.minScore) return null;
   return { direction, setup: type, entry, stopLoss: sl, takeProfit: tp, netRR: rr, score: parts.score, scoreParts: parts.parts,
     similarity, dominance: patterns.dominance, dominantPatterns: patterns.dominant, matchCount: patterns.matches.length,
