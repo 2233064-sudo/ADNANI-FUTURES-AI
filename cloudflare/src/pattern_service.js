@@ -165,10 +165,19 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     }
   }
 
+  let backtest = null;
+  try {
+    const job = await import("./pattern_backtest_job.js");
+    const status = await job.patternBacktestStatus(db);
+    if (status.active) {
+      backtest = await job.processPatternBacktest(db, kc, now);
+      if (backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(backtest.job) });
+    }
+  } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
   return {
     active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length,
     scanned: Object.keys(caches).length, candidates: candidates.length,
     best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
-    issued: issued ? issued.signal.id : null, issue: issueMessage, kucoinCalls: kc.calls,
+    issued: issued ? issued.signal.id : null, issue: issueMessage, backtest, kucoinCalls: kc.calls,
   };
 }
