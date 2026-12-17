@@ -126,3 +126,10 @@ test("new scan fairness settings reject unsafe values", () => {
   assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
   assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 6 }), /backtestDecisionsPerTick/);
 });
+
+
+test("line-pattern config rejects unsupported timeframe names", () => {
+  for (const timeframe of ["toString", "constructor", "hasOwnProperty", "__proto__"]) {
+    assert.throws(() => validateLinePatternConfig({ timeframe }), /unsupported timeframe/);
+  }
+});
