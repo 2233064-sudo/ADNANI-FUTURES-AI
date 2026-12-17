@@ -36,17 +36,21 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Minimum signal score | 70 |
 | Score weights | 40 / 25 / 15 / 20 |
 | Path invalidation | 10 bars, correlation below 0.30 |
-| Symbol refresh batch | 4 symbols per cron tick (maximum 8) |\n| KuCoin public request spacing | 300ms minimum between serialized requests |
+| Symbol refresh batch | 4 symbols per cron tick (maximum 8) |
+| KuCoin public request spacing | 300ms minimum between serialized requests |
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
-| Backtest sample | 5000 bars, 4 folds, every 10th bar |\n| Backtest CPU budget | 3 decisions per cron tick (resumable) |
+| Backtest sample | 5000 bars, 4 folds, every 10th bar |
+| Backtest CPU budget | 3 decisions per cron tick (resumable) |
 
 All values above are stored in the strategy config in `line_pattern_strategy.js` and can be overridden persistently with `/pattern set KEY VALUE`. The current strategy config is also stored in D1.
 
 ## Data and execution safety
 
 - Only closed candles enter live analysis.
-- Each symbol's 3000-bar cache is bootstrapped one symbol per cron tick and then incrementally refreshed.\n- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes.\n- A best-of-market signal is withheld until every configured symbol has a complete, gap-free history and a current analysis.
+- Each symbol's 3000-bar cache is bootstrapped one symbol per cron tick and then incrementally refreshed.
+- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes.
+- A best-of-market signal is withheld until every configured symbol has a complete, gap-free history and a current analysis.
 - A cache with missing bars or a gap is rejected rather than filled with synthetic candles.
 - Historical match continuations must finish before the current query window.
 - The 20 selected pattern windows are greedily selected by descending correlation and cannot overlap.
