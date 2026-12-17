@@ -42,10 +42,12 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
 const finite = (x) => Number.isFinite(Number(x));
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const mean = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
-const tfMs = (tf) => ({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000, "2h": 7200000, "4h": 14400000, "8h": 28800000, "12h": 43200000, "1d": 86400000, "1w": 604800000 }[tf] || 60000);
+const TF_MS = Object.freeze({ "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000, "2h": 7200000, "4h": 14400000, "8h": 28800000, "12h": 43200000, "1d": 86400000, "1w": 604800000 });
+const tfMs = (tf) => { if (!Object.hasOwn(TF_MS, tf)) throw new Error(`unsupported timeframe ${tf}`); return TF_MS[tf]; };
 
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
+  if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
