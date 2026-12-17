@@ -8,6 +8,15 @@ const cacheKey = (symbol) => `pattern:candles:${symbol}`;
 const signalKey = (id) => `pattern:signal:${id}`;
 const configFingerprint = (config) => JSON.stringify(config);
 
+export function staleAnalysisSymbols(symbols, caches, fingerprint) {
+  return symbols.filter((symbol) => {
+    const row = caches[symbol];
+    if (!row || !Array.isArray(row.candles) || !row.candles.length) return false;
+    const lastTs = row.candles[row.candles.length - 1].ts;
+    return row.analysis?.barTime !== lastTs || row.analysis?.config !== fingerprint;
+  });
+}
+
 function storedLine(line) {
   if (!line) return null;
   const { kind, slope, intercept, touches, firstIdx, lastIdx } = line;
@@ -155,6 +164,12 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // was refreshed this tick (or whose config fingerprint changed). Persist the result
   // beside the candle cache so the next cron tick can rank all symbols cheaply.
   const fingerprint = configFingerprint(config);
+  // A settings change invalidates cached analysis even when the exchange has not
+  // published a new candle yet (important on 1h/4h timeframes). Recompute a bounded
+  // number per tick so the Worker stays within its CPU/request budget.
+  const stale = staleAnalysisSymbols(symbols, caches, fingerprint).filter((symbol) => !analysisRefresh.has(symbol));
+  const analysisLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  for (const symbol of stale.slice(0, Math.max(0, analysisLimit - analysisRefresh.size))) analysisRefresh.add(symbol);
   for (const symbol of analysisRefresh) {
     const row = caches[symbol];
     if (!row || row.candles.length < config.historyBars) continue;
