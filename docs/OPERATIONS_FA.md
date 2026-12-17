@@ -60,13 +60,20 @@ npx wrangler secret put WEBHOOK_SECRET --config wrangler.research-staging.toml
 
 ## انتشار روی محیط فعال (فقط با تصمیم صاحب پروژه)
 
-بررسی فقط‌خواندنی ۱۷ دسامبر ۲۰۲۶: D1 فعال (`adnani-kucoin-staging`، `9dfd90d1-…`) جدول `d1_migrations` ندارد و فقط شِمای 0001 را دارد (۱۳ جدول `af_*`). جدول‌ها و ستون‌های 0002 تا 0007 وجود ندارند و کد این شاخه به آن‌ها نیاز دارد. ترتیب امن:
+وضعیت ۱۷ دسامبر ۲۰۲۶ (ساعت ۰۲:۳۰ تهران): Migrationهای 0001 تا 0007 روی D1 فعال (`adnani-kucoin-staging`) اجرا و در جدول تازه‌ساخته `d1_migrations` ثبت شدند. Worker فعال از کد `main` (`a1c0c5b`) منتشر شد.
 
-1. پشتیبان: `npx wrangler d1 export adnani-kucoin-staging --remote --output=backup-$(date +%F).sql` و ثبت Bookmark با `npx wrangler d1 time-travel info adnani-kucoin-staging`.
-2. پیشنهاد: اول خروجی را در یک D1 موقت وارد و Migrationها را آنجا آزمایش کنید.
-3. اجرای Migrationها: `npx wrangler d1 migrations apply adnani-kucoin-staging --remote`. چون `d1_migrations` وجود ندارد، Wrangler از 0001 شروع می‌کند؛ 0001 و 0005 کاملاً `IF NOT EXISTS` هستند، 0004 ستون اضافه و سیگنال‌های فعال را Backfill می‌کند، 0006 و 0007 فقط افزایشی‌اند.
-4. انتشار کد: `node build.mjs && npx wrangler deploy`.
-5. بررسی `/health`، `/telegram-health`، لاگ‌ها و پس از بسته شدن کندل بعدی، ردیف‌های `af_engine_shadow`.
+- پشتیبان پیش از تغییر: Bookmark `00000067-000006b7-00005143-35935b4ac7137bc1002f11d3805d5954` و خروجی کامل SQL (بیرون از مخزن نگهداری می‌شود، چون داده کاربران را دارد).
+- Migrationها پیش از اجرا روی کپی کامل داده واقعی آزمایش شدند. هیچ ردیفی حذف یا تغییر نکرد.
+- پس از اجرا، تعداد سیگنال‌ها، کاربران، اشتراک‌ها و تنظیمات با نسخه پشتیبان برابر بود.
+
+انتشارهای بعدی:
+
+1. ثبت Bookmark: `npx wrangler d1 time-travel info adnani-kucoin-staging`.
+2. اجرای Migrationهای جدید: `npx wrangler d1 migrations apply adnani-kucoin-staging --remote` (فقط Migrationهای ثبت‌نشده اجرا می‌شوند).
+3. انتشار کد: `node build.mjs && npx wrangler deploy`.
+4. بررسی `/health`، `/telegram-health`، لاگ‌ها و ردیف‌های `af_engine_shadow`.
+
+بازگشت: `npx wrangler d1 time-travel restore adnani-kucoin-staging --bookmark=<BOOKMARK>` و سپس انتشار دوباره نسخه قبلی Worker.
 
 ## پشتیبان‌گیری و بازیابی
 
@@ -151,3 +158,12 @@ python -m adnani --home <HOME> compete XBTUSDTM 1h --tests 81 --out <OUT>
 ## مدیریت ریسک
 
 صفحه «مدیریت ریسک» تنظیمات (ریسک هر معامله حداکثر ۱٪، حداکثر زیان روزانه، حداکثر سیگنال هم‌زمان و هم‌جهت، توقف پس از زیان‌های پیاپی، سقف Drawdown و اهرم، کارمزد و اسلیپیج) و ماشین‌حساب حجم پوزیشن را دارد. ماشین‌حساب همان تابع `positionSize` موتور (تست‌شده با Python) را اجرا می‌کند و هیچ سفارشی ثبت نمی‌کند. حد تأخیر داده (`max_signal_delay_min`، ۵ تا ۶۰ دقیقه، پیش‌فرض ۱۵) در «تنظیمات استراتژی» است.
+
+
+## وضعیت انتشار پژوهشی ایزوله — ۱۸ دسامبر ۲۰۲۶
+
+- Worker ایزوله: `adnani-kucoin-research-isolated`؛ D1 مستقل با شناسه `86944a48-b6e0-47c8-a671-e84a32c35251`.
+- D1 ایزوله در حال حاضر Migrationهای `0001` تا `0007` را دارد؛ هیچ کلید `pattern:*` ثبت نشده و استراتژی جدید هنوز فعال نشده است.
+- شاخهٔ پژوهشی هنوز Draft است؛ تست‌های Python و Node برای این head اجرا و تأیید نشده‌اند.
+- Worker ایزوله عمداً فاقد Secret تلگرام است. برای E2E تلگرام باید Bot آزمایشی مستقل استفاده شود؛ هرگز توکن ربات اصلی را به این Worker متصل نکنید.
+- مسیر Deploy فقط به Worker پژوهشی اشاره می‌کند. انتشار روی Worker فعال یا D1 اصلی بخشی از این انتشار نیست.
