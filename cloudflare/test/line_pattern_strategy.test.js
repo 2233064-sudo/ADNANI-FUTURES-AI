@@ -133,3 +133,12 @@ test("line-pattern config rejects unsupported timeframe names", () => {
     assert.throws(() => validateLinePatternConfig({ timeframe }), /unsupported timeframe/);
   }
 });
+
+test("configuration caps prevent Worker CPU and exchange-request exhaustion", () => {
+  assert.throws(() => validateLinePatternConfig({ historyBars: 6001 }), /historyBars cannot exceed 6000/);
+  assert.throws(() => validateLinePatternConfig({ backtestBars: 7001 }), /backtestBars cannot exceed 7000/);
+  assert.throws(() => validateLinePatternConfig({ patternBars: 9 }), /patternBars must be between 10 and 200/);
+  assert.throws(() => validateLinePatternConfig({ lineLookback: 1001 }), /lineLookback cannot exceed 1000/);
+  assert.throws(() => validateLinePatternConfig({ minTouches: 1 }), /minTouches must be between 2 and 20/);
+  assert.throws(() => validateLinePatternConfig({ stopBufferAtr: 5.1 }), /ATR multipliers cannot exceed 5/);
+});
