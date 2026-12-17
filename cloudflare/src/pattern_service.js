@@ -161,8 +161,13 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       const crossedBeforeEntry = p.direction === "LONG"
         ? livePrice <= p.stopLoss || livePrice >= p.takeProfit
         : livePrice >= p.stopLoss || livePrice <= p.takeProfit;
+      const entryDrift = Math.abs(livePrice - p.entry);
+      const maxEntryDrift = config.maxEntryDriftAtr * best.analysis.lines.atr;
       if (crossedBeforeEntry) {
         issueMessage = `cancelled before entry: live price ${livePrice} crossed SL/TP levels`;
+        await store.log(db, "INFO", "pattern-entry", `${best.symbol}: ${issueMessage}`);
+      } else if (entryDrift > maxEntryDrift) {
+        issueMessage = `cancelled before entry: live price drift ${(entryDrift / best.analysis.lines.atr).toFixed(2)} ATR exceeds ${config.maxEntryDriftAtr}`;
         await store.log(db, "INFO", "pattern-entry", `${best.symbol}: ${issueMessage}`);
       } else {
       const fundingRate = funding && Number.isFinite(Number(funding.value)) ? Number(funding.value) : 0;
