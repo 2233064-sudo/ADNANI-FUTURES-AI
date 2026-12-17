@@ -34,7 +34,8 @@ export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
-  if (c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must cover pattern, continuation and line history");
+  if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
+  if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
   if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
   for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
