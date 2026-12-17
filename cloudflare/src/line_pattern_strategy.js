@@ -331,6 +331,9 @@ export function patternChartUrl(candles, lines, patterns, signal) {
   addLine(lines.fallingHigh, "Falling resistance", "#dc2626");
   for (const x of lines.supports.slice(-3)) datasets.push({ label: "Support", data: recent.map(() => x.level), borderColor: "#0d9488", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
   for (const x of lines.resistances.slice(0, 3)) datasets.push({ label: "Resistance", data: recent.map(() => x.level), borderColor: "#d97706", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
+  for (const [label, value, color] of [["Entry", signal.entry, "#16a34a"], ["Stop Loss", signal.stopLoss, "#dc2626"], ["Take Profit", signal.takeProfit, "#2563eb"]]) {
+    if (finite(value)) datasets.push({ label, data: recent.map(() => value), borderColor: color, borderDash: [2, 2], pointRadius: 0, borderWidth: 2 });
+  }
   const scenario = (m, label, color) => {
     if (!m) return;
     const vals = m.path.slice(0, 101).map((x) => signal.entry * x);
