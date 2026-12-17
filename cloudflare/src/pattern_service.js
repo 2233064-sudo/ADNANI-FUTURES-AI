@@ -6,6 +6,28 @@ import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateN
 
 const cacheKey = (symbol) => `pattern:candles:${symbol}`;
 const signalKey = (id) => `pattern:signal:${id}`;
+const configFingerprint = (config) => JSON.stringify(config);
+
+function storedLine(line) {
+  if (!line) return null;
+  const { kind, slope, intercept, touches, firstIdx, lastIdx } = line;
+  return { kind, slope, intercept, touches, firstIdx, lastIdx };
+}
+function restoreLine(line) {
+  return line && Number.isFinite(line.slope) && Number.isFinite(line.intercept)
+    ? { ...line, valueAt: (idx) => line.slope * idx + line.intercept }
+    : null;
+}
+function restoreAnalysis(row) {
+  const saved = row?.analysis?.result;
+  if (!saved) return null;
+  const result = structuredClone(saved);
+  if (result.lines) {
+    result.lines.risingLow = restoreLine(result.lines.risingLow);
+    result.lines.fallingHigh = restoreLine(result.lines.fallingHigh);
+  }
+  return result;
+}
 const closedOnly = (rows, tf, now) => rows.filter((x) => x.ts + tfMs(tf) <= now);
 
 async function bootstrapSymbol(db, kc, symbol, config, now) {
@@ -89,6 +111,9 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     else caches[symbol] = row;
   }
 
+  // Track only symbols whose candles were fetched/refreshed this invocation. Their
+  // analysis is recomputed once per new closed bar, not once per cron tick.
+  const analysisRefresh = new Set();
   // Fair, persistent round-robin bootstrap: one failed symbol must never starve the rest.
   // The cursor advances before the request, so a timeout/gap is retried only after a full rotation.
   let bootstrapped = null;
@@ -104,7 +129,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       await store.kvSet(db, "pattern:bootstrap:cursor", { next: (chosenIndex + 1) % symbols.length });
       try {
         const row = await bootstrapSymbol(db, kc, chosen, config, now);
-        if (row) { caches[chosen] = row; bootstrapped = chosen; }
+        if (row) { caches[chosen] = row; bootstrapped = chosen; analysisRefresh.add(chosen); }
       } catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${chosen}: ${e.message}`); }
     }
   }
@@ -122,25 +147,51 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   for (const symbol of refreshBatch) {
     try {
       const row = await updateSymbol(db, kc, symbol, config, now, caches[symbol]);
-      if (row) caches[symbol] = row;
+      if (row) { caches[symbol] = row; analysisRefresh.add(symbol); }
     } catch (e) { await store.log(db, "WARN", "pattern-update", `${symbol}: ${e.message}`); }
+  }
+
+  // Recompute expensive pattern analysis only for symbols whose closed-candle cache
+  // was refreshed this tick (or whose config fingerprint changed). Persist the result
+  // beside the candle cache so the next cron tick can rank all symbols cheaply.
+  const fingerprint = configFingerprint(config);
+  for (const symbol of analysisRefresh) {
+    const row = caches[symbol];
+    if (!row || row.candles.length < config.historyBars) continue;
+    const lastTs = row.candles[row.candles.length - 1].ts;
+    if (row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint) continue;
+    const result = analyzeLinePattern(row.candles, config, now);
+    row.analysis = {
+      barTime: lastTs,
+      config: fingerprint,
+      result: {
+        ...result,
+        lines: result.lines ? {
+          ...result.lines,
+          risingLow: storedLine(result.lines.risingLow),
+          fallingHigh: storedLine(result.lines.fallingHigh),
+        } : null,
+      },
+    };
+    await store.kvSet(db, cacheKey(symbol), row);
   }
 
   await monitorPatternPaths(db, caches, config, notify);
   const candidates = [];
+  let analysisPending = 0;
   // Do not publish a 'best of market' signal while even one configured symbol is still
-  // missing its full, gap-free history. Otherwise a warm subset could win by default.
+  // missing its full, gap-free history or a current analysis for the active config.
   if (!snap.settings.paused && missing.length === 0) {
     for (const symbol of symbols) {
       const row = caches[symbol];
-      if (!row || row.candles.length < config.historyBars) continue;
+      if (!row || row.candles.length < config.historyBars) { analysisPending++; continue; }
       const end = lastClosedBar(config.timeframe, now);
       const lastTs = row.candles[row.candles.length - 1].ts;
       const ageBars = Math.floor((end - lastTs) / tfMs(config.timeframe));
-      if (ageBars < 0 || ageBars > config.maxSignalDelayBars || findGaps(row.candles, config.timeframe).length) continue;
-      const analysis = analyzeLinePattern(row.candles, config, now);
-      if (!analysis.signal) continue;
-      candidates.push({ symbol, analysis, candles: row.candles });
+      if (ageBars < 0 || ageBars > config.maxSignalDelayBars || findGaps(row.candles, config.timeframe).length) { analysisPending++; continue; }
+      if (row.analysis?.barTime !== lastTs || row.analysis?.config !== fingerprint) { analysisPending++; continue; }
+      const analysis = restoreAnalysis(row);
+      if (analysis?.signal) candidates.push({ symbol, analysis, candles: row.candles });
     }
   }
   candidates.sort((a, b) => b.analysis.signal.score - a.analysis.signal.score || a.symbol.localeCompare(b.symbol));
@@ -226,7 +277,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
   return {
     active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length, bootstrapped, refreshed: refreshBatch,
-    scanned: Object.keys(caches).length, candidates: candidates.length,
+    scanned: Object.keys(caches).length, analysisPending, candidates: candidates.length,
     best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
     issued: issued ? issued.signal.id : null, issue: issueMessage, backtest, kucoinCalls: kc.calls,
   };
