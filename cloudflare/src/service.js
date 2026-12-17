@@ -310,6 +310,17 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
         if (r.signal) await notify("signal", r.signal);
       }
     }
+    // Walk-forward jobs also progress while the legacy strategy mode is selected.
+    if (!out.pattern) {
+      try {
+        const job = await import("./pattern_backtest_job.js");
+        const status = await job.patternBacktestStatus(db);
+        if (status.active) {
+          out.pattern_backtest = await job.processPatternBacktest(db, kc, now);
+          if (out.pattern_backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(out.pattern_backtest.job) });
+        }
+      } catch (e) { await log(db, "WARN", "pattern-backtest", e.message); }
+    }
     if (minute % 30 === 0) await import("./store.js").then((m) => m.prune(db));
     await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('heartbeat:cron',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
       .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();
