@@ -182,7 +182,7 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   if (!query) return { matches: [], bullish: null, bearish: null, queryStart };
   const candidates = [];
   const maxStart = queryStart - c.patternBars - c.projectionBars;
-  for (let start = 0; start <= maxStart; start += c.patternBars) {
+  for (let start = 0; start <= maxStart; start++) {
     const segment = candles.slice(start, start + c.patternBars);
     const continuation = candles.slice(start + c.patternBars, start + c.patternBars + c.projectionBars);
     if (segment.length !== c.patternBars || continuation.length !== c.projectionBars) continue;
@@ -199,7 +199,13 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
       similarity, direction, change, path, sourceTs: segment[0].ts, endTs: continuation[continuation.length - 1].ts });
   }
   candidates.sort((a, b) => b.similarity - a.similarity || b.end - a.end);
-  const matches = candidates.slice(0, c.matchCount);
+  // Greedy highest-correlation selection with non-overlapping 60-bar pattern windows.
+  // Each forward continuation must independently finish before queryStart.
+  const matches = [];
+  for (const candidate of candidates) {
+    if (matches.every((picked) => candidate.end < picked.start || candidate.start > picked.end)) matches.push(candidate);
+    if (matches.length >= c.matchCount) break;
+  }
   const bulls = matches.filter((x) => x.direction === "LONG");
   const bears = matches.filter((x) => x.direction === "SHORT");
   const total = bulls.length + bears.length;
