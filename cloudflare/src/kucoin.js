@@ -3,7 +3,7 @@
 export const BASE_URL = "https://api-futures.kucoin.com";
 export const KLINE_PAGE = 200;
 export const TIMEFRAMES = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240, "8h": 480, "12h": 720, "1d": 1440, "1w": 10080 };
-export function tfMs(tf) { if (!(tf in TIMEFRAMES)) throw new Error(`unsupported timeframe ${tf}`); return TIMEFRAMES[tf] * 60000; }
+export function tfMs(tf) { if (!Object.hasOwn(TIMEFRAMES, tf)) throw new Error(`unsupported timeframe ${tf}`); return TIMEFRAMES[tf] * 60000; }
 export class ExchangeError extends Error {}
 
 export function parseKline(row) {
