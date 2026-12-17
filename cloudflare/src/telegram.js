@@ -17,6 +17,8 @@ registerFilterNames(REGISTRY);
 import { fixed } from "./pyfmt.js";
 import { metrics } from "./metrics.js";
 import { createLoginLink } from "./auth.js";
+import { ENGINES } from "./engines.js";
+import { liveStats } from "./api_engines.js";
 import { marketView, coinView, coinPicker, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 
@@ -28,7 +30,7 @@ export const FA_ALIASES = {
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore"]);
+const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -54,6 +56,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
 /pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
 /pattern backtest start – شروع بک‌تست همه ارزها | /pattern backtest status – گزارش پیشرفت
+/engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
 /errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
@@ -232,10 +235,38 @@ async function signalDetail(env, args) {
   return { html: signalCard(s) + st, markup: signalMarkup(s) };
 }
 
+// ------------------------------------------------------------------ engines (shadow competition) — read + shadow on/off only
+const pct = (x) => (x === null || x === undefined ? "—" : `${(x * 100).toFixed(1)}٪`);
+const num = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) ? "—" : x.toFixed(d));
+export async function enginesText(env) {
+  const s = (await store.snapshot(env.DB)).settings, on = new Set(s.shadow_engines || []);
+  const lines = ["🧠 موتورها و هوش مصنوعی", "",
+    "موتور زنده (صدور سیگنال واقعی): موتور پایه، ثابت و غیرقابل تغییر از ربات.",
+    "هوش مصنوعی (LightGBM / Random Forest / Logistic): ⛔ غیرفعال در اجرای زنده. در آزمون خارج از نمونه روی داده واقعی برتری اثبات‌شده نداشت؛ فعال‌سازی فقط پس از اثبات مزیت آماری و تأیید مالک ممکن است.",
+    "", "Shadow = فقط سیگنال فرضی برای مقایسه؛ هیچ سیگنالی ارسال و هیچ سفارشی ثبت نمی‌شود.", ""];
+  let st = null;
+  try { st = await liveStats(env.DB, 90); } catch (e) { lines.push(`⚠️ آمار Shadow در دسترس نیست (${String(e.message).slice(0, 80)}). احتمالاً Migration 0007 اجرا نشده است.`, ""); }
+  for (const [id, m] of Object.entries(ENGINES)) {
+    const x = st && st.engines[id];
+    lines.push(`${on.has(id) ? "✅" : "⛔"} ${m.fa}`);
+    if (x) lines.push(`   ارزیابی ${x.evaluations} | سیگنال فرضی ${x.signals} | باز ${x.open} | بسته ${x.trades}${x.trades ? ` | برد ${pct(x.win_rate)} | PF ${num(x.profit_factor)} | میانگین ${num(x.expectancy_r)}R` : ""}${x.trades < 30 ? " | نمونه ناکافی (<۳۰)" : ""}`);
+  }
+  try {
+    const r = (await env.DB.prepare("SELECT status, COUNT(*) n FROM af_engine_reports GROUP BY status").all()).results;
+    if (r.length) lines.push("", "آخرین گزارش‌های OOS: " + r.map((q) => `${q.status}: ${q.n}`).join(" | "));
+  } catch { /* table missing before 0007 */ }
+  lines.push("", "امتیاز یا Win rate بالا به‌تنهایی به معنی سودآوری نیست. دکمه‌ها فقط Shadow را روشن/خاموش می‌کنند (ثبت در تاریخچه با دلیل).");
+  const ids = Object.keys(ENGINES).filter((id) => id !== "baseline"), rows = [];
+  for (let i = 0; i < ids.length; i += 2) rows.push(ids.slice(i, i + 2).map((id) => ({ text: `${on.has(id) ? "✅" : "⛔"} ${ENGINES[id].fa.split(":")[0].slice(0, 22)}`, callback_data: `af:e:${id}` })));
+  rows.push([{ text: "🔄 به‌روزرسانی", callback_data: "af:e:refresh" }]);
+  return [lines.join("\\n"), { inline_keyboard: rows }];
+}
+
 // ------------------------------------------------------------------ admin actions
 async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
+    case "engines": return enginesText(env);
     case "pattern": {
       if (args[0] === "backtest" && args[1] === "start") {
         const job = await import("./pattern_backtest_job.js");
@@ -499,6 +530,20 @@ export async function handleUpdate(update, env, ctx) {
     }
     if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر" }); return true; }
     const [, op, fid] = data.split(":");
+    if (op === "e" && (fid === "refresh" || (ENGINES[fid] && fid !== "baseline"))) {
+      let note = "به‌روز شد";
+      if (fid !== "refresh") {
+        const cur = new Set((await store.snapshot(db)).settings.shadow_engines || []);
+        if (cur.has(fid)) cur.delete(fid); else cur.add(fid);
+        cur.add("baseline"); // baseline shadow is the reference for every comparison
+        await store.setSetting(db, "shadow_engines", [...cur], uid, "telegram: shadow toggle");
+        note = `${fid}: ${cur.has(fid) ? "Shadow روشن" : "Shadow خاموش"}`;
+      }
+      const [txt, mk] = await enginesText(env);
+      await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: note });
+      try { await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: txt, reply_markup: mk }); } catch { /* unchanged */ }
+      return true;
+    }
     if (op === "t" && REGISTRY[fid]) {
       const cur = (await store.snapshot(db)).filters[fid];
       await store.setFilter(db, fid, { enabled: !cur.enabled }, uid, cur.version);
