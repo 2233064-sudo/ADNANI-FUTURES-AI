@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import * as store from "../src/store.js";
 import {
-  activatePatternMode, patternMode, restorePreviousFilters,
+  activatePatternMode, patternMode, restorePreviousFilters, updatePatternConfig,
 } from "../src/pattern_mode.js";
 
 test("pattern mode persists across reload and restores every filter exactly", { skip: !sqliteAvailable }, async () => {
@@ -36,6 +36,18 @@ test("pattern mode persists across reload and restores every filter exactly", { 
       assert.deepEqual(after.filters[id].params, old.params, `${id} params`);
     }
     for (const [key, value] of Object.entries(protectedSettings)) assert.equal(after.settings[key], value, `${key} remains protected`);
+  } finally {
+    db.raw.close();
+  }
+});
+
+
+test("pattern settings reject inherited timeframe property names", { skip: !sqliteAvailable }, async () => {
+  const db = makeD1();
+  try {
+    for (const timeframe of ["toString", "constructor", "hasOwnProperty", "__proto__"]) {
+      await assert.rejects(() => updatePatternConfig(db, "timeframe", timeframe, "test-admin"), /unsupported timeframe/);
+    }
   } finally {
     db.raw.close();
   }
