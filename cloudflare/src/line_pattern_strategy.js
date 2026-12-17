@@ -51,7 +51,14 @@ export function validateLinePatternConfig(input = {}) {
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
+  if (c.historyBars > 6000) throw new Error("historyBars cannot exceed 6000 (Worker request budget)");
+  if (c.patternBars < 10 || c.patternBars > 200) throw new Error("patternBars must be between 10 and 200");
   if (c.projectionBars > 200) throw new Error("projectionBars cannot exceed 200");
+  if (c.matchCount > 20) throw new Error("matchCount cannot exceed 20");
+  if (c.pivotLeft > 20 || c.pivotRight > 20) throw new Error("pivot windows cannot exceed 20");
+  if (c.lineLookback > 1000) throw new Error("lineLookback cannot exceed 1000");
+  if (c.minTouches < 2 || c.minTouches > 20) throw new Error("minTouches must be between 2 and 20");
+  if (c.backtestBars > 7000) throw new Error("backtestBars cannot exceed 7000 (KuCoin request budget)");
   if (c.refreshSymbolsPerTick > 8) throw new Error("refreshSymbolsPerTick cannot exceed 8");
   if (c.maxSignalDelayBars > 60) throw new Error("maxSignalDelayBars cannot exceed 60");
   if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
@@ -65,6 +72,7 @@ export function validateLinePatternConfig(input = {}) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
   if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  if (c.toleranceAtr > 5 || c.breakAtr > 5 || c.stopBufferAtr > 5) throw new Error("ATR multipliers cannot exceed 5");
   if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   if (c.maxEntryDriftAtr <= 0) throw new Error("maxEntryDriftAtr must be greater than zero");
