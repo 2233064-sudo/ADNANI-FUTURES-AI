@@ -2,7 +2,7 @@ import { KuCoin, tfMs, findGaps } from "./kucoin.js";
 import * as store from "./store.js";
 import { activeSignals, issue, lastClosedBar } from "./service.js";
 import { patternConfig, patternMode } from "./pattern_mode.js";
-import { analyzeLinePattern, patternPathCorrelation, patternChartUrl } from "./line_pattern_strategy.js";
+import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateNetRR } from "./line_pattern_strategy.js";
 
 const cacheKey = (symbol) => `pattern:candles:${symbol}`;
 const signalKey = (id) => `pattern:signal:${id}`;
@@ -171,6 +171,12 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
         await store.log(db, "INFO", "pattern-entry", `${best.symbol}: ${issueMessage}`);
       } else {
       const fundingRate = funding && Number.isFinite(Number(funding.value)) ? Number(funding.value) : 0;
+      const holdingHours = config.projectionBars * tfMs(config.timeframe) / 3600000;
+      p.netRR = calculateNetRR(p.direction, p.entry, p.stopLoss, p.takeProfit, { ...config, fundingRate }, holdingHours);
+      if (p.netRR < config.minNetRR) {
+        issueMessage = `rejected after live funding adjustment: net RR ${p.netRR.toFixed(2)} < ${config.minNetRR}`;
+        throw new Error(issueMessage);
+      }
       const riskPerUnit = Math.abs(p.entry - p.stopLoss);
       const d = {
         decision: p.direction, symbol: best.symbol, timeframe: config.timeframe, bar_time: p.barTime,
