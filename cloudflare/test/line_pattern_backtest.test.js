@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { patternWalkForward } from "../src/line_pattern_backtest.js";
+import { patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
 import { DEFAULT_LINE_PATTERN_CONFIG } from "../src/line_pattern_strategy.js";
 
 function series(n) {
@@ -12,6 +12,23 @@ function series(n) {
 
 test("pattern walk-forward refuses a short data window", () => {
   assert.throws(() => patternWalkForward("BTC", series(2000), [], DEFAULT_LINE_PATTERN_CONFIG), /not enough candles/);
+});
+
+test("chunked walk-forward resumes to the same result as a full run", () => {
+  const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20, backtestStepBars: 10 };
+  const candles = series(3120);
+  const full = patternWalkForward("BTC", candles, [], config, { folds: 2, decisionStepBars: 10 });
+  let state = null, chunk;
+  do {
+    chunk = patternWalkForwardStep("BTC", candles, [], config, state, {
+      folds: 2, decisionStepBars: 10, maxDecisions: 2,
+    });
+    state = chunk.state;
+  } while (!chunk.completed);
+  assert.deepEqual(chunk.report.metrics, full.metrics);
+  assert.deepEqual(chunk.report.folds, full.folds);
+  assert.deepEqual(chunk.report.trades, full.trades);
+  assert.ok(state.decisionsProcessed <= state.totalDecisions);
 });
 
 test("pattern walk-forward reports OOS folds and explicit cost assumptions without sending orders", () => {
