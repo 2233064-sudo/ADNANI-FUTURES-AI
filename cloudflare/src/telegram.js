@@ -619,7 +619,7 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   const isPatternInvalid = kind === "pattern_invalid";
   const signal = isPattern || isPatternInvalid ? s.signal : s;
   let text = isPattern || kind === "signal" ? signalCard(signal) : isPatternInvalid
-    ? `⚠️ <b>الگو باطل شد</b>\n${displaySymbol(signal.symbol)} | ${signal.direction}\nهمبستگی مسیر واقعی با سناریو پس از ${s.checked_bars} کندل: <b>${Number(s.correlation).toFixed(3)}</b> (کمتر از 0.30)\nاین هشدار به معنی تغییر خودکار SL/TP نیست؛ سطوح ثبت‌شده ثابت می‌مانند.`
+    ? `⚠️ <b>الگو باطل شد</b>\n${displaySymbol(signal.symbol)} | ${signal.direction}\nهمبستگی مسیر واقعی با سناریو پس از ${s.checked_bars} کندل: <b>${Number(s.correlation).toFixed(3)}</b> (کمتر از ${Number(s.threshold ?? 0.3).toFixed(2)})\nاین هشدار به معنی تغییر خودکار SL/TP نیست؛ سطوح ثبت‌شده ثابت می‌مانند.`
     : signalUpdateCard(signal);
   if (isPattern) {
     const p = s.pattern || {};
