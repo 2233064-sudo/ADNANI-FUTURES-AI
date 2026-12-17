@@ -47,9 +47,9 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
       // A backtest download is deferred (not failed) when this invocation has too
       // little KuCoin request budget left. The persisted job resumes on the next tick.
-      const estimatedRequests = Math.ceil(config.backtestBars / KLINE_PAGE) + 3; // pages + funding + safety margin
+      const estimatedRequests = Math.ceil(config.backtestBars / KLINE_PAGE) + 3; // bounded pages + one funding-history request
       const usedRequests = Number(kc.calls || 0);
-      const requestBudget = 35;
+      const requestBudget = 38; // leave at least 12 of the 50 Free-plan subrequests for other scheduled work
       if (usedRequests + estimatedRequests > requestBudget) {
         return {
           active: true, completed: false, deferred: true,
