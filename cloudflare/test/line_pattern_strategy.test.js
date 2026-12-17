@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
-  pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig,
+  pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
 } from "../src/line_pattern_strategy.js";
 
 function candles(n = 3000) {
@@ -79,6 +79,8 @@ test("all numeric thresholds and score weights are configurable but constrained"
   assert.equal(c.invalidationBars, 20);
   assert.equal(c.scoreWeightSimilarity, 35);
   assert.equal(c.backtestStepBars, 15);
+  assert.equal(c.refreshSymbolsPerTick, 6);
+  assert.equal(c.maxSignalDelayBars, 12);
   assert.throws(() => validateLinePatternConfig({ scoreWeightRR: 21 }), /sum to 100/);
   assert.throws(() => validateLinePatternConfig({ invalidationBars: 201 }), /cannot exceed projectionBars/);
 });
@@ -87,4 +89,20 @@ test("configuration validation prevents impossible or unsafe ranges", () => {
   assert.throws(() => validateLinePatternConfig({ historyBars: 200 }), /historyBars/);
   assert.throws(() => validateLinePatternConfig({ minSimilarity: 1.5 }), /percentage/);
   assert.throws(() => validateLinePatternConfig({ minNetRR: 0 }), /greater than zero/);
+});
+
+
+test("net RR includes fee, slippage and direction-aware funding estimate", () => {
+  const base = { ...DEFAULT_LINE_PATTERN_CONFIG, takerFee: 0.0006, slippageBps: 3, fundingRate: 0 };
+  const longNoFunding = calculateNetRR("LONG", 100, 98, 106, base, 8);
+  const longPayFunding = calculateNetRR("LONG", 100, 98, 106, { ...base, fundingRate: 0.001 }, 8);
+  const shortReceiveFunding = calculateNetRR("SHORT", 100, 102, 94, { ...base, fundingRate: 0.001 }, 8);
+  assert.ok(longPayFunding < longNoFunding);
+  assert.ok(shortReceiveFunding > longNoFunding);
+  assert.ok(longNoFunding > 0);
+});
+
+test("new scan fairness settings reject unsafe values", () => {
+  assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 21 }), /refreshSymbolsPerTick/);
+  assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
 });
