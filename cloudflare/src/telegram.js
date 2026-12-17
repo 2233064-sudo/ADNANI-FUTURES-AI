@@ -53,6 +53,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
 /pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
+/pattern backtest start – شروع بک‌تست همه ارزها | /pattern backtest status – گزارش پیشرفت
 / pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
 /errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
@@ -236,6 +237,16 @@ async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
     case "pattern": {
+      if (args[0] === "backtest" && args[1] === "start") {
+        const job = await import("./pattern_backtest_job.js");
+        const symbols = (await store.snapshot(db)).settings.symbols;
+        const started = await job.startPatternBacktest(db, symbols, actor);
+        return `🧪 بک‌تست آغاز شد. هر اجرای زمان‌بندی‌شده یک ارز را بررسی می‌کند.\nارزها: ${started.symbols.length} | کندل: ${started.bars} | فولد: ${started.folds}\nبرای گزارش: /pattern backtest status`;
+      }
+      if (args[0] === "backtest" && args[1] === "status") {
+        const job = await import("./pattern_backtest_job.js");
+        return { html: job.formatPatternBacktest(await job.patternBacktestStatus(db)) };
+      }
       if (args[0] === "set" && args.length >= 3) {
         const cfg = await updatePatternConfig(db, args[1], args.slice(2).join(" "), actor);
         return { html: await patternStatusText(db), markup: { inline_keyboard: [[{ text: "🎯 فعال‌سازی استراتژی", callback_data: "af:pattern:on:confirm" }], [{ text: "↩️ بازگشت به فیلترها", callback_data: "af:pattern:off:confirm" }]] } };
@@ -597,6 +608,13 @@ let SUBS = null;
 export const setSubscriberNotifier = (f) => { SUBS = f; };
 /** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
 export async function deliver(env, kind, s, notifySubscribers = null) {
+  if (kind === "pattern_backtest") {
+    for (const chat of await adminChats(env)) {
+      try { await send(env, chat, s.text, undefined, { parse_mode: "HTML" }); }
+      catch (e) { await store.log(env.DB, "WARN", "deliver", `pattern backtest ${chat}: ${e.message}`); }
+    }
+    return;
+  }
   const isPattern = kind === "pattern_signal";
   const isPatternInvalid = kind === "pattern_invalid";
   const signal = isPattern || isPatternInvalid ? s.signal : s;
