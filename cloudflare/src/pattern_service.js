@@ -128,7 +128,9 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
 
   await monitorPatternPaths(db, caches, config, notify);
   const candidates = [];
-  if (!snap.settings.paused) {
+  // Do not publish a 'best of market' signal while even one configured symbol is still
+  // missing its full, gap-free history. Otherwise a warm subset could win by default.
+  if (!snap.settings.paused && missing.length === 0) {
     for (const symbol of symbols) {
       const row = caches[symbol];
       if (!row || row.candles.length < config.historyBars) continue;
