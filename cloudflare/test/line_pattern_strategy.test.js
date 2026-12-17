@@ -53,6 +53,18 @@ test("pattern matches are historical, non-overlapping and end before the query",
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].end + 1);
 });
 
+test("optimized rolling correlation matches the reference z-score/Pearson calculation", () => {
+  const cs = candles(3000);
+  const c = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0, matchCount: 20 };
+  const result = findPatternMatches(cs, c);
+  assert.ok(result.matches.length > 0);
+  const m = result.matches[0];
+  const query = zscore(cs.slice(-c.patternBars).map((x) => x.close));
+  const candidate = zscore(cs.slice(m.start, m.start + c.patternBars).map((x) => x.close));
+  assert.ok(Math.abs(m.similarity - pearson(query, candidate)) < 1e-9);
+  assert.equal(m.path.length, c.projectionBars + 1);
+});
+
 test("strategy ignores forming candles and requires configured closed history", () => {
   const cs = candles(3001);
   const now = cs[3000].ts + 30000;
