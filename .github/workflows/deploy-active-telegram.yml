@@ -1,0 +1,60 @@
+name: deploy-active-telegram
+
+# The live Telegram bot is served by adnani-kucoin-staging.
+# Keep this deployment separate from the isolated research worker.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/deploy-active-telegram.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-active-telegram
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cloudflare
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+        working-directory: .
+      - run: python -m pytest -q
+        working-directory: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node build.mjs
+      - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
+      - run: node --test test/*.test.js
+      - name: Apply additive D1 migrations to active bot database
+        run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-staging --remote --config wrangler.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy active Telegram Worker (preserve existing secrets)
+        run: npx --yes wrangler@4 deploy --config wrangler.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Verify active Worker and Telegram Bot API
+        run: |
+          set -e
+          base="https://adnani-kucoin-staging.tir140412.workers.dev"
+          health="$(curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$base/health")"
+          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected")process.exit(1);console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron?.healthy);});'
+          telegram="$(curl --retry 3 --retry-delay 3 --retry-all-errors -fsS "$base/telegram-health")"
+          echo "$telegram" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.botUsername!=="CryptoSignalPersianBot")process.exit(1);console.log("Telegram Bot API: OK; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured,"; pending updates:",x.pendingUpdates);});'
