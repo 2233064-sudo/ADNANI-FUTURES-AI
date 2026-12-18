@@ -228,7 +228,8 @@ test("new scan fairness settings reject unsafe values", () => {
   assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 9 }), /refreshSymbolsPerTick/);
   assert.throws(() => validateLinePatternConfig({ analysisSymbolsPerTick: 5 }), /analysisSymbolsPerTick/);
   assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
-  assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 6 }), /backtestDecisionsPerTick/);
+  assert.equal(validateLinePatternConfig({ backtestDecisionsPerTick: 10 }).backtestDecisionsPerTick, 10);
+  assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 11 }), /backtestDecisionsPerTick/);
 });
 
 
