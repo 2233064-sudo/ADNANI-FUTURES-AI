@@ -9,6 +9,7 @@ This module is isolated from the legacy filter engine. It does not place exchang
 - `/pattern set minSimilarity 0.85` — change a strategy threshold.
 - `/pattern backtest start` — queue a resumable walk-forward paper backtest for the configured symbol list.
 - `/pattern backtest status` — view per-symbol win rate, profit factor, maximum drawdown and trade count.
+- `/pattern backtest history` — review the latest 12 completed runs with the config snapshot, per-symbol metrics, skipped symbols and explicit research-only assumptions.
 - Button `🎯 استراتژی الگو` — show and confirm activation.
 - Button `↩️ بازگشت به حالت قبل` — confirm exact filter restoration.
 
