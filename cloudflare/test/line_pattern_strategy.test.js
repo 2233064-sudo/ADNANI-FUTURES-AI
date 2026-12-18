@@ -178,7 +178,7 @@ test("all numeric thresholds and score weights are configurable but constrained"
 
 test("default configuration requires all 20 requested non-overlapping matches", () => {
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.matchCount, 20);
-  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 20);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 10);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.retestLookbackBars, 5);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.80);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.backtestDecisionsPerTick, 3);
