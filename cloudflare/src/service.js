@@ -404,6 +404,28 @@ export { MIN_BARS };
  * status from the same exit model, including the still-forming candle. The official outcome is still only recorded
  * by the cron on closed candles (no look-ahead, no intrabar guessing).
  */
+/** Confirmed swing structure from closed candles only; forming candles never define a pivot. */
+export function deriveMarketStructure(candles, timeframe, now = Date.now()) {
+  const step = tfMs(timeframe);
+  const closed = (candles || []).filter((c) => Number.isFinite(Number(c.ts)) && Number(c.ts) + step <= now);
+  const highs = [], lows = [];
+  for (let i = 2; i < closed.length - 2; i++) {
+    const c = closed[i], around = closed.slice(i - 2, i + 3).filter((_, j) => j !== 2);
+    if (around.every((x) => c.high > x.high)) highs.push({ ts: c.ts, price: c.high });
+    if (around.every((x) => c.low < x.low)) lows.push({ ts: c.ts, price: c.low });
+  }
+  if (highs.length < 2 || lows.length < 2) return null;
+  const h = highs.slice(-2), l = lows.slice(-2);
+  const highTag = h[1].price > h[0].price ? "HH" : h[1].price < h[0].price ? "LH" : "EQ";
+  const lowTag = l[1].price > l[0].price ? "HL" : l[1].price < l[0].price ? "LL" : "EQ";
+  let bias = "RANGE";
+  if (highTag === "HH" && lowTag === "HL") bias = "BULLISH";
+  else if (highTag === "LH" && lowTag === "LL") bias = "BEARISH";
+  else if (highTag === "HH" && lowTag === "LL") bias = "EXPANDING";
+  else if (highTag === "LH" && lowTag === "HL") bias = "CONTRACTING";
+  return { timeframe, bias, highTag, lowTag, lastHigh: h[1], previousHigh: h[0], lastLow: l[1], previousLow: l[0], closedBars: closed.length };
+}
+
 export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() } = {}) {
   const sg0 = await getSignal(db, sigId);
   if (!sg0) return null;
@@ -438,5 +460,6 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
     dist: { sl: dir * (price - stopNow) / price, tp1: dir * (a.tp1 - price) / price, tp2: a.tp2 ? dir * (a.tp2 - price) / price : null },
     provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: Math.max(0, expiryBars - barsHeld),
     risk_amount: a.risk && a.risk.risk_amount ? a.risk.risk_amount : null,
+    structure: deriveMarketStructure(bars, a.timeframe, now),
   };
 }
