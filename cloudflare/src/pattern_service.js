@@ -74,7 +74,7 @@ async function updateSymbol(db, kc, symbol, config, now, cached) {
     const trimmed = { ...cached, candles: cached.candles.filter((x) => x.ts <= end) };
     return updateSymbol(db, kc, symbol, config, now, trimmed);
   }
-  if (end - last.ts > step * 180) return bootstrapSymbol(db, kc, symbol, config, now);
+  if (end - last.ts > step * 180 && cached.complete === true) return bootstrapSymbol(db, kc, symbol, config, now);
   const added = closedOnly(await kc.klines(symbol, tf, last.ts + step, end, { nowMs: now, maxPages: 3 }), tf, now);
   if (!added.length) return cached;
   const merged = [...cached.candles, ...added].sort((a, b) => a.ts - b.ts);
