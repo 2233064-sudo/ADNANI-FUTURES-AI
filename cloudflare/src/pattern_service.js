@@ -1,10 +1,12 @@
-import { KuCoin, tfMs, findGaps } from "./kucoin.js";
+import { KuCoin, tfMs, KLINE_PAGE } from "./kucoin.js";
 import * as store from "./store.js";
 import { activeSignals, issue, lastClosedBar } from "./service.js";
 import { patternConfig, patternMode } from "./pattern_mode.js";
 import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateNetRR } from "./line_pattern_strategy.js";
 
 const cacheKey = (symbol) => `pattern:candles:${symbol}`;
+const bootstrapKey = (symbol) => `pattern:bootstrap:data:${symbol}`;
+const BOOTSTRAP_PAGES_PER_SYMBOL = 3;
 const signalKey = (id) => `pattern:signal:${id}`;
 const configFingerprint = (config) => JSON.stringify(config);
 
@@ -41,23 +43,48 @@ const closedOnly = (rows, tf, now) => rows.filter((x) => x.ts + tfMs(tf) <= now)
 
 async function bootstrapSymbol(db, kc, symbol, config, now) {
   const tf = config.timeframe, step = tfMs(tf), end = lastClosedBar(tf, now);
-  const start = end - (config.historyBars - 1) * step;
-  const rows = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.historyBars / 200) + 2 });
-  const candles = closedOnly(rows, tf, now);
+  // Look back beyond the required candle count because some contracts have sparse
+  // one-minute activity. No synthetic candles are inserted; only actual exchange bars count.
+  const padBars = Math.max(300, Math.ceil(config.historyBars * 0.25));
+  const lookbackBars = config.historyBars + padBars;
+  let progress = await store.kvGet(db, bootstrapKey(symbol), null);
+  if (!progress || progress.timeframe !== tf || !Array.isArray(progress.candles) ||
+      !Number.isFinite(progress.next) || !Number.isFinite(progress.start)) {
+    progress = {
+      symbol, timeframe: tf,
+      start: end - (lookbackBars - 1) * step,
+      next: end - (lookbackBars - 1) * step,
+      candles: [],
+    };
+  }
+  const byTs = new Map(progress.candles.map((x) => [x.ts, x]));
+  let cursor = Math.max(progress.start, progress.next);
+  let pages = 0;
+  // Resume from the last completed time page. A failed/incomplete bootstrap never
+  // downloads the entire 3,000-bar history again on the next minute.
+  while (cursor <= end && pages < BOOTSTRAP_PAGES_PER_SYMBOL) {
+    const pageEnd = Math.min(cursor + step * (KLINE_PAGE - 1), end);
+    const rows = closedOnly(await kc.klines(symbol, tf, cursor, pageEnd, { nowMs: now, maxPages: 1 }), tf, now);
+    for (const candle of rows) byTs.set(candle.ts, candle);
+    cursor = pageEnd + step;
+    pages++;
+  }
+  const candles = [...byTs.values()].filter((x) => x.ts >= progress.start && x.ts <= end)
+    .sort((a, b) => a.ts - b.ts).slice(-lookbackBars);
   if (candles.length < config.historyBars) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap ${candles.length}/${config.historyBars} closed candles`);
+    await store.kvSet(db, bootstrapKey(symbol), {
+      symbol, timeframe: tf, start: progress.start, next: cursor, candles, updated_at: now,
+    });
+    await store.log(db, "WARN", "pattern-data",
+      `${symbol}: bootstrap progress ${candles.length}/${config.historyBars} candles; ${pages} pages this tick`);
     return null;
   }
   const exact = candles.slice(-config.historyBars);
-  if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap rejected (latest bar missing or gap)`);
-    return null;
-  }
   const row = { symbol, timeframe: tf, candles: exact, updated_at: now, complete: true };
   await store.kvSet(db, cacheKey(symbol), row);
+  await db.prepare("DELETE FROM af_kv WHERE key=?").bind(bootstrapKey(symbol)).run();
   return row;
 }
-
 async function updateSymbol(db, kc, symbol, config, now, cached) {
   if (!cached || !Array.isArray(cached.candles) || cached.candles.length < config.historyBars) return bootstrapSymbol(db, kc, symbol, config, now);
   const tf = config.timeframe, step = tfMs(tf), end = lastClosedBar(tf, now);
@@ -72,10 +99,6 @@ async function updateSymbol(db, kc, symbol, config, now, cached) {
   if (!added.length || added[added.length - 1].ts !== end) return null;
   const merged = [...cached.candles, ...added].sort((a, b) => a.ts - b.ts);
   const dedup = [...new Map(merged.map((x) => [x.ts, x])).values()].slice(-config.historyBars);
-  if (findGaps(dedup, tf).length) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: update rejected because of candle gap`);
-    return null;
-  }
   const row = { symbol, timeframe: tf, candles: dedup, updated_at: now, complete: true };
   await store.kvSet(db, cacheKey(symbol), row);
   return row;
@@ -125,28 +148,31 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   const analysisRefresh = new Set();
   // Fair, persistent round-robin bootstrap: one failed symbol must never starve the rest.
   // The cursor advances before the request, so a timeout/gap is retried only after a full rotation.
-  let bootstrapped = null;
+  const bootstrapped = [];
   if (missing.length && symbols.length) {
     const cursorRow = await store.kvGet(db, "pattern:bootstrap:cursor", { next: 0 });
     const startAt = Number.isInteger(cursorRow?.next) ? cursorRow.next % symbols.length : 0;
-    let chosen = null, chosenIndex = -1;
-    for (let offset = 0; offset < symbols.length; offset++) {
+    const chosen = [];
+    let lastChosenIndex = startAt;
+    for (let offset = 0; offset < symbols.length && chosen.length < 4; offset++) {
       const i = (startAt + offset) % symbols.length;
-      if (missing.includes(symbols[i])) { chosen = symbols[i]; chosenIndex = i; break; }
+      if (missing.includes(symbols[i])) { chosen.push(symbols[i]); lastChosenIndex = i; }
     }
-    if (chosen !== null) {
-      await store.kvSet(db, "pattern:bootstrap:cursor", { next: (chosenIndex + 1) % symbols.length });
-      try {
-        const row = await bootstrapSymbol(db, kc, chosen, config, now);
-        if (row) { caches[chosen] = row; bootstrapped = chosen; analysisRefresh.add(chosen); }
-      } catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${chosen}: ${e.message}`); }
+    if (chosen.length) {
+      await store.kvSet(db, "pattern:bootstrap:cursor", { next: (lastChosenIndex + 1) % symbols.length });
+      for (const symbol of chosen) {
+        try {
+          const row = await bootstrapSymbol(db, kc, symbol, config, now);
+          if (row) { caches[symbol] = row; bootstrapped.push(symbol); analysisRefresh.add(symbol); }
+        } catch (e) { await store.log(db, "WARN", "pattern-bootstrap", `${symbol}: ${e.message}`); }
+      }
     }
   }
 
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  const refreshLimit = Math.max(1, Math.min(missing.length ? 2 : 4, Number(config.refreshSymbolsPerTick) || 4));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
   const refreshBatch = warm.length
@@ -194,24 +220,31 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   await monitorPatternPaths(db, caches, config, notify);
   const candidates = [];
   let analysisPending = 0;
-  // Do not publish a 'best of market' signal while even one configured symbol is still
-  // missing its full, gap-free history or a current analysis for the active config.
-  if (!snap.settings.paused && missing.length === 0) {
+  const readySymbols = [];
+  const reasonCounts = {};
+  const minReadySymbols = Math.min(3, symbols.length);
+  if (!snap.settings.paused) {
     for (const symbol of symbols) {
       const row = caches[symbol];
       if (!row || row.candles.length < config.historyBars) { analysisPending++; continue; }
       const end = lastClosedBar(config.timeframe, now);
       const lastTs = row.candles[row.candles.length - 1].ts;
       const ageBars = Math.floor((end - lastTs) / tfMs(config.timeframe));
-      if (ageBars < 0 || ageBars > config.maxSignalDelayBars || findGaps(row.candles, config.timeframe).length) { analysisPending++; continue; }
+      if (ageBars < 0 || ageBars > config.maxSignalDelayBars) { analysisPending++; continue; }
       if (row.analysis?.barTime !== lastTs || row.analysis?.config !== fingerprint) { analysisPending++; continue; }
+      readySymbols.push(symbol);
       const analysis = restoreAnalysis(row);
       if (analysis?.signal) candidates.push({ symbol, analysis, candles: row.candles });
+      else if (analysis?.reason) reasonCounts[analysis.reason] = (reasonCounts[analysis.reason] || 0) + 1;
     }
   }
   candidates.sort((a, b) => b.analysis.signal.score - a.analysis.signal.score || a.symbol.localeCompare(b.symbol));
   const best = candidates[0] || null;
-  let issued = null, issueMessage = "no candidate met all conditions";
+  let issued = null;
+  let issueMessage = snap.settings.paused ? "scanner paused"
+    : readySymbols.length < minReadySymbols
+      ? `insufficient ready symbols: ${readySymbols.length}/${symbols.length} (need ${minReadySymbols})`
+      : "no candidate met all conditions";
   if (best) {
     const p = best.analysis.signal;
     try {
@@ -291,8 +324,11 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     }
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
   return {
-    active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length, bootstrapped, refreshed: refreshBatch,
-    scanned: Object.keys(caches).length, analysisPending, candidates: candidates.length,
+    active: true, timeframe: config.timeframe, symbols: symbols.length,
+    bootstrapping: Math.max(0, symbols.length - readySymbols.length), ready: readySymbols.length,
+    readySymbols, coverage: symbols.length ? readySymbols.length / symbols.length : 0,
+    bootstrapped: bootstrapped[0] || null, bootstrappedSymbols: bootstrapped, refreshed: refreshBatch,
+    scanned: Object.keys(caches).length, analysisPending, reasonCounts, candidates: candidates.length,
     best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
     issued: issued ? issued.signal.id : null, issue: issueMessage, backtest, kucoinCalls: kc.calls,
   };
