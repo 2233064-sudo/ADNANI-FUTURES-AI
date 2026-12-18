@@ -20,7 +20,7 @@ export async function updatePatternConfig(db, key, raw, actor) {
   if (key !== "timeframe") {
     value = Number(raw);
     if (!Number.isFinite(value)) throw new Error(`invalid numeric value for ${key}`);
-    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
+    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
   }
   if (!Object.hasOwn(TIMEFRAMES, value) && key === "timeframe") throw new Error(`unsupported timeframe ${value}`);
   const current = await patternConfig(db);
@@ -82,10 +82,13 @@ export function summarizePatternProgress(symbols, caches, config) {
   const rows = symbols.map((symbol) => {
     const row = caches[symbol];
     const candles = Array.isArray(row?.candles) ? row.candles : [];
-    const complete = Boolean(row?.timeframe === config.timeframe && candles.length >= config.historyBars);
+    const complete = Boolean(row?.timeframe === config.timeframe && row?.complete === true && candles.length >= config.historyBars && !(row.gapCount > 0) && row.latestBarOk !== false);
     const lastTs = candles.length ? candles[candles.length - 1].ts : null;
     const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
-    return { symbol, candles: candles.length, complete, analyzed, reason: row?.analysis?.result?.reason || null };
+    const reason = complete
+      ? (row?.analysis?.result?.reason || (analyzed ? "تحلیل انجام شده" : "در انتظار تحلیل"))
+      : (candles.length ? `داده ناقص ${candles.length}/${config.historyBars}؛ شکاف ${Number(row?.gapCount || 0)}؛ آخرین کندل ${row?.latestBarOk === false ? "غایب" : "موجود"}` : "تاریخچه دریافت نشده");
+    return { symbol, candles: candles.length, complete, analyzed, reason };
   });
   return {
     total: rows.length,
@@ -114,11 +117,11 @@ export async function patternStatusText(db) {
   ];
   if (progress.pendingHistory.length) {
     lines.push("تاریخچه ناقص:");
-    for (const item of progress.pendingHistory.slice(0, 6)) lines.push(`• ${item.symbol}: ${item.candles}/${c.historyBars}`);
+    for (const item of progress.pendingHistory.slice(0, 6)) lines.push(`• ${item.symbol}: ${item.candles}/${c.historyBars} | ${item.reason}`);
     if (progress.pendingHistory.length > 6) lines.push(`• و ${progress.pendingHistory.length - 6} ارز دیگر`);
   }
   if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
-  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: ${last.scanned || 0}/${last.symbols || progress.total} بررسی | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
+  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | داده بارگذاری‌شده ${last.loaded ?? last.scanned ?? 0} | تحلیل در انتظار ${last.analysisPending || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
   lines.push(
     `الگوی مقایسه: ${c.patternBars} کندل | ادامه: ${c.projectionBars}`,
     `حداقل شباهت: ${c.minSimilarity} | غلبه: ${Math.round(c.dominancePct * 100)}%`,
