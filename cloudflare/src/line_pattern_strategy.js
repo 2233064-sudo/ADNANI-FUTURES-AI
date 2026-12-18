@@ -357,6 +357,26 @@ export function findBreakRetest(candles, candidates, direction, config, atr, tol
   return null;
 }
 
+export function findTrendlineRejection(candles, trend, direction, lookbackBars = 1, tolerance = 0) {
+  if (!Array.isArray(candles) || candles.length < 2 || !trend || typeof trend.valueAt !== "function") return null;
+  const n = candles.length, last = candles[n - 1];
+  const lineNow = trend.valueAt(n - 1);
+  const confirmed = direction === "LONG"
+    ? last.close > lineNow && last.close > last.open
+    : last.close < lineNow && last.close < last.open;
+  if (!confirmed) return null;
+  const window = Math.max(1, Math.min(10, Math.trunc(Number(lookbackBars) || 1)));
+  const start = Math.max(0, n - window);
+  for (let i = n - 1; i >= start; i--) {
+    const candle = candles[i], level = trend.valueAt(i);
+    const touched = direction === "LONG"
+      ? candle.low <= level + tolerance && candle.close > level
+      : candle.high >= level - tolerance && candle.close < level;
+    if (touched) return { index: i, value: level, confirmationIndex: n - 1, barsSinceTouch: n - 1 - i };
+  }
+  return null;
+}
+
 function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = []) {
   const reject = (code) => { diagnostics.push({ setup: type, direction, code }); return null; };
   const n = candles.length, last = candles[n - 1], prev = candles[n - 2], before = candles[n - 3];
@@ -368,11 +388,9 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
   let sl = null, tp = null, touches = 0, reference = null;
   if (type === "A") {
     if (!trend) return reject("no_valid_trendline");
+    const rejection = findTrendlineRejection(candles, trend, direction, c.retestLookbackBars, tol);
+    if (!rejection) return reject("trendline_rejection_not_confirmed");
     const y = trend.valueAt(n - 1);
-    const rejected = direction === "LONG"
-      ? last.low <= y + tol && last.close > y && last.close > last.open
-      : last.high >= y - tol && last.close < y && last.close < last.open;
-    if (!rejected) return reject("trendline_rejection_not_confirmed");
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
@@ -382,7 +400,7 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
       const opposing = rising?.valueAt(n - 1);
       tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTarget(dominantMatch, entry, direction);
     }
-    touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
+    touches = trend.touches; reference = { type: "trendline", value: y, line: trend, touchIndex: rejection.index, barsSinceTouch: rejection.barsSinceTouch };
   } else {
     // A break can be followed by a retest several closed candles later; the final candle must still confirm direction.
     const candidates = direction === "LONG"
