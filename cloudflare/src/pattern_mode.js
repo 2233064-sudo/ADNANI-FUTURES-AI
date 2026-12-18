@@ -77,12 +77,49 @@ export async function restorePreviousFilters(db, actor) {
   return { changed: true, mode: inactive };
 }
 
+export function summarizePatternProgress(symbols, caches, config) {
+  const fingerprint = JSON.stringify(config);
+  const rows = symbols.map((symbol) => {
+    const row = caches[symbol];
+    const candles = Array.isArray(row?.candles) ? row.candles : [];
+    const complete = Boolean(row?.timeframe === config.timeframe && candles.length >= config.historyBars);
+    const lastTs = candles.length ? candles[candles.length - 1].ts : null;
+    const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
+    return { symbol, candles: candles.length, complete, analyzed, reason: row?.analysis?.result?.reason || null };
+  });
+  return {
+    total: rows.length,
+    complete: rows.filter((x) => x.complete).length,
+    analyzed: rows.filter((x) => x.analyzed).length,
+    pendingHistory: rows.filter((x) => !x.complete),
+    pendingAnalysis: rows.filter((x) => x.complete && !x.analyzed),
+    rows,
+  };
+}
+
 export async function patternStatusText(db) {
-  const mode = await patternMode(db), c = await patternConfig(db);
-  return [
+  const mode = await patternMode(db), c = await patternConfig(db), snap = await store.snapshot(db);
+  const symbols = snap.settings.symbols || [];
+  const entries = await Promise.all(symbols.map(async (symbol) => [symbol, await store.kvGet(db, `pattern:candles:${symbol}`, null)]));
+  const caches = Object.fromEntries(entries);
+  const progress = summarizePatternProgress(symbols, caches, c);
+  const heartbeat = await store.kvGet(db, "heartbeat:cron", null);
+  const last = heartbeat?.pattern;
+  const lines = [
     "🎯 استراتژی خطوط + کپی الگوی کندلی",
     `وضعیت: ${mode.active ? "🟢 فعال" : "⚪ غیرفعال"}`,
     `تایم‌فریم: ${c.timeframe} | تاریخچه: ${c.historyBars} کندل بسته`,
+    `پیشرفت داده: ${progress.complete}/${progress.total} ارز کامل | در انتظار: ${progress.pendingHistory.length}`,
+    `تحلیل جاری: ${progress.analyzed}/${progress.total} ارز`,
+  ];
+  if (progress.pendingHistory.length) {
+    lines.push("تاریخچه ناقص:");
+    for (const item of progress.pendingHistory.slice(0, 6)) lines.push(`• ${item.symbol}: ${item.candles}/${c.historyBars}`);
+    if (progress.pendingHistory.length > 6) lines.push(`• و ${progress.pendingHistory.length - 6} ارز دیگر`);
+  }
+  if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
+  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: ${last.scanned || 0}/${last.symbols || progress.total} بررسی | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
+  lines.push(
     `الگوی مقایسه: ${c.patternBars} کندل | ادامه: ${c.projectionBars}`,
     `حداقل شباهت: ${c.minSimilarity} | غلبه: ${Math.round(c.dominancePct * 100)}%`,
     `تعداد تطبیق: ${c.matchCount} | حداقل تطبیق: ${c.minMatches}`,
@@ -95,5 +132,6 @@ export async function patternStatusText(db) {
     `بک‌تست: ${c.backtestBars} کندل | ${c.backtestFolds} فولد | هر ${c.backtestStepBars} کندل | ${c.backtestDecisionsPerTick} تصمیم در هر دقیقه`,
     "حالت اجرا: Paper / فقط سیگنال پژوهشی؛ ارسال سفارش واقعی غیرفعال است.",
     "تغییر پارامتر: /pattern set timeframe 1m یا /pattern set minSimilarity 0.85",
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
