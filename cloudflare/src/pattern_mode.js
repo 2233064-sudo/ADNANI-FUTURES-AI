@@ -77,15 +77,22 @@ export async function restorePreviousFilters(db, actor) {
   return { changed: true, mode: inactive };
 }
 
-export function summarizePatternProgress(symbols, caches, config) {
+export function summarizePatternProgress(symbols, caches, config, bootstrap = {}) {
   const fingerprint = JSON.stringify(config);
   const rows = symbols.map((symbol) => {
     const row = caches[symbol];
     const candles = Array.isArray(row?.candles) ? row.candles : [];
+    const partial = bootstrap[symbol];
+    const partialCandles = Array.isArray(partial?.candles) ? partial.candles : [];
+    const count = candles.length ? candles.length : partialCandles.length;
     const complete = Boolean(row?.timeframe === config.timeframe && candles.length >= config.historyBars);
+    const bootstrapping = !complete && partial?.timeframe === config.timeframe && partialCandles.length > 0;
     const lastTs = candles.length ? candles[candles.length - 1].ts : null;
     const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
-    return { symbol, candles: candles.length, complete, analyzed, reason: row?.analysis?.result?.reason || null };
+    return {
+      symbol, candles: count, complete, bootstrapping, analyzed,
+      reason: row?.analysis?.result?.reason || null,
+    };
   });
   return {
     total: rows.length,
@@ -100,9 +107,14 @@ export function summarizePatternProgress(symbols, caches, config) {
 export async function patternStatusText(db) {
   const mode = await patternMode(db), c = await patternConfig(db), snap = await store.snapshot(db);
   const symbols = snap.settings.symbols || [];
-  const entries = await Promise.all(symbols.map(async (symbol) => [symbol, await store.kvGet(db, `pattern:candles:${symbol}`, null)]));
-  const caches = Object.fromEntries(entries);
-  const progress = summarizePatternProgress(symbols, caches, c);
+  const entries = await Promise.all(symbols.map(async (symbol) => [
+    symbol,
+    await store.kvGet(db, `pattern:candles:${symbol}`, null),
+    await store.kvGet(db, `pattern:bootstrap:data:${symbol}`, null),
+  ]));
+  const caches = Object.fromEntries(entries.map(([symbol, row]) => [symbol, row]));
+  const bootstrap = Object.fromEntries(entries.map(([symbol, , row]) => [symbol, row]));
+  const progress = summarizePatternProgress(symbols, caches, c, bootstrap);
   const heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const last = heartbeat?.pattern;
   const lines = [
@@ -114,7 +126,10 @@ export async function patternStatusText(db) {
   ];
   if (progress.pendingHistory.length) {
     lines.push("تاریخچه ناقص:");
-    for (const item of progress.pendingHistory.slice(0, 6)) lines.push(`• ${item.symbol}: ${item.candles}/${c.historyBars}`);
+    for (const item of progress.pendingHistory.slice(0, 6)) {
+      const suffix = item.bootstrapping ? " | دریافت ادامه دارد" : " | هنوز شروع نشده";
+      lines.push(`• ${item.symbol}: ${item.candles}/${c.historyBars}${suffix}`);
+    }
     if (progress.pendingHistory.length > 6) lines.push(`• و ${progress.pendingHistory.length - 6} ارز دیگر`);
   }
   if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
@@ -122,7 +137,10 @@ export async function patternStatusText(db) {
     .reduce((acc, x) => { acc[x.reason] = (acc[x.reason] || 0) + 1; return acc; }, {});
   const reasonSummary = Object.entries(reasons).map(([reason, count]) => `${reason}: ${count}`).join(" | ");
   if (reasonSummary) lines.push(`علت نبود کاندیدا: ${reasonSummary}`);
-  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | بررسی ${last.scanned || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
+  if (last) lines.push(
+    `آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | بررسی ${last.scanned || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`,
+    `آخرین دور دریافت داده: ${(last.bootstrappedSymbols || []).length} ارز تکمیل‌شده | ${(last.refreshed || []).length} ارز به‌روزرسانی‌شده`,
+  );
   lines.push(
     `الگوی مقایسه: ${c.patternBars} کندل | ادامه: ${c.projectionBars}`,
     `حداقل شباهت: ${c.minSimilarity} | غلبه: ${Math.round(c.dominancePct * 100)}%`,

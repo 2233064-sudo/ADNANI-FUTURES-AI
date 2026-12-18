@@ -78,3 +78,19 @@ test("pattern progress marks config-mismatched analysis stale", () => {
   assert.equal(progress.analyzed, 0);
   assert.equal(progress.pendingHistory[0].candles, 2);
 });
+
+test("pattern progress reports resumable bootstrap candle counts instead of zero", () => {
+  const config = { timeframe: "1m", historyBars: 3000, minScore: 70 };
+  const partial = {
+    ETH: { timeframe: "1m", candles: Array.from({ length: 2999 }, (_, i) => ({ ts: i + 1 })) },
+    DOGE: { timeframe: "1m", candles: Array.from({ length: 1625 }, (_, i) => ({ ts: i + 1 })) },
+  };
+  const progress = summarizePatternProgress(["ETH", "DOGE", "ADA"], {}, config, partial);
+  assert.equal(progress.complete, 0);
+  assert.equal(progress.pendingHistory[0].candles, 2999);
+  assert.equal(progress.pendingHistory[0].bootstrapping, true);
+  assert.equal(progress.pendingHistory[1].candles, 1625);
+  assert.equal(progress.pendingHistory[1].bootstrapping, true);
+  assert.equal(progress.pendingHistory[2].candles, 0);
+  assert.equal(progress.pendingHistory[2].bootstrapping, false);
+});
