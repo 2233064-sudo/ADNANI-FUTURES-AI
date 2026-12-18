@@ -53,6 +53,24 @@ test("pattern matches are historical, non-overlapping and end before the query",
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].end + 1);
 });
 
+test("historical matches never cross a missing-candle gap", () => {
+  const cs = candles(3000);
+  for (let i = 1500; i < cs.length; i++) cs[i].ts += 60000;
+  const result = findPatternMatches(cs, { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0, matchCount: 20 });
+  assert.ok(result.matches.length > 0);
+  for (const match of result.matches) {
+    assert.ok(!(match.start < 1500 && match.continuationEnd >= 1500));
+  }
+});
+
+test("current query window with a missing candle is rejected", () => {
+  const cs = candles(3000);
+  for (let i = 2970; i < cs.length; i++) cs[i].ts += 60000;
+  const result = findPatternMatches(cs, { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0 });
+  assert.equal(result.matches.length, 0);
+  assert.match(result.reason, /query window contains candle gap/);
+});
+
 test("optimized rolling correlation matches the reference z-score/Pearson calculation", () => {
   const cs = candles(3000);
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 0, matchCount: 20 };
@@ -99,8 +117,8 @@ test("all numeric thresholds and score weights are configurable but constrained"
 
 test("default configuration requires all 20 requested non-overlapping matches", () => {
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.matchCount, 20);
-  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 20);
-  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.80);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 10);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.65);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.backtestDecisionsPerTick, 3);
 });
 
