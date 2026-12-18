@@ -163,6 +163,7 @@ export function signalClosureReport(s, rows = []) {
   const exit = s.exit_price ?? d.exit_price ?? (events.length ? events[events.length - 1].price : null);
   const result = s.result_r ?? d.result_r ?? null;
   const reasonFa = {
+    "TP1": "هدف اول محقق شد و کل موقعیت طبق مدل خروج بسته شد.",
     "stop loss hit": "قیمت به حد ضرر اولیه رسیده است.",
     "TP1 then break-even stop": "هدف اول محقق شد؛ سپس باقی‌مانده در نقطه سربه‌سر بسته شد.",
     "TP1 and TP2 reached": "هدف اول و سپس هدف دوم محقق شدند.",
