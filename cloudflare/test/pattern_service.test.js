@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { staleAnalysisSymbols } from "../src/pattern_service.js";
+import { staleAnalysisSymbols, patternAnalysisBudget } from "../src/pattern_service.js";
 
 test("stale analysis is refreshed when config changes without a new candle", () => {
   const symbols = ["BTC", "ETH", "SOL", "XRP"];
@@ -18,4 +18,12 @@ test("analysis refresh ignores missing caches and already-current symbols", () =
     ETH: { candles: [{ ts: 2000 }], analysis: { barTime: 1000, config: "v1" } },
   };
   assert.deepEqual(staleAnalysisSymbols(symbols, caches, "v2"), ["ETH"]);
+});
+
+
+test("pattern analysis budget stays bounded per cron tick", () => {
+  assert.equal(patternAnalysisBudget({}), 2);
+  assert.equal(patternAnalysisBudget({ analysisSymbolsPerTick: 1 }), 1);
+  assert.equal(patternAnalysisBudget({ analysisSymbolsPerTick: 4 }), 4);
+  assert.equal(patternAnalysisBudget({ analysisSymbolsPerTick: 8 }), 4);
 });

@@ -7,8 +7,12 @@ import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateN
 const cacheKey = (symbol) => `pattern:candles:${symbol}`;
 const bootstrapKey = (symbol) => `pattern:bootstrap:data:${symbol}`;
 const BOOTSTRAP_PAGES_PER_SYMBOL = 3;
+
+export function patternAnalysisBudget(config = {}) {
+  return Math.max(1, Math.min(4, Number(config.analysisSymbolsPerTick) || 2));
+}
 const signalKey = (id) => `pattern:signal:${id}`;
-const configFingerprint = (config) => JSON.stringify(config);
+const configFingerprint = (config) => JSON.stringify({ analysisAlgorithm: 2, config });
 
 export function staleAnalysisSymbols(symbols, caches, fingerprint) {
   return symbols.filter((symbol) => {
@@ -172,7 +176,8 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(missing.length ? 2 : 4, Number(config.refreshSymbolsPerTick) || 4));
+  const analysisBudget = patternAnalysisBudget(config);
+  const refreshLimit = Math.max(1, Math.min(missing.length ? 2 : 4, Number(config.refreshSymbolsPerTick) || 4, analysisBudget));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
   const refreshBatch = warm.length
@@ -194,7 +199,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // published a new candle yet (important on 1h/4h timeframes). Recompute a bounded
   // number per tick so the Worker stays within its CPU/request budget.
   const stale = staleAnalysisSymbols(symbols, caches, fingerprint).filter((symbol) => !analysisRefresh.has(symbol));
-  const analysisLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  const analysisLimit = analysisBudget;
   for (const symbol of stale.slice(0, Math.max(0, analysisLimit - analysisRefresh.size))) analysisRefresh.add(symbol);
   for (const symbol of analysisRefresh) {
     const row = caches[symbol];

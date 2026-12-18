@@ -1,4 +1,5 @@
 # Deploys the Worker to Cloudflare after the tests pass.
+# The feature-branch path is explicitly restricted to the isolated research Worker.
 # One-time setup: GitHub repo > Settings > Secrets and variables > Actions > New secret
 #   CLOUDFLARE_API_TOKEN  (template "Edit Cloudflare Workers" + D1 edit), CLOUDFLARE_ACCOUNT_ID
 # The Telegram token / webhook secret stay as Cloudflare Worker secrets and are never stored in GitHub.
@@ -6,15 +7,16 @@ name: deploy-cloudflare
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ["cloudflare/**"]
+    branches: [main, fix/pattern-zero-signals-isolated-20261219]
+    paths: ["cloudflare/**", ".github/workflows/deploy-cloudflare.yml"]
 permissions:
   contents: read
 concurrency: deploy-cloudflare
 jobs:
   deploy:
-    # Keep the deployment kill-switch effective for both push and manual dispatch.
-    if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    # Main remains behind its kill-switch. The named feature branch can only deploy
+    # to the isolated research Worker configured below, never the active Telegram Worker.
+    if: ${{ (github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true') || github.ref == 'refs/heads/fix/pattern-zero-signals-isolated-20261219' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -36,6 +38,24 @@ jobs:
       - run: node build.mjs
       - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
       - run: node --test test/*.test.js
+      - name: Verify isolated Worker bindings before deployment
+        run: |
+          set -e
+          settings="$(curl --retry 3 --retry-delay 2 --retry-all-errors -fsS \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/adnani-kucoin-research-isolated/settings")"
+          echo "$settings" | node -e '
+            let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+              const x=JSON.parse(s);if(!x.success)process.exit(1);
+              const b=x.result?.bindings||[];
+              const db=b.find(v=>v.name==="DB"&&v.type==="d1");
+              if(db?.database_id!=="86944a48-b6e0-47c8-a671-e84a32c35251")process.exit(1);
+              if(b.some(v=>v.type==="secret_text"))process.exit(1);
+              console.log("Research isolation OK: dedicated D1; no secret bindings.");
+            });'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Apply D1 migrations (additive, idempotent)
         run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-research-isolated --remote --config wrangler.research-staging.toml
         env:
@@ -46,3 +66,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Verify isolated research Worker health
+        run: |
+          set -e
+          health="$(curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "https://adnani-kucoin-research-isolated.tir140412.workers.dev/health")"
+          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected")process.exit(1);console.log("Research Worker health: OK; database:",x.database);});'

@@ -11,6 +11,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   dominancePct: 0.60,
   projectionBars: 200,
   minMatches: 10,
+  retestLookbackBars: 5,
   pivotLeft: 5,
   pivotRight: 5,
   lineLookback: 300,
@@ -28,6 +29,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   backtestStepBars: 10,
   backtestDecisionsPerTick: 3,
   refreshSymbolsPerTick: 4,
+  analysisSymbolsPerTick: 2,
   maxSignalDelayBars: 15,
   maxEntryDriftAtr: 0.25,
   invalidationBars: 10,
@@ -48,7 +50,7 @@ const tfMs = (tf) => { if (!Object.hasOwn(TF_MS, tf)) throw new Error(`unsupport
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
   if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
-  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "retestLookbackBars", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "analysisSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.historyBars > 6000) throw new Error("historyBars cannot exceed 6000 (Worker request budget)");
@@ -60,13 +62,15 @@ export function validateLinePatternConfig(input = {}) {
   if (c.minTouches < 2 || c.minTouches > 20) throw new Error("minTouches must be between 2 and 20");
   if (c.backtestBars > 7000) throw new Error("backtestBars cannot exceed 7000 (KuCoin request budget)");
   if (c.refreshSymbolsPerTick > 8) throw new Error("refreshSymbolsPerTick cannot exceed 8");
+  if (c.analysisSymbolsPerTick > 4) throw new Error("analysisSymbolsPerTick cannot exceed 4");
   if (c.maxSignalDelayBars > 60) throw new Error("maxSignalDelayBars cannot exceed 60");
   if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
-  if (c.backtestDecisionsPerTick > 5) throw new Error("backtestDecisionsPerTick cannot exceed 5");
+  if (c.backtestDecisionsPerTick > 10) throw new Error("backtestDecisionsPerTick cannot exceed 10");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
+  if (c.retestLookbackBars > 10) throw new Error("retestLookbackBars cannot exceed 10");
   for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
@@ -316,6 +320,63 @@ function scoreSignal(similarity, dominance, touches, rr, c) {
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
 }
 
+export function findBreakRetest(candles, candidates, direction, config, atr, tolerance) {
+  const n = candles.length;
+  if (n < 4) return null;
+  const last = candles[n - 1];
+  const directional = direction === "LONG" ? last.close > last.open : last.close < last.open;
+  if (!directional) return null;
+  const currentLookback = Math.max(2, n - config.retestLookbackBars - 1);
+  for (const x of candidates) {
+    const levelLast = Number(x.levelAt(n - 1));
+    if (!finite(levelLast)) continue;
+    const confirmed = direction === "LONG" ? last.close > levelLast : last.close < levelLast;
+    if (!confirmed) continue;
+    for (let retestIdx = n - 2; retestIdx >= currentLookback; retestIdx--) {
+      const candle = candles[retestIdx];
+      const levelRetest = Number(x.levelAt(retestIdx));
+      if (!finite(levelRetest)) continue;
+      const retested = direction === "LONG"
+        ? candle.low <= levelRetest + tolerance && candle.close > levelRetest
+        : candle.high >= levelRetest - tolerance && candle.close < levelRetest;
+      if (!retested) continue;
+      const firstBreak = Math.max(1, retestIdx - config.retestLookbackBars);
+      for (let breakIdx = retestIdx - 1; breakIdx >= firstBreak; breakIdx--) {
+        const levelBreak = Number(x.levelAt(breakIdx));
+        if (!finite(levelBreak)) continue;
+        const broke = direction === "LONG"
+          ? candles[breakIdx].close > levelBreak + config.breakAtr * atr
+          : candles[breakIdx].close < levelBreak - config.breakAtr * atr;
+        if (broke) return {
+          type: x.type, value: levelLast, touches: x.touches,
+          breakIndex: breakIdx, retestIndex: retestIdx,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function findTrendlineRejection(candles, trend, direction, lookbackBars = 1, tolerance = 0) {
+  if (!Array.isArray(candles) || candles.length < 2 || !trend || typeof trend.valueAt !== "function") return null;
+  const n = candles.length, last = candles[n - 1];
+  const lineNow = trend.valueAt(n - 1);
+  const confirmed = direction === "LONG"
+    ? last.close > lineNow && last.close > last.open
+    : last.close < lineNow && last.close < last.open;
+  if (!confirmed) return null;
+  const window = Math.max(1, Math.min(10, Math.trunc(Number(lookbackBars) || 1)));
+  const start = Math.max(0, n - window);
+  for (let i = n - 1; i >= start; i--) {
+    const candle = candles[i], level = trend.valueAt(i);
+    const touched = direction === "LONG"
+      ? candle.low <= level + tolerance && candle.close > level
+      : candle.high >= level - tolerance && candle.close < level;
+    if (touched) return { index: i, value: level, confirmationIndex: n - 1, barsSinceTouch: n - 1 - i };
+  }
+  return null;
+}
+
 function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = []) {
   const reject = (code) => { diagnostics.push({ setup: type, direction, code }); return null; };
   const n = candles.length, last = candles[n - 1], prev = candles[n - 2], before = candles[n - 3];
@@ -327,11 +388,9 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
   let sl = null, tp = null, touches = 0, reference = null;
   if (type === "A") {
     if (!trend) return reject("no_valid_trendline");
+    const rejection = findTrendlineRejection(candles, trend, direction, c.retestLookbackBars, tol);
+    if (!rejection) return reject("trendline_rejection_not_confirmed");
     const y = trend.valueAt(n - 1);
-    const rejected = direction === "LONG"
-      ? last.low <= y + tol && last.close > y && last.close > last.open
-      : last.high >= y - tol && last.close < y && last.close < last.open;
-    if (!rejected) return reject("trendline_rejection_not_confirmed");
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
@@ -341,25 +400,20 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
       const opposing = rising?.valueAt(n - 1);
       tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTarget(dominantMatch, entry, direction);
     }
-    touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
+    touches = trend.touches; reference = { type: "trendline", value: y, line: trend, touchIndex: rejection.index, barsSinceTouch: rejection.barsSinceTouch };
   } else {
-    // A confirmed break, then a failed retest, then a directional closed confirmation candle.
+    // A break can be followed by a retest several closed candles later; the final candle must still confirm direction.
     const candidates = direction === "LONG"
       ? [...lines.resistances.map((x) => ({ levelAt: () => x.level, touches: x.touches, type: "resistance" })), ...(falling ? [{ levelAt: (idx) => falling.valueAt(idx), touches: falling.touches, type: "falling_trendline" }] : [])]
       : [...lines.supports.map((x) => ({ levelAt: () => x.level, touches: x.touches, type: "support" })), ...(rising ? [{ levelAt: (idx) => rising.valueAt(idx), touches: rising.touches, type: "rising_trendline" }] : [])];
-    for (const x of candidates) {
-      const levelBefore = x.levelAt(n - 3), levelPrev = x.levelAt(n - 2), levelLast = x.levelAt(n - 1);
-      const broke = direction === "LONG" ? before.close > levelBefore + c.breakAtr * a : before.close < levelBefore - c.breakAtr * a;
-      const retest = direction === "LONG" ? prev.low <= levelPrev + tol && prev.close > levelPrev : prev.high >= levelPrev - tol && prev.close < levelPrev;
-      const confirmed = direction === "LONG" ? last.close > levelLast && last.close > last.open : last.close < levelLast && last.close < last.open;
-      if (broke && retest && confirmed) { reference = { type: x.type, value: levelLast, touches: x.touches }; break; }
-    }
+    reference = findBreakRetest(candles, candidates, direction, c, a, tol);
     if (!reference) return reject("break_retest_confirmation_missing");
+    const reaction = candles.slice(reference.retestIndex);
     if (direction === "LONG") {
-      sl = Math.min(prev.low, last.low) - c.stopBufferAtr * a;
+      sl = Math.min(...reaction.map((x) => x.low)) - c.stopBufferAtr * a;
       tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
     } else {
-      sl = Math.max(prev.high, last.high) + c.stopBufferAtr * a;
+      sl = Math.max(...reaction.map((x) => x.high)) + c.stopBufferAtr * a;
       tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
     }
     touches = Number(reference.touches || 2);
@@ -408,29 +462,84 @@ export function patternPathCorrelation(scenario, actualCandles, maxBars = 10) {
 
 /** QuickChart image URL for Telegram; no chart image is sent if URL encoding exceeds the provider limit. */
 export function patternChartUrl(candles, lines, patterns, signal) {
-  const recent = candles.slice(-100), labels = recent.map((_, i) => String(i - recent.length + 1));
-  const close = recent.map((x) => x.close);
-  const datasets = [{ label: "Close", data: close, borderColor: "#1687ff", borderWidth: 2, pointRadius: 0, fill: false }];
-  const addLine = (line, label, color) => {
+  const recent = candles.slice(-24);
+  if (!recent.length) return null;
+  const offset = candles.length - recent.length;
+  const step = recent.length > 1 ? recent[1].ts - recent[0].ts : 60000;
+  const lastTs = recent[recent.length - 1].ts;
+  const scenario = signal.direction === "LONG" ? patterns.bullish : patterns.bearish;
+  const projectionBars = Math.min(200, Math.max(1, (scenario?.path?.length || 81) - 1));
+  const futureEnd = lastTs + step * projectionBars;
+  const datasets = [{
+    label: "OHLC candles",
+    data: recent.map((x) => ({ x: x.ts, o: x.open, h: x.high, l: x.low, c: x.close })),
+    backgroundColors: { up: "#16a34a", down: "#dc2626", unchanged: "#94a3b8" },
+    borderColors: { up: "#16a34a", down: "#dc2626", unchanged: "#94a3b8" },
+  }];
+  const addLine = (label, points, color, dash = [5, 4], width = 1) => {
+    if (!points.length) return;
+    datasets.push({ type: "line", label, data: points, borderColor: color, borderDash: dash, borderWidth: width, pointRadius: 0, fill: false });
+  };
+  const addTrend = (line, label, color) => {
     if (!line) return;
-    datasets.push({ label, data: recent.map((_, i) => line.valueAt(candles.length - recent.length + i)), borderColor: color, borderDash: [6, 4], borderWidth: 1, pointRadius: 0, fill: false });
+    addLine(label, [
+      { x: recent[0].ts, y: line.valueAt(offset) },
+      { x: lastTs, y: line.valueAt(candles.length - 1) },
+      { x: futureEnd, y: line.valueAt(candles.length - 1 + projectionBars) },
+    ], color);
   };
-  addLine(lines.risingLow, "Rising support", "#16a34a");
-  addLine(lines.fallingHigh, "Falling resistance", "#dc2626");
-  for (const x of lines.supports.slice(-3)) datasets.push({ label: "Support", data: recent.map(() => x.level), borderColor: "#0d9488", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
-  for (const x of lines.resistances.slice(0, 3)) datasets.push({ label: "Resistance", data: recent.map(() => x.level), borderColor: "#d97706", borderDash: [3, 3], pointRadius: 0, borderWidth: 1 });
-  for (const [label, value, color] of [["Entry", signal.entry, "#16a34a"], ["Stop Loss", signal.stopLoss, "#dc2626"], ["Take Profit", signal.takeProfit, "#2563eb"]]) {
-    if (finite(value)) datasets.push({ label, data: recent.map(() => value), borderColor: color, borderDash: [2, 2], pointRadius: 0, borderWidth: 2 });
+  addTrend(lines.risingLow, "Rising support", "#16a34a");
+  addTrend(lines.fallingHigh, "Falling resistance", "#dc2626");
+  for (const x of lines.supports.slice(-2)) addLine("Support", [{ x: recent[0].ts, y: x.level }, { x: futureEnd, y: x.level }], "#0d9488", [3, 3]);
+  for (const x of lines.resistances.slice(0, 2)) addLine("Resistance", [{ x: recent[0].ts, y: x.level }, { x: futureEnd, y: x.level }], "#d97706", [3, 3]);
+  if (scenario?.path?.length) {
+    const path = scenario.path.slice(0, projectionBars + 1);
+    addLine("Bars Pattern projection", path.map((ratio, i) => ({ x: lastTs + step * i, y: signal.entry * ratio })), "#22d3ee", [5, 3], 2);
   }
-  const scenario = (m, label, color) => {
-    if (!m) return;
-    const vals = m.path.slice(0, 101).map((x) => signal.entry * x);
-    datasets.push({ label, data: [...Array(Math.max(0, close.length - 1)).fill(null), signal.entry, ...vals.slice(1)], borderColor: color, borderDash: [5, 5], pointRadius: 0, borderWidth: 2, fill: false });
+  datasets.push({
+    type: "bar", label: "Volume", yAxisID: "volume",
+    data: recent.map((x) => ({ x: x.ts, y: Number(x.volume) || 0 })),
+    backgroundColor: "rgba(100,116,139,0.28)", borderWidth: 0, barPercentage: 0.9, categoryPercentage: 0.9,
+  });
+  const annotations = {};
+  if ([signal.entry, signal.stopLoss, signal.takeProfit].every(finite)) {
+    annotations.riskZone = {
+      type: "box", xMin: lastTs, xMax: futureEnd,
+      yMin: Math.min(signal.entry, signal.stopLoss), yMax: Math.max(signal.entry, signal.stopLoss),
+      backgroundColor: "rgba(220,38,38,0.12)", borderColor: "rgba(220,38,38,0.45)", borderWidth: 1,
+    };
+    annotations.rewardZone = {
+      type: "box", xMin: lastTs, xMax: futureEnd,
+      yMin: Math.min(signal.entry, signal.takeProfit), yMax: Math.max(signal.entry, signal.takeProfit),
+      backgroundColor: "rgba(22,163,74,0.12)", borderColor: "rgba(22,163,74,0.45)", borderWidth: 1,
+    };
+    for (const [key, label, value, color] of [
+      ["entry", "ENTRY", signal.entry, "#f8fafc"],
+      ["stop", "STOP", signal.stopLoss, "#ef4444"],
+      ["target", "TARGET", signal.takeProfit, "#22c55e"],
+    ]) annotations[key] = {
+      type: "line", yMin: value, yMax: value, borderColor: color, borderWidth: 1, borderDash: [4, 3],
+      label: { display: true, content: label, position: "end", color },
+    };
+  }
+  const cfg = {
+    type: "candlestick",
+    data: { datasets },
+    options: {
+      plugins: {
+        title: { display: true, text: `${signal.direction} ${signal.setup} | score ${signal.score} | RR ${Number(signal.netRR).toFixed(2)}`, color: "#e2e8f0" },
+        legend: { display: false },
+        annotation: { annotations },
+      },
+      scales: {
+        x: { type: "time", time: { unit: "minute" }, ticks: { display: false }, grid: { display: false } },
+        y: { type: "linear", position: "right", grid: { color: "rgba(148,163,184,0.14)" } },
+        volume: { type: "linear", position: "left", display: false, grid: { drawOnChartArea: false } },
+      },
+    },
   };
-  scenario(patterns.bullish, "Bull scenario", "#16a34a");
-  scenario(patterns.bearish, "Bear scenario", "#dc2626");
-  const cfg = { type: "line", data: { labels: [...labels, ...Array(Math.max(0, datasets.reduce((m, d) => Math.max(m, d.data.length), labels.length) - labels.length)).fill("")], datasets },
-    options: { plugins: { title: { display: true, text: `${signal.direction} ${signal.setup} | score ${signal.score} | RR ${signal.netRR.toFixed(2)}` }, legend: { display: true } }, scales: { x: { display: false } } } };
   const raw = JSON.stringify(cfg);
-  return raw.length < 12000 ? `https://quickchart.io/chart?width=1000&height=600&format=png&backgroundColor=white&c=${encodeURIComponent(raw)}` : null;
+  return raw.length < 12000
+    ? `https://quickchart.io/chart?version=4&width=1000&height=700&format=png&backgroundColor=%230b1220&c=${encodeURIComponent(raw)}`
+    : null;
 }

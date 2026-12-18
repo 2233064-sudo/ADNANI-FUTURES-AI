@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
+  findBreakRetest, findTrendlineRejection, patternChartUrl,
 } from "../src/line_pattern_strategy.js";
 
 function candles(n = 3000) {
@@ -117,6 +118,70 @@ test("path correlation rejects incomplete realised path and scores aligned paths
   assert.ok(patternPathCorrelation(scenario, actual, 10) > 0.99);
 });
 
+test("break-retest accepts a delayed retest while requiring a fresh directional close", () => {
+  const support = { type: "support", touches: 3, levelAt: () => 100 };
+  const short = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  short[3] = { open: 100.1, high: 100.2, low: 98.8, close: 99.0 };
+  short[6] = { open: 99.2, high: 100.2, low: 98.9, close: 99.4 };
+  short[9] = { open: 99.3, high: 99.6, low: 98.5, close: 98.7 };
+  const config = { retestLookbackBars: 4, breakAtr: 0.1 };
+  const result = findBreakRetest(short, [support], "SHORT", config, 1, 0.25);
+  assert.equal(result.breakIndex, 3);
+  assert.equal(result.retestIndex, 6);
+  const invalid = short.map((x) => ({ ...x }));
+  invalid[9] = { open: 99.3, high: 100.2, low: 98.5, close: 100.1 };
+  assert.equal(findBreakRetest(invalid, [support], "SHORT", config, 1, 0.25), null);
+});
+
+test("break-retest supports the mirrored long setup", () => {
+  const resistance = { type: "resistance", touches: 4, levelAt: () => 100 };
+  const long = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  long[3] = { open: 100, high: 101.2, low: 99.9, close: 101.0 };
+  long[6] = { open: 100.8, high: 101.1, low: 99.8, close: 100.2 };
+  long[9] = { open: 100.7, high: 101.4, low: 100.5, close: 101.2 };
+  const result = findBreakRetest(long, [resistance], "LONG", { retestLookbackBars: 4, breakAtr: 0.1 }, 1, 0.25);
+  assert.equal(result.breakIndex, 3);
+  assert.equal(result.retestIndex, 6);
+});
+
+test("trendline rejection accepts a recent touch followed by a fresh closed-candle confirmation", () => {
+  const trend = { valueAt: () => 100 };
+  const long = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  long[6] = { open: 100.1, high: 100.8, low: 99.8, close: 100.4 };
+  long[9] = { open: 100.2, high: 101.1, low: 100.3, close: 100.8 };
+  assert.deepEqual(findTrendlineRejection(long, trend, "LONG", 5, 0.25), {
+    index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
+  });
+  const unconfirmed = long.map((x) => ({ ...x }));
+  unconfirmed[9] = { open: 100.8, high: 100.9, low: 100.1, close: 100.2 };
+  assert.equal(findTrendlineRejection(unconfirmed, trend, "LONG", 5, 0.25), null);
+
+  const short = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  short[6] = { open: 99.9, high: 100.2, low: 99.2, close: 99.6 };
+  short[9] = { open: 99.8, high: 99.7, low: 99.0, close: 99.2 };
+  assert.deepEqual(findTrendlineRejection(short, trend, "SHORT", 5, 0.25), {
+    index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
+  });
+});
+
+test("Telegram pattern chart uses OHLC candles, projected path and risk/reward zones", () => {
+  const cs = candles(240);
+  const lines = { risingLow: null, fallingHigh: null, supports: [{ level: 95 }], resistances: [{ level: 110 }] };
+  const patterns = { bullish: { path: Array.from({ length: 201 }, (_, i) => 1 + i * 0.001) }, bearish: null };
+  const signal = { direction: "LONG", setup: "A", entry: 100, stopLoss: 98, takeProfit: 104, score: 80, netRR: 2 };
+  const url = patternChartUrl(cs, lines, patterns, signal);
+  assert.ok(url);
+  assert.match(url, /version=4/);
+  const config = JSON.parse(new URL(url).searchParams.get("c"));
+  assert.equal(config.type, "candlestick");
+  assert.ok(config.data.datasets.some((x) => x.label === "OHLC candles"));
+  assert.ok(config.data.datasets.some((x) => x.label === "Bars Pattern projection"));
+  assert.equal(config.data.datasets.find((x) => x.label === "Bars Pattern projection").data.length, 201);
+  assert.ok(config.data.datasets.some((x) => x.label === "Volume"));
+  assert.ok(config.options.plugins.annotation.annotations.riskZone);
+  assert.ok(config.options.plugins.annotation.annotations.rewardZone);
+});
+
 test("all numeric thresholds and score weights are configurable but constrained", () => {
   const c = validateLinePatternConfig({
     invalidationBars: 20, invalidationCorrelation: 0.25,
@@ -135,14 +200,17 @@ test("all numeric thresholds and score weights are configurable but constrained"
 test("default configuration requires all 20 requested non-overlapping matches", () => {
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.matchCount, 20);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minMatches, 10);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.retestLookbackBars, 5);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.65);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.backtestDecisionsPerTick, 3);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.analysisSymbolsPerTick, 2);
 });
 
 test("configuration validation prevents impossible or unsafe ranges", () => {
   assert.throws(() => validateLinePatternConfig({ historyBars: 200 }), /historyBars/);
   assert.throws(() => validateLinePatternConfig({ minSimilarity: 1.5 }), /percentage/);
   assert.throws(() => validateLinePatternConfig({ minNetRR: 0 }), /greater than zero/);
+  assert.throws(() => validateLinePatternConfig({ retestLookbackBars: 11 }), /cannot exceed 10/);
 });
 
 
@@ -158,8 +226,10 @@ test("net RR includes fee, slippage and direction-aware funding estimate", () =>
 
 test("new scan fairness settings reject unsafe values", () => {
   assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 9 }), /refreshSymbolsPerTick/);
+  assert.throws(() => validateLinePatternConfig({ analysisSymbolsPerTick: 5 }), /analysisSymbolsPerTick/);
   assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
-  assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 6 }), /backtestDecisionsPerTick/);
+  assert.equal(validateLinePatternConfig({ backtestDecisionsPerTick: 10 }).backtestDecisionsPerTick, 10);
+  assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 11 }), /backtestDecisionsPerTick/);
 });
 
 
