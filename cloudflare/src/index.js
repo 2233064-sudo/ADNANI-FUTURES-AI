@@ -1,6 +1,6 @@
 // ADNANI FUTURES AI – Cloudflare Worker entry (Free plan). Research signals only: no orders, no withdrawals, no trading keys.
 import { handleTelegramUpdate, notifySignalSubscribers } from "./legacy/telegram-ui.mjs";
-import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade, adminEnv, adminChats } from "./telegram.js";
+import { handleUpdate, setSubscriberNotifier, deliver, tg, send, announceUiUpgrade, syncBotCommands, adminEnv, adminChats } from "./telegram.js";
 import { applyBranding } from "./brand.js";
 import { principal } from "./groups.js";
 import { maybeAutoCleanup } from "./cleanup.js";
@@ -139,6 +139,7 @@ export default {
         await checkAlerts(env, (chat, html, markup) => send(env, chat, html, markup, { parse_mode: "HTML" })).catch((e) => store.log(env.DB, "WARN", "alerts", e.message));
         await maybeDailyReport(env, async (html) => { for (const id of await adminChats(env)) await send(env, id, html, undefined, { parse_mode: "HTML" }).catch((e) => store.log(env.DB, "WARN", "report", e.message)); }).catch((e) => store.log(env.DB, "WARN", "report", e.message));
         await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
+        await syncBotCommands(env).catch((e) => store.log(env.DB, "WARN", "telegram", `command menu sync: ${e.message}`));
         await store.snapshot(env.DB).then((snap) => maybeAutoCleanup(env.DB, snap.settings, { now: event.scheduledTime }))
           .then((r) => r && store.log(env.DB, "INFO", "cleanup", `auto cleanup #${r.run_id}: ${JSON.stringify(r.actions)}`)).catch((e) => store.log(env.DB, "WARN", "cleanup", `auto cleanup: ${e.message}`));
       } catch (e) { await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {}); }
