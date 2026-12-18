@@ -44,22 +44,29 @@ async function bootstrapSymbol(db, kc, symbol, config, now) {
   const start = end - (config.historyBars - 1) * step;
   const rows = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.historyBars / 200) + 2 });
   const candles = closedOnly(rows, tf, now);
-  if (candles.length < config.historyBars) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap ${candles.length}/${config.historyBars} closed candles`);
+  if (!candles.length) {
+    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap returned no closed candles`);
     return null;
   }
+  // Keep partial exchange history as a resumable cache. It is never analyzed or
+  // eligible for signal issuance until it reaches the full, gap-free 3000-bar window.
   const exact = candles.slice(-config.historyBars);
-  if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: bootstrap rejected (latest bar missing or gap)`);
-    return null;
-  }
-  const row = { symbol, timeframe: tf, candles: exact, updated_at: now, complete: true };
+  const gaps = findGaps(exact, tf);
+  const latestOk = exact[exact.length - 1].ts === end;
+  const complete = exact.length >= config.historyBars && latestOk && gaps.length === 0;
+  const row = {
+    symbol, timeframe: tf, candles: exact, updated_at: now, complete,
+    historyCount: exact.length, gapCount: gaps.length, latestBarOk: latestOk,
+  };
   await store.kvSet(db, cacheKey(symbol), row);
+  if (!complete) {
+    await store.log(db, "WARN", "pattern-data", `${symbol}: partial cache saved ${exact.length}/${config.historyBars}; gaps=${gaps.length}; latest=${latestOk}`);
+  }
   return row;
 }
 
 async function updateSymbol(db, kc, symbol, config, now, cached) {
-  if (!cached || !Array.isArray(cached.candles) || cached.candles.length < config.historyBars) return bootstrapSymbol(db, kc, symbol, config, now);
+  if (!cached || !Array.isArray(cached.candles) || !cached.candles.length) return bootstrapSymbol(db, kc, symbol, config, now);
   const tf = config.timeframe, step = tfMs(tf), end = lastClosedBar(tf, now);
   const last = cached.candles[cached.candles.length - 1];
   if (last.ts === end) return cached;
@@ -69,14 +76,16 @@ async function updateSymbol(db, kc, symbol, config, now, cached) {
   }
   if (end - last.ts > step * 180) return bootstrapSymbol(db, kc, symbol, config, now);
   const added = closedOnly(await kc.klines(symbol, tf, last.ts + step, end, { nowMs: now, maxPages: 3 }), tf, now);
-  if (!added.length || added[added.length - 1].ts !== end) return null;
+  if (!added.length) return cached;
   const merged = [...cached.candles, ...added].sort((a, b) => a.ts - b.ts);
   const dedup = [...new Map(merged.map((x) => [x.ts, x])).values()].slice(-config.historyBars);
-  if (findGaps(dedup, tf).length) {
-    await store.log(db, "WARN", "pattern-data", `${symbol}: update rejected because of candle gap`);
-    return null;
-  }
-  const row = { symbol, timeframe: tf, candles: dedup, updated_at: now, complete: true };
+  const gaps = findGaps(dedup, tf);
+  const latestOk = dedup[dedup.length - 1]?.ts === end;
+  const complete = dedup.length >= config.historyBars && latestOk && gaps.length === 0;
+  const row = {
+    symbol, timeframe: tf, candles: dedup, updated_at: now, complete,
+    historyCount: dedup.length, gapCount: gaps.length, latestBarOk: latestOk,
+  };
   await store.kvSet(db, cacheKey(symbol), row);
   return row;
 }
@@ -116,7 +125,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   const missing = [];
   for (const symbol of symbols) {
     const row = await store.kvGet(db, cacheKey(symbol), null);
-    if (!row || row.timeframe !== config.timeframe || !Array.isArray(row.candles) || row.candles.length < config.historyBars) missing.push(symbol);
+    if (!row || row.timeframe !== config.timeframe || !Array.isArray(row.candles) || !row.candles.length) missing.push(symbol);
     else caches[symbol] = row;
   }
 
@@ -145,14 +154,16 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
 
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
-  const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
+  const warm = symbols.filter((symbol) => caches[symbol]);
+  const refreshLimit = Math.max(1, Math.min(1, Number(config.refreshSymbolsPerTick) || 1));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
-  const refreshBatch = warm.length
+  // A 3000-bar bootstrap can consume most of the Free Worker request budget.
+  // Never run warm refreshes in the same invocation as a bootstrap.
+  const refreshBatch = warm.length && !bootstrapped
     ? Array.from({ length: Math.min(refreshLimit, warm.length) }, (_, i) => warm[(refreshStart + i) % warm.length])
     : [];
-  if (warm.length) await store.kvSet(db, "pattern:refresh:cursor", { next: (refreshStart + refreshBatch.length) % warm.length });
+  if (warm.length && refreshBatch.length) await store.kvSet(db, "pattern:refresh:cursor", { next: (refreshStart + refreshBatch.length) % warm.length });
   for (const symbol of refreshBatch) {
     try {
       const row = await updateSymbol(db, kc, symbol, config, now, caches[symbol]);
@@ -172,7 +183,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   for (const symbol of stale.slice(0, Math.max(0, analysisLimit - analysisRefresh.size))) analysisRefresh.add(symbol);
   for (const symbol of analysisRefresh) {
     const row = caches[symbol];
-    if (!row || row.candles.length < config.historyBars) continue;
+    if (!row || row.complete !== true || row.candles.length < config.historyBars || row.gapCount > 0 || row.latestBarOk === false) continue;
     const lastTs = row.candles[row.candles.length - 1].ts;
     if (row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint) continue;
     const result = analyzeLinePattern(row.candles, config, now);
@@ -196,10 +207,12 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   let analysisPending = 0;
   // Do not publish a 'best of market' signal while even one configured symbol is still
   // missing its full, gap-free history or a current analysis for the active config.
-  if (!snap.settings.paused && missing.length === 0) {
+  if (!snap.settings.paused) {
     for (const symbol of symbols) {
       const row = caches[symbol];
-      if (!row || row.candles.length < config.historyBars) { analysisPending++; continue; }
+      // A data-deficient symbol is isolated, not allowed to block every other
+      // fully validated symbol in the market universe.
+      if (!row || row.complete !== true || row.candles.length < config.historyBars || row.gapCount > 0 || row.latestBarOk === false) { analysisPending++; continue; }
       const end = lastClosedBar(config.timeframe, now);
       const lastTs = row.candles[row.candles.length - 1].ts;
       const ageBars = Math.floor((end - lastTs) / tfMs(config.timeframe));
@@ -290,9 +303,13 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       if (backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(backtest.job) });
     }
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
+  const ready = symbols.filter((symbol) => {
+    const row = caches[symbol];
+    return row?.complete === true && row.candles?.length >= config.historyBars && !(row.gapCount > 0) && row.latestBarOk !== false;
+  }).length;
   return {
-    active: true, timeframe: config.timeframe, symbols: symbols.length, bootstrapping: missing.length, bootstrapped, refreshed: refreshBatch,
-    scanned: Object.keys(caches).length, analysisPending, candidates: candidates.length,
+    active: true, timeframe: config.timeframe, symbols: symbols.length, ready, bootstrapping: symbols.length - ready, bootstrapped, refreshed: refreshBatch,
+    scanned: ready, loaded: Object.keys(caches).length, analysisPending, candidates: candidates.length,
     best: best ? { symbol: best.symbol, score: best.analysis.signal.score, direction: best.analysis.signal.direction, setup: best.analysis.signal.setup } : null,
     issued: issued ? issued.signal.id : null, issue: issueMessage, backtest, kucoinCalls: kc.calls,
   };
