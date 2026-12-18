@@ -9,7 +9,8 @@
 | بخش | آدرس / منبع |
 |---|---|
 | ربات تلگرام | [@CryptoSignalPersianBot](https://t.me/CryptoSignalPersianBot) (webhook با Secret Token) |
-| Worker | `adnani-kucoin-staging` → https://adnani-kucoin-staging.tir140412.workers.dev |
+| Worker فعال ربات تلگرام | `adnani-kucoin-staging` → https://adnani-kucoin-staging.tir140412.workers.dev |
+| Worker پژوهشی جدا | `adnani-kucoin-research-isolated` (بدون توکن ربات اصلی) |
 | داشبورد وب | `/dashboard` همان آدرس؛ ورود فقط با لینک یک‌بار مصرف از دستور `/dashboard` در ربات (فقط مدیر) |
 | پایگاه داده | Cloudflare D1 `adnani-kucoin-staging` (جدول‌های جدید با پیشوند `af_`؛ جدول‌های قبلی کاربران/اشتراک‌ها دست‌نخورده) |
 | زمان‌بندی | Cron هر ۱ دقیقه: ارزیابی جفت‌هایی که کندلشان بسته شده، ردیابی سیگنال‌های باز، ثبت Open Interest |
@@ -39,10 +40,12 @@
 | /backtest | نتایج + لینک بخش بک‌تست داشبورد | مدیر |
 | /errors, /audit, /adduser ID admin, /removeuser ID | خطاها، تاریخچه تغییرات، مدیران | مدیر |
 
-دکمه‌های قبلی پنل (📡 وضعیت رصد، 🔎 اسکن اکنون، 🎯 فهرست پایش، 🕘 تاریخچه، 📊 بررسی سیگنال‌ها، 👥 کاربران، 🛂 درخواست‌ها، 💎 تعرفه‌ها، 📣 ارسال پیام) همچنان کار می‌کنند. کلمات فارسی مثل «وضعیت»، «فیلترها»، «توقف» هم پذیرفته می‌شوند.
+کیبورد دائمی مدیر شامل وضعیت رصد، اسکن، سیگنال‌ها، پاک‌سازی امن سیگنال‌های بسته‌شده، استراتژی الگو، بازگشت به فیلترها، داشبورد، کاربران، درخواست‌ها، تعرفه‌ها و ارسال پیام است. پاک‌سازی فقط با تأیید مدیر انجام می‌شود و سوابق عملکرد و سیگنال‌های فعال را حذف نمی‌کند. کلمات فارسی مثل «وضعیت»، «فیلترها»، «توقف» هم پذیرفته می‌شوند.
 
 ## استقرار / Deploy (فقط GitHub + Cloudflare)
-- **خودکار از GitHub Actions**: workflow `deploy-cloudflare` (پس از تست‌ها). یک‌بار در GitHub → Settings → Secrets → Actions، `CLOUDFLARE_API_TOKEN` و `CLOUDFLARE_ACCOUNT_ID` را اضافه کنید و متغیر `CLOUDFLARE_DEPLOY_ENABLED=true` بگذارید (یا workflow را دستی اجرا کنید). توجه: در حال حاضر GitHub Actions این حساب به دلیل مشکل پرداخت/سقف هزینه GitHub غیرفعال است.
+- **ربات فعال تلگرام**: workflow `deploy-active-telegram.yml` پس از تغییرات `cloudflare/**` روی `main`، تست‌ها را اجرا می‌کند، مهاجرت‌های افزایشی D1 را اعمال می‌کند، Worker فعال `adnani-kucoin-staging` را منتشر می‌کند و سلامت Worker و Telegram Bot API را بررسی می‌کند. اجرای دستی نیز پشتیبانی می‌شود.
+- **محیط پژوهشی جدا**: workflow `deploy-cloudflare.yml` فقط Worker `adnani-kucoin-research-isolated` و پایگاه داده جداگانه آن را منتشر می‌کند؛ به ربات اصلی متصل نیست.
+- هر دو workflow فقط وقتی اجرا می‌شوند که متغیر `CLOUDFLARE_DEPLOY_ENABLED=true` باشد و Secretهای `CLOUDFLARE_API_TOKEN` و `CLOUDFLARE_ACCOUNT_ID` در GitHub تنظیم شده باشند.
 - توکن تلگرام و WEBHOOK_SECRET فقط به‌صورت **Secret در Cloudflare** نگهداری می‌شوند و هرگز در کد یا GitHub نیستند.
 - بازگشت به نسخه قبل: Cloudflare Dashboard → Workers → adnani-kucoin-staging → Deployments → Rollback.
 

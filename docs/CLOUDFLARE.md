@@ -3,7 +3,8 @@
 ## Resources (discovered in the account, not guessed)
 | Resource | Value |
 |---|---|
-| Worker | `adnani-kucoin-staging` (workers.dev: `https://adnani-kucoin-staging.tir140412.workers.dev`) |
+| Active Telegram Worker | `adnani-kucoin-staging` (`https://adnani-kucoin-staging.tir140412.workers.dev`) |
+| Isolated research Worker | `adnani-kucoin-research-isolated` (separate D1; no production Telegram token) |
 | D1 | `adnani-kucoin-staging` (`9dfd90d1-2872-483d-97dd-f841d9362c6a`), binding `DB` |
 | Cron | `*/1 * * * *` |
 | Vars | `ADMIN_TELEGRAM_IDS`, `PUBLIC_BASE_URL` |
@@ -33,7 +34,12 @@ Admin browser ─> /dashboard (cookie session) ─> /api/* (CSRF header + Origin
 | No Python Workers on this plan | JavaScript port, verified bar-by-bar against the Python reference (`cloudflare/test/parity.test.js`) |
 
 ## Deploy
-GitHub Actions (`.github/workflows/deploy-cloudflare.yml`) builds, tests, applies migrations and runs `wrangler deploy` (needs repo secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`). `wrangler deploy` keeps existing Worker secrets. Migrations are additive (`CREATE … IF NOT EXISTS`).
+Two separate GitHub Actions workflows are used so research releases cannot silently replace the Telegram bot:
+
+- **Active Telegram bot**: `.github/workflows/deploy-active-telegram.yml` targets `wrangler.toml` → `adnani-kucoin-staging` and its active D1 database. It runs Python tests, builds the Worker, checks JavaScript syntax, runs all Node tests, applies additive migrations, deploys, then checks `/health` and `/telegram-health` including the expected Telegram bot identity and webhook state.
+- **Isolated research environment**: `.github/workflows/deploy-cloudflare.yml` targets `wrangler.research-staging.toml` → `adnani-kucoin-research-isolated` and its separate D1 database. It does not receive or use the production Telegram bot token.
+
+Both workflows require repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `CLOUDFLARE_DEPLOY_ENABLED=true`. `wrangler deploy` preserves existing Worker secrets. Migrations are additive and idempotent (`CREATE … IF NOT EXISTS`).
 
 ## Dashboard login
 Send `/dashboard` to the bot (admin only). The bot returns a random 256-bit one-time link valid 10 minutes (only its SHA-256 is stored). Opening it shows a button; the token is consumed only on POST so link previews cannot burn it. Session: HttpOnly, Secure, SameSite=Strict cookie, 12 h, CSRF token required on every write.
