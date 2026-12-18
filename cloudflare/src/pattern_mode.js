@@ -118,7 +118,11 @@ export async function patternStatusText(db) {
     if (progress.pendingHistory.length > 6) lines.push(`• و ${progress.pendingHistory.length - 6} ارز دیگر`);
   }
   if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
-  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: ${last.scanned || 0}/${last.symbols || progress.total} بررسی | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
+  const reasons = progress.rows.filter((x) => x.complete && x.analyzed && x.reason)
+    .reduce((acc, x) => { acc[x.reason] = (acc[x.reason] || 0) + 1; return acc; }, {});
+  const reasonSummary = Object.entries(reasons).map(([reason, count]) => `${reason}: ${count}`).join(" | ");
+  if (reasonSummary) lines.push(`علت نبود کاندیدا: ${reasonSummary}`);
+  if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | بررسی ${last.scanned || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
   lines.push(
     `الگوی مقایسه: ${c.patternBars} کندل | ادامه: ${c.projectionBars}`,
     `حداقل شباهت: ${c.minSimilarity} | غلبه: ${Math.round(c.dominancePct * 100)}%`,

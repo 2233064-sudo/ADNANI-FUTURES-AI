@@ -7,10 +7,10 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   historyBars: 3000,
   patternBars: 60,
   matchCount: 20,
-  minSimilarity: 0.80,
+  minSimilarity: 0.65,
   dominancePct: 0.60,
   projectionBars: 200,
-  minMatches: 20,
+  minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
   lineLookback: 300,
@@ -196,6 +196,16 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   const c = validateLinePatternConfig(config);
   if (candles.length < c.historyBars) return { matches: [], bullish: null, bearish: null, queryStart: null };
   const queryStart = candles.length - c.patternBars;
+  // Match only continuous candle runs. Missing exchange candles are never fabricated:
+  // a candidate is usable only when its pattern AND projected continuation are contiguous.
+  const step = tfMs(c.timeframe);
+  const segmentStart = new Int32Array(candles.length);
+  for (let i = 0; i < candles.length; i++) {
+    segmentStart[i] = i > 0 && candles[i].ts - candles[i - 1].ts === step ? segmentStart[i - 1] : i;
+  }
+  if (segmentStart[candles.length - 1] > queryStart) {
+    return { matches: [], bullish: null, bearish: null, queryStart, reason: "query window contains candle gap" };
+  }
   const queryLogs = candles.slice(queryStart).map((x) => Math.log(x.close));
   const queryMean = mean(queryLogs);
   const queryDev = queryLogs.map((x) => x - queryMean);
@@ -220,6 +230,8 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   const n = c.patternBars;
   const maxStart = queryStart - n - c.projectionBars;
   for (let start = 0; start <= maxStart; start++) {
+    const continuationEnd = start + n + c.projectionBars - 1;
+    if (segmentStart[continuationEnd] > start) continue;
     const sumX = prefix[start + n] - prefix[start];
     const sumX2 = prefixSq[start + n] - prefixSq[start];
     const varianceSum = sumX2 - (sumX * sumX) / n;
@@ -372,7 +384,10 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
   const lines = buildPriceLines(cs, c);
   if (!lines) return { signal: null, reason: "ATR unavailable" };
   const patterns = findPatternMatches(cs, c);
-  if (patterns.matches.length < c.minMatches || patterns.totalDirectional < c.minMatches) return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length };
+  if (patterns.reason) return { signal: null, reason: patterns.reason, matches: patterns.matches.length };
+  if (patterns.matches.length < c.minMatches || patterns.totalDirectional < c.minMatches) {
+    return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length, directionalMatches: patterns.totalDirectional, requiredMatches: c.minMatches };
+  }
   if (patterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: patterns.dominance };
   const direction = patterns.dominant;
   const candidates = [makeSetup(direction, "A", cs, lines, patterns, c), makeSetup(direction, "B", cs, lines, patterns, c)].filter(Boolean);
