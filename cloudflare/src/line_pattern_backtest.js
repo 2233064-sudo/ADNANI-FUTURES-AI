@@ -33,10 +33,18 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   }
 
   const step = tfMs(config.timeframe), warmup = config.historyBars, usable = candles.length - warmup;
-  const fingerprint = JSON.stringify({
+  const fingerprintFor = (cfg) => JSON.stringify({
     symbol, timeframe: config.timeframe, folds, decisionStepBars, equity, riskPct, cooldownBars,
-    config, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
+    config: cfg, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
   });
+  const fingerprint = fingerprintFor(config);
+  // Existing resumable jobs were created before retestLookbackBars existed. Preserve
+  // their original one-bar break/retest rule and fingerprint until those jobs finish.
+  const legacyConfig = { ...config };
+  delete legacyConfig.retestLookbackBars;
+  const legacyFingerprint = fingerprintFor(legacyConfig);
+  const resumeLegacy = Boolean(stateInput && stateInput.fingerprint === legacyFingerprint);
+  if (resumeLegacy) config.retestLookbackBars = 1;
   let state = stateInput ? {
     ...stateInput,
     trades: [...(stateInput.trades || [])],
@@ -53,7 +61,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     }).reduce((a, x) => a + x, 0),
     completed: false,
   };
-  if (state.fingerprint !== fingerprint) throw new Error("backtest state does not match the current symbol, data or config");
+  if (state.fingerprint !== fingerprint && !resumeLegacy) throw new Error("backtest state does not match the current symbol, data or config");
 
   let processed = 0;
   while (state.foldIndex < folds && processed < maxDecisions) {
