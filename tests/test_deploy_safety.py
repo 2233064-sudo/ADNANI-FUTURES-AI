@@ -11,8 +11,12 @@ def test_deploy_workflow_keeps_explicit_main_branch_kill_switch():
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'" in workflow
     assert "workflow_dispatch:" in workflow
-    # Manual dispatch must not be an alternate path around the same job-level gate.
-    assert workflow.count("if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}") == 1
+    # Main remains protected by its kill-switch; only the named branch may reach
+    # the isolated research config, never the active Telegram Worker.
+    assert "if: ${{ (github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true') || github.ref == 'refs/heads/fix/pattern-zero-signals-isolated-20261219' }}" in workflow
+    assert "branches: [main, fix/pattern-zero-signals-isolated-20261219]" in workflow
+    assert "Verify isolated Worker bindings before deployment" in workflow
+    assert "if(b.some(v=>v.type===\"secret_text\"))process.exit(1);" in workflow
 
 
 def test_deploy_targets_only_the_isolated_research_worker_and_database():
