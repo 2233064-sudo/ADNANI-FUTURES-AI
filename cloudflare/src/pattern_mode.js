@@ -21,7 +21,7 @@ export async function updatePatternConfig(db, key, raw, actor) {
   if (key !== "timeframe") {
     value = Number(raw);
     if (!Number.isFinite(value)) throw new Error(`invalid numeric value for ${key}`);
-    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
+    if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "retestLookbackBars", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
   }
   if (!Object.hasOwn(TIMEFRAMES, value) && key === "timeframe") throw new Error(`unsupported timeframe ${value}`);
   const current = await patternConfig(db);
