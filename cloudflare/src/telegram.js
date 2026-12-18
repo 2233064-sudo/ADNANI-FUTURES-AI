@@ -763,7 +763,7 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
   return { sent, filtered: plan.filtered.length, skipped };
 }
 
-export const KB_VERSION = "7";
+export const KB_VERSION = "8";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
