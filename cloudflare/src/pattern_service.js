@@ -155,7 +155,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => caches[symbol]);
-  const refreshLimit = Math.max(1, Math.min(1, Number(config.refreshSymbolsPerTick) || 1));
+  const refreshLimit = Math.max(1, Math.min(2, Number(config.refreshSymbolsPerTick) || 2));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
   // A 3000-bar bootstrap can consume most of the Free Worker request budget.
@@ -178,7 +178,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // A settings change invalidates cached analysis even when the exchange has not
   // published a new candle yet (important on 1h/4h timeframes). Recompute a bounded
   // number per tick so the Worker stays within its CPU/request budget.
-  const stale = staleAnalysisSymbols(symbols, caches, fingerprint).filter((symbol) => !analysisRefresh.has(symbol));
+  const stale = staleAnalysisSymbols(symbols, caches, fingerprint).filter((symbol) => !analysisRefresh.has(symbol) && caches[symbol]?.complete === true);
   const analysisLimit = Math.max(1, Math.min(8, Number(config.refreshSymbolsPerTick) || 4));
   for (const symbol of stale.slice(0, Math.max(0, analysisLimit - analysisRefresh.size))) analysisRefresh.add(symbol);
   for (const symbol of analysisRefresh) {
