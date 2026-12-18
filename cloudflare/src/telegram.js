@@ -231,7 +231,7 @@ async function signalDetail(env, args) {
   const s = await getSignal(db, args[0]);
   if (!s) return "سیگنال پیدا نشد.";
   const ev = (await db.prepare("SELECT event,created_at,details,price,reason FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
-  const closed = s.result_r !== null && s.result_r !== undefined;
+  const closed = (s.result_r !== null && s.result_r !== undefined) || !["ACTIVE", "TP1_OPEN"].includes(s.status) || !!s.admin_state;
   const st = closed
     ? signalClosureReport(s, ev)
     : "\n\nوضعیت | Status: <b>" + STATUS_TXT(s.status) + "</b>\nرویدادهای ثبت‌شده: " + (ev.map((e) => esc(e.event) + " " + e.created_at.slice(5, 16).replace("T", " ")).join(" → ") || "-");
