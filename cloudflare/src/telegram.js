@@ -786,6 +786,58 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
   return { sent, filtered: plan.filtered.length, skipped };
 }
 
+
+const USER_BOT_COMMANDS = [
+  ["start", "شروع و معرفی ربات"], ["help", "راهنمای استفاده"],
+  ["status", "وضعیت سیستم و رصد بازار"], ["scan", "درخواست اسکن بازار"],
+  ["active", "سیگنال‌های فعال"], ["signals", "آخرین سیگنال‌ها"],
+  ["watchlist", "فهرست پایش نمادها"], ["history", "تاریخچه سیگنال‌ها"],
+  ["performance", "گزارش عملکرد ثبت‌شده"], ["market", "نمای کلی بازار"],
+  ["coin", "تحلیل یک ارز"], ["alerts", "فهرست هشدارهای قیمت"],
+  ["alert", "ثبت هشدار قیمت"], ["size", "محاسبه حجم پوزیشن"],
+  ["plans", "طرح‌های اشتراک"], ["mysub", "وضعیت اشتراک من"],
+  ["report", "گزارش روزانه"]
+].map(([command, description]) => ({ command, description }));
+
+const ADMIN_BOT_COMMANDS = [
+  ...USER_BOT_COMMANDS,
+  ["dashboard", "ورود امن به داشبورد وب"], ["filters", "وضعیت فیلترها"],
+  ["filter", "جزئیات یک فیلتر"], ["enable", "فعال‌سازی فیلتر با شناسه"],
+  ["disable", "غیرفعال‌سازی فیلتر با شناسه"], ["settings", "تنظیمات موتور و ریسک"],
+  ["set", "تغییر پارامتر مجاز"], ["reset", "بازنشانی تنظیمات فیلتر"],
+  ["symbols", "مدیریت نمادهای تحت پایش"], ["timeframes", "مدیریت تایم‌فریم‌ها"],
+  ["pattern", "استراتژی خطوط و کپی الگو"],
+  ["backtest", "گزارش بک‌تست و واک‌فوروارد"],
+  ["engines", "وضعیت موتورهای تحلیلی و AI"],
+  ["pause", "توقف صدور سیگنال جدید"], ["resume", "ادامه رصد و صدور سیگنال"],
+  ["errors", "آخرین خطاهای سیستم"], ["audit", "تاریخچه تغییر تنظیمات"],
+  ["cleanup", "مدیریت پاک‌سازی سیگنال‌ها"], ["groups", "مدیریت گروه‌های تلگرام"],
+  ["adduser", "افزودن مدیر مجاز"], ["removeuser", "حذف مدیر مجاز"],
+  ["cancel", "لغو عملیات در انتظار"], ["invalidate", "ابطال سیگنال"]
+].map(([command, description]) => ({ command, description }));
+
+/** Keep Telegram's slash-command menu synchronized for members and private admin chats. */
+export async function syncBotCommands(env) {
+  if (!telegramConfigured(env)) return { skipped: true };
+  const db = env.DB;
+  const key = "ui:bot_commands_version";
+  const version = "2";
+  const current = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+  if (current?.value === version) return { skipped: true };
+  await tg(env, "setMyCommands", { commands: USER_BOT_COMMANDS });
+  let adminsUpdated = 0;
+  for (const chat of await adminChats(env)) {
+    await tg(env, "setMyCommands", {
+      commands: ADMIN_BOT_COMMANDS,
+      scope: { type: "chat", chat_id: Number(chat) }
+    });
+    adminsUpdated++;
+  }
+  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")
+    .bind(key, version, new Date().toISOString()).run();
+  return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
+}
+
 export const KB_VERSION = "8";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
