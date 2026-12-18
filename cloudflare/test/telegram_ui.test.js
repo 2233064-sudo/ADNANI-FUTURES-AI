@@ -95,7 +95,7 @@ test("admin keyboard announcement is recorded only after successful delivery and
   const db = makeD1();
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  const env = { DB: db, TELEGRAM_BOT_TOKEN: "test-token", ADMIN_TELEGRAM_IDS: "123456" };
+  const env = { DB: db, TELEGRAM_BOT_TOKEN: "1234567890:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ADMIN_TELEGRAM_IDS: "123456" };
   try {
     globalThis.fetch = async () => {
       calls++;
