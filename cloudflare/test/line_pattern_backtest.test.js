@@ -39,4 +39,7 @@ test("pattern walk-forward reports OOS folds and explicit cost assumptions witho
   assert.equal(report.assumptions.no_lookahead, true);
   assert.equal(report.assumptions.orders_sent, false);
   assert.ok(report.metrics.total_trades >= 0);
+  assert.equal(report.rejection_diagnostics.accepted_trades, report.metrics.total_trades);
+  assert.ok(report.rejection_diagnostics.decisions_evaluated > 0);
+  assert.ok(Object.values(report.rejection_diagnostics).every((value) => Number.isFinite(value) && value >= 0));
 });
