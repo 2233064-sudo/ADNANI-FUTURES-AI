@@ -62,8 +62,9 @@ export async function recordPatternBacktestHistory(db, job, now = Date.now()) {
       assumptions: report.assumptions || {},
     }];
   }));
-  const reports = Object.values(job.reports || {});
-  const fundingRowsBySymbol = Object.fromEntries(reports.map((report) => [report.symbol, Number(report.assumptions?.funding_rows || 0)]));
+  const reportEntries = Object.entries(job.reports || {});
+  const reports = reportEntries.map(([, report]) => report);
+  const fundingRowsBySymbol = Object.fromEntries(reportEntries.map(([symbol, report]) => [symbol, Number(report.assumptions?.funding_rows || 0)]));
   const entry = {
     id, started_at: job.started_at || now, completed_at: now,
     started_by: job.started_by || null, timeframe: job.timeframe || null,
@@ -92,7 +93,7 @@ export function formatPatternBacktestHistory(rows = []) {
     const date = run.completed_at ? new Date(run.completed_at).toISOString().slice(0, 16).replace("T", " ") : "-";
     lines.push(`\n<b>${run.timeframe || "-"} | ${date} UTC</b> · ${run.completed_symbols?.length || 0}/${run.symbols?.length || 0} ارز · ${run.bars || "-"} کندل · ${run.folds || "-"} فولد`);
     for (const [symbol, m] of Object.entries(run.results || {}).slice(0, 12)) {
-      const win = m.win_rate === null ? "-" : `${(m.win_rate * 100).toFixed(1)}%`;
+      const win = m.win_rate == null ? "-" : `${(m.win_rate * 100).toFixed(1)}%`;
       lines.push(`${symbol}: ${m.total_trades} معامله | Win ${win} | PF ${m.profit_factor ?? "-"} | Net ${m.net_r ?? "-"}R | MDD ${m.max_drawdown_r}R | ${m.sample_status}`);
     }
     const skipped = Object.keys(run.skipped || {});
