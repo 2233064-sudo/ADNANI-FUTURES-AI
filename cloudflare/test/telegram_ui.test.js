@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { signalCard, signalUpdateCard, esc, tsTehran } from "../src/format.js";
 import { parse } from "../src/telegram.js";
 import { adminKeyboard, userKeyboard, BUTTONS } from "../src/keyboards.js";
+import { announceUiUpgrade, KB_VERSION } from "../src/telegram.js";
+import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 
 const sig = { id: "ADN-T-1", symbol: "XBTUSDTM", timeframe: "1h", direction: "LONG", entry: 100, stop_loss: 98, tp1: 103, tp2: 106, rr: 1.5, setup_score: 55.55, quality: "B",
   confidence: { validated: false, n: 3 }, risk: { lots: 5, risk_pct: 1, equity: 10000, net_rr_blended: 1.3 }, bar_time: Date.UTC(2026, 11, 14, 12),
@@ -24,6 +26,9 @@ test("keyboards: every engine button routes to a command; feature gating", () =>
   for (const row of adminKeyboard().keyboard) for (const b of row) if (BUTTONS[b.text]) assert.equal(parse(b.text)[0], BUTTONS[b.text][0]);
   assert.equal(parse("📊 بررسی سیگنال‌ها")[0], "signals"); // old button still works
   assert.equal(parse("⚙ تنظیمات")[0], "settings"); // without emoji variation selector
+  assert.equal(parse("🎯 استراتژی الگو")[0], "pattern");
+  assert.equal(parse("↩️ بازگشت به حالت قبل")[0], "pattern_restore");
+  assert.deepEqual(parse("/pattern backtest start"), ["pattern", ["backtest", "start"]]);
   const none = userKeyboard(new Set()).keyboard.flat().map((b) => b.text);
   assert.deepEqual(none, ["👤 اشتراک من", "💎 طرح‌ها", "🆘 راهنما"]);
   const u = userKeyboard(new Set(["signals"])).keyboard.flat().map((b) => b.text);
@@ -69,6 +74,13 @@ test("scan summary groups by coin and reports queued pairs", async () => {
   assert.ok(l.includes("• BTC-USDT:  1H ⚪ 12  |  4H 🔴 SHORT ✅") && l.includes("• ETH-USDT:  1H ⏳  |  4H ⚠️") && l.includes("1 جفت در صف"));
 });
 
+test("pattern mode manual scan summary does not assume legacy decision fields", async () => {
+  const { scanSummary } = await import("../src/telegram.js");
+  const lines = scanSummary([{ symbol: "ALL", timeframe: "1m", signal: null,
+    pattern: { active: true, scanned: 12, symbols: 12, candidates: 2, issued: null, bootstrapping: 0 } }]).join("\n");
+  assert.ok(lines.includes("استراتژی فعال") && lines.includes("12/12 ارز") && lines.includes("کاندیدا 2"));
+});
+
 test("NO-TRADE reasons are rendered in Persian", async () => {
   const { faReason, registerFilterNames } = await import("../src/format.js");
   const { REGISTRY } = await import("../src/filters.js");
@@ -76,4 +88,33 @@ test("NO-TRADE reasons are rendered in Persian", async () => {
   assert.equal(faReason("setup score 10.7 < minimum 30.0"), "امتیاز ستاپ 10.7 کمتر از حداقل 30.0 است");
   assert.ok(faReason("blocked by Quant / Mathematical: Weak momentum").startsWith("مسدود توسط فیلتر ریاضی و کمی"));
   assert.equal(faReason("something new"), "something new");
+});
+
+
+test("admin keyboard announcement is recorded only after successful delivery and retries failures", { skip: !sqliteAvailable }, async () => {
+  const db = makeD1();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  const env = { DB: db, TELEGRAM_BOT_TOKEN: "1234567890:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ADMIN_TELEGRAM_IDS: "123456" };
+  try {
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) throw new Error("temporary Telegram network failure");
+      return new Response(JSON.stringify({ ok: true, result: { message_id: calls } }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    assert.equal(await announceUiUpgrade(env), false);
+    const key = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind("ui:kb_version:123456").first();
+    assert.equal(key, null, "failed delivery must not be marked as sent");
+
+    assert.equal(await announceUiUpgrade(env), true);
+    const delivered = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind("ui:kb_version:123456").first();
+    assert.equal(delivered.value, KB_VERSION);
+
+    const before = calls;
+    assert.equal(await announceUiUpgrade(env), false);
+    assert.equal(calls, before, "successful delivery must not be repeated");
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.raw.close();
+  }
 });

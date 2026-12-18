@@ -20,16 +20,17 @@ import { createLoginLink } from "./auth.js";
 import { ENGINES } from "./engines.js";
 import { liveStats } from "./api_engines.js";
 import { marketView, coinView, coinPicker, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
+import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 
 export const FA_ALIASES = {
   "شروع": "start", "راهنما": "help", "کمک": "help", "وضعیت": "status", "سیگنال": "signals", "سیگنال‌ها": "signals", "سیگنالها": "signals",
   "فعال": "active", "عملکرد": "performance", "بکتست": "backtest", "بک‌تست": "backtest", "تنظیمات": "settings", "فیلترها": "filters",
   "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
-  "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan",
+  "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan", "استراتژی الگو": "pattern", "بازگشت فیلترها": "pattern_restore",
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "engines"]);
+const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -53,6 +54,9 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
+/pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
+/pattern backtest start – شروع بک‌تست همه ارزها | /pattern backtest status – گزارش پیشرفت
+/engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
 /errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
@@ -107,6 +111,7 @@ async function statusText(env) {
   const st = (await db.prepare("SELECT * FROM af_pair_state").all()).results;
   const pf = await portfolio(db);
   const enabled = Object.values(snap.filters).filter((f) => f.enabled).length;
+  const pattern = await patternMode(db);
   const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
   const icon = (p) => (!p ? "⏳" : p.last_error ? "⚠️" : p.last_decision === "LONG" ? "🟢" : p.last_decision === "SHORT" ? "🔴" : "⚪");
   const lines = [
@@ -115,6 +120,7 @@ async function statusText(env) {
     `اسکنر: ${s.paused ? "⏸ متوقف" : "▶️ فعال"} | آخرین اجرای خودکار: ${age === null ? "هنوز اجرا نشده" : age < 150 ? `🟢 ${age} ثانیه پیش` : `🔴 ${age} ثانیه پیش`}`,
     `صرافی: KuCoin USDT-M Futures (فقط داده عمومی) | فقط سیگنال پژوهشی`,
     `ارزها: ${s.symbols.length} | تایم‌فریم‌ها: ${s.timeframes.map((t) => t.toUpperCase()).join("، ")} | فیلترهای فعال: ${enabled}/${Object.keys(REGISTRY).length}`,
+    `استراتژی مستقل: ${pattern.active ? "🎯 خطوط + کپی الگو فعال" : "فیلترهای عادی"}`,
     `سیگنال فعال: ${pf.active}/${s.max_concurrent} | نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت: ${fixed(pf.drawdown_r, 2)}R | خطای ۱ ساعت اخیر: ${errs.n}`,
     "━━━━━━━━━━━━━━",
     "آخرین تصمیم روی کندل بسته‌شده:",
@@ -235,7 +241,7 @@ const num = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(x) 
 export async function enginesText(env) {
   const s = (await store.snapshot(env.DB)).settings, on = new Set(s.shadow_engines || []);
   const lines = ["🧠 موتورها و هوش مصنوعی", "",
-    "موتور زنده (صدور سیگنال واقعی): موتور پایه — ثابت و غیرقابل تغییر از ربات.",
+    "موتور زنده (صدور سیگنال واقعی): موتور پایه، ثابت و غیرقابل تغییر از ربات.",
     "هوش مصنوعی (LightGBM / Random Forest / Logistic): ⛔ غیرفعال در اجرای زنده. در آزمون خارج از نمونه روی داده واقعی برتری اثبات‌شده نداشت؛ فعال‌سازی فقط پس از اثبات مزیت آماری و تأیید مالک ممکن است.",
     "", "Shadow = فقط سیگنال فرضی برای مقایسه؛ هیچ سیگنالی ارسال و هیچ سفارشی ثبت نمی‌شود.", ""];
   let st = null;
@@ -260,9 +266,32 @@ export async function enginesText(env) {
 async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
+    case "engines": return enginesText(env);
+    case "pattern": {
+      if (args[0] === "backtest" && args[1] === "start") {
+        const job = await import("./pattern_backtest_job.js");
+        const symbols = (await store.snapshot(db)).settings.symbols;
+        const started = await job.startPatternBacktest(db, symbols, actor);
+        return `🧪 بک‌تست آغاز شد. هر اجرای زمان‌بندی‌شده یک ارز را بررسی می‌کند.\nارزها: ${started.symbols.length} | کندل: ${started.bars} | فولد: ${started.folds}\nبرای گزارش: /pattern backtest status`;
+      }
+      if (args[0] === "backtest" && args[1] === "status") {
+        const job = await import("./pattern_backtest_job.js");
+        return { html: job.formatPatternBacktest(await job.patternBacktestStatus(db)) };
+      }
+      if (args[0] === "set" && args.length >= 3) {
+        const cfg = await updatePatternConfig(db, args[1], args.slice(2).join(" "), actor);
+        return { html: await patternStatusText(db), markup: { inline_keyboard: [[{ text: "🎯 فعال‌سازی استراتژی", callback_data: "af:pattern:on:confirm" }], [{ text: "↩️ بازگشت به فیلترها", callback_data: "af:pattern:off:confirm" }]] } };
+      }
+      const mode = await patternMode(db);
+      return { html: await patternStatusText(db), markup: { inline_keyboard: mode.active
+        ? [[{ text: "↩️ بازگشت به حالت قبل", callback_data: "af:pattern:off:confirm" }]]
+        : [[{ text: "✅ تأیید و فعال‌سازی", callback_data: "af:pattern:on:confirm" }]] } };
+    }
+    case "pattern_restore":
+      return { html: "⚠️ <b>بازگشت به حالت قبل</b>\nوضعیت تک‌تک فیلترها و پارامترهای ذخیره‌شده دقیقاً بازیابی می‌شود.\n\nتأیید می‌کنید؟",
+        markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگشت", callback_data: "af:pattern:off:confirm" }, { text: "انصراف", callback_data: "af:pattern:cancel" }]] } };
     case "settings": if (args[0] === "set" && args.length >= 3) return `✅ ${args[1]} = ${JSON.stringify(await store.setSetting(db, args[1], args.slice(2).join(" "), actor))}`; return settingsText(env);
     case "filters": return filtersText(env);
-    case "engines": return enginesText(env);
     case "filter": return filterText(env, args[0]);
     case "enable": case "disable": {
       if (!REGISTRY[args[0]]) return `فیلتر ناشناخته. فهرست: ${Object.keys(REGISTRY).join(", ")}`;
@@ -359,6 +388,34 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data.startsWith("af:pattern:")) {
+      if (!(await isAdmin(env, uid))) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true });
+        return true;
+      }
+      if (!(await store.rateLimit(db, `pattern-mode:${uid}`, 3, 60000))) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "درخواست تکراری است؛ کمی صبر کنید.", show_alert: true });
+        return true;
+      }
+      const chatId = String(q.message.chat.id);
+      if (data === "af:pattern:cancel") {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "لغو شد." });
+        return true;
+      }
+      try {
+        if (data === "af:pattern:on:confirm") await activatePatternMode(db, uid);
+        else if (data === "af:pattern:off:confirm") await restorePreviousFilters(db, uid);
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "تنظیمات ذخیره شد." });
+        const mode = await patternMode(db);
+        const markup = { inline_keyboard: mode.active
+          ? [[{ text: "↩️ بازگشت به حالت قبل", callback_data: "af:pattern:off:confirm" }]]
+          : [[{ text: "🎯 فعال‌سازی استراتژی", callback_data: "af:pattern:on:confirm" }]] };
+        await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: await patternStatusText(db), reply_markup: markup });
+      } catch (e) {
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: e.message.slice(0, 180), show_alert: true });
+      }
+      return true;
+    }
     if (data.startsWith("af:cl:")) {
       if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true }); return true; }
       const chatId = String(q.message.chat.id), saved = await store.kvGet(db, `tgcleanup:${uid}`);
@@ -570,6 +627,10 @@ export function scanSummary(res) {
   let pend = 0;
   for (const [sym, rs] of by) {
     const cells = rs.map((r) => {
+      if (r.pattern) {
+        const p = r.pattern;
+        return `1M 🎯 ${p.active ? "استراتژی فعال" : "غیرفعال"} | ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "ارسال شد " + p.issued : "بدون سیگنال"}`;
+      }
       const tf = String(r.timeframe).toUpperCase();
       if (r.error) return `${tf} ⚠️`;
       if (r.pending) { pend++; return `${tf} ⏳`; }
@@ -582,6 +643,8 @@ export function scanSummary(res) {
   lines.push("━━━━━━━━━━━━━━", sigs.length ? `✅ سیگنال روی آخرین کندل: ${sigs.map((r) => `${displaySymbol(r.symbol)} ${r.timeframe.toUpperCase()}`).join("، ")} (کارت کامل در «📌 سیگنال‌های فعال»)` : "در آخرین کندل بسته‌شده هیچ ارزی شرایط ورود را نداشت (NO TRADE).");
   lines.push("عدد کنار ⚪ امتیاز ستاپ است (۰ تا ۱۰۰).");
   if (pend) lines.push(`⏳ ${pend} جفت در صف ارزیابی خودکار است (هر دقیقه ۴ جفت) و نتیجه‌اش چند دقیقه دیگر آماده می‌شود.`);
+  const pattern = res.find((r) => r.pattern)?.pattern;
+  if (pattern?.bootstrapping) lines.push(`📥 دریافت تاریخچه ۳۰۰۰ کندلی در حال تکمیل است؛ ${pattern.bootstrapping} ارز هنوز به تاریخچه کامل نیاز دارند.`);
   if (res.some((r) => r.error)) lines.push("⚠️ خطای داده: KuCoin موقتاً پاسخ نداد؛ دقیقه بعد خودکار دوباره تلاش می‌شود.");
   return lines;
 }
@@ -590,14 +653,57 @@ let SUBS = null;
 export const setSubscriberNotifier = (f) => { SUBS = f; };
 /** Deliver a new signal / status change to admins and (optionally) subscribers with the 'signals' feature. */
 export async function deliver(env, kind, s, notifySubscribers = null) {
-  const text = kind === "signal" ? signalCard(s) : signalUpdateCard(s);
-  const opts = { parse_mode: "HTML", ...(isOpen(s) ? { reply_markup: signalMarkup(s) } : {}) };
-  for (const chat of await adminChats(env)) { try { await send(env, chat, text, undefined, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); } }
+  if (kind === "pattern_backtest") {
+    for (const chat of await adminChats(env)) {
+      try { await send(env, chat, s.text, undefined, { parse_mode: "HTML" }); }
+      catch (e) { await store.log(env.DB, "WARN", "deliver", `pattern backtest ${chat}: ${e.message}`); }
+    }
+    return;
+  }
+  const isPattern = kind === "pattern_signal";
+  const isPatternInvalid = kind === "pattern_invalid";
+  const signal = isPattern || isPatternInvalid ? s.signal : s;
+  let text = isPattern || kind === "signal" ? signalCard(signal) : isPatternInvalid
+    ? `⚠️ <b>الگو باطل شد</b>\n${displaySymbol(signal.symbol)} | ${signal.direction}\nهمبستگی مسیر واقعی با سناریو پس از ${s.checked_bars} کندل: <b>${Number(s.correlation).toFixed(3)}</b> (کمتر از ${Number(s.threshold ?? 0.3).toFixed(2)})\nاین هشدار به معنی تغییر خودکار SL/TP نیست؛ سطوح ثبت‌شده ثابت می‌مانند.`
+    : signalUpdateCard(signal);
+  if (isPattern) {
+    const p = s.pattern || {};
+    text += `\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>\nستاپ: ${p.setup || "-"} | شباهت: ${Number(p.similarity || 0).toFixed(3)}\nغلبه سناریو: ${(Number(p.dominance || 0) * 100).toFixed(1)}% | برخورد خطوط: ${p.line_touches || 0}\nامتیاز: ${signal.setup_score}/100 | RR خالص: ${Number(p.net_rr || 0).toFixed(2)}\nحالت: Paper`;
+  }
+  const opts = { parse_mode: "HTML", ...(isOpen(signal) ? { reply_markup: signalMarkup(signal) } : {}) };
+  const sendOne = async (chat, body) => {
+    if (isPattern && s.chartUrl) {
+      try {
+        await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML" });
+        return;
+      } catch (e) {
+        // Chart provider/Telegram photo failures must not suppress the actual signal.
+        await store.log(env.DB, "WARN", "deliver", `pattern chart fallback ${chat}: ${e.message}`);
+      }
+    }
+    await send(env, chat, body, undefined, opts);
+  };
+  for (const chat of await adminChats(env)) {
+    try { await sendOne(chat, text); }
+    catch (e) { await store.log(env.DB, "WARN", "deliver", `admin ${chat}: ${e.message}`); }
+  }
   const st = (await store.snapshot(env.DB)).settings;
   if (!st.notify_subscribers) return;
-  if (notifySubscribers) { try { await notifySubscribers(env, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); } return; }
-  if (s && s.admin_state) return; // cancelled / invalidated signals are never announced
-  try { await deliverToSubscribers(env, kind, s, text, opts); } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
+  if (notifySubscribers && !isPattern && !isPatternInvalid) {
+    try { await notifySubscribers(env, text, opts); }
+    catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
+    return;
+  }
+  if (signal && signal.admin_state) return;
+  try {
+    if (isPattern) {
+      await deliverToSubscribers(env, "signal", signal, text, opts, { sendFn: async (_env, chat, body) => sendOne(chat, body) });
+    } else if (isPatternInvalid) {
+      await deliverToSubscribers(env, "update", signal, text, opts, { sendFn: async (_env, chat, body) => send(env, chat, body, undefined, opts) });
+    } else {
+      await deliverToSubscribers(env, kind, signal, text, opts);
+    }
+  } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
 }
 
 const ALERT_OF = (status) => (status === "SL" ? "sl" : /^TP1_(OPEN|TP2|BE)$/.test(status) ? "tp" : /EXPIRED/.test(status) ? "expiry" : null);
@@ -645,18 +751,27 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
   return { sent, filtered: plan.filtered.length, skipped };
 }
 
-export const KB_VERSION = "4";
+export const KB_VERSION = "5";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
-  if (!telegramConfigured(env)) return false; // do not consume the one-time announcement without a bot
-  const cur = await db.prepare("SELECT value FROM af_kv WHERE key='ui:kb_version'").first();
-  if (cur && cur.value === KB_VERSION) return false;
-  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES('ui:kb_version',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(KB_VERSION, new Date().toISOString()).run();
-  for (const chat of await adminChats(env)) {
+  if (!telegramConfigured(env)) return false;
+  const chats = await adminChats(env);
+  if (!chats.length) return false;
+  let delivered = 0;
+  for (const chat of chats) {
+    // Track delivery per admin chat. A failed Telegram request must remain retryable
+    // on the next cron tick instead of consuming a single global version marker.
+    const key = `ui:kb_version:${chat}`;
+    const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+    if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>ابزارهای جدید ربات فعال شد</b>\n\n🌐 <b>نمای بازار</b>: قیمت، تغییر ۲۴ساعته، حجم، Open Interest و فاندینگ همه ارزها\n🔬 <b>تحلیل ارز</b>: وضعیت فیلترها و دلیل NO TRADE هر ارز در ۱H و ۴H\n🔔 <b>هشدار قیمت</b>: <code>/alert BTC 50000</code>\n🧮 <b>حجم پوزیشن</b>: <code>/size 1000</code> — حجم، ضرر احتمالی و اهرم امن با ریسک ۱٪ (دکمه‌اش زیر رصد لحظه‌ای هم هست)\n🗓 <b>گزارش روزانه</b>: هر شب ساعت ۲۱ تهران برای مدیر\n\nاین ابزارها برای همه مشترکین فعال هم در منو اضافه شد.", adminKeyboard(), { parse_mode: "HTML" });
-    } catch (e) { await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`); }
+      await send(env, chat, "🚀 <b>به‌روزرسانی منوی مدیر فعال شد</b>\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>: مشاهده وضعیت و فعال‌سازی فقط با تأیید مدیر\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای قبلی\n🧪 <b>بک‌تست پژوهشی</b>: <code>/pattern backtest start</code> و <code>/pattern backtest status</code>\n\nسایر ابزارهای بازار، تحلیل ارز، هشدار قیمت و مدیریت ریسک بدون تغییر باقی مانده‌اند. این سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
+      delivered++;
+    } catch (e) {
+      await store.log(db, "WARN", "telegram", `ui announce ${chat}: ${e.message}`);
+    }
   }
-  return true;
+  return delivered > 0;
 }

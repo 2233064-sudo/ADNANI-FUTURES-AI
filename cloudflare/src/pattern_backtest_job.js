@@ -1,0 +1,161 @@
+import { KuCoin, tfMs, findGaps, KLINE_PAGE } from "./kucoin.js";
+import * as store from "./store.js";
+import { lastClosedBar } from "./service.js";
+import { patternWalkForwardStep } from "./line_pattern_backtest.js";
+import { patternConfig } from "./pattern_mode.js";
+import { validateLinePatternConfig } from "./line_pattern_strategy.js";
+
+const JOB_KEY = "pattern:backtest:job";
+const datasetKey = (symbol) => `pattern:backtest:data:${symbol}`;
+
+const REQUEST_BUDGET = 38;
+function estimateDatasetRequests(config) {
+  const klinePages = Math.ceil(config.backtestBars / KLINE_PAGE) + 2;
+  const fundingDays = config.backtestBars * tfMs(config.timeframe) / 86400000;
+  const fundingChunks = Math.max(1, Math.ceil(fundingDays / 30));
+  return { klinePages, fundingChunks, total: klinePages + fundingChunks };
+}
+
+export async function startPatternBacktest(db, symbols, actor) {
+  const existing = await store.kvGet(db, JOB_KEY, null);
+  if (existing?.active) throw new Error("a pattern backtest is already running");
+  const config = await patternConfig(db);
+  const estimate = estimateDatasetRequests(config);
+  if (estimate.total > REQUEST_BUDGET) {
+    throw new Error(`backtest dataset needs ${estimate.total} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows); current timeframe/history exceeds the safe per-run budget of ${REQUEST_BUDGET}. Reduce timeframe or backtestBars.`);
+  }
+  const now = Date.now();
+  const job = {
+    active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
+    reports: {}, errors: {}, attempts: {}, started_at: now, updated_at: now, started_by: String(actor),
+    timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds, config,
+  };
+  if (!job.symbols.length) throw new Error("no symbols configured for backtest");
+  await store.kvSet(db, JOB_KEY, job);
+  return job;
+}
+
+export async function patternBacktestStatus(db) {
+  return await store.kvGet(db, JOB_KEY, { active: false, completed: false, symbols: [], index: 0, reports: {}, errors: {} });
+}
+
+export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
+  const job = await patternBacktestStatus(db);
+  if (!job.active) return { active: false, completed: !!job.completed, job };
+  const config = validateLinePatternConfig(job.config || await patternConfig(db));
+  if (job.index >= job.symbols.length) {
+    job.active = false; job.completed = true; job.updated_at = now;
+    await store.kvSet(db, JOB_KEY, job);
+    return { active: false, completed: true, job };
+  }
+
+  const symbol = job.symbols[job.index], tf = config.timeframe, step = tfMs(tf);
+  const end = lastClosedBar(tf, now), start = end - (config.backtestBars - 1) * step;
+  try {
+    // Download the 5,000-bar dataset once per symbol and persist it. Subsequent cron
+    // ticks resume the CPU-bounded simulation without repeatedly hitting KuCoin.
+    let dataset = await store.kvGet(db, datasetKey(symbol), null);
+    if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
+      // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
+      // A backtest download is deferred (not failed) when this invocation has too
+      // little KuCoin request budget left. The persisted job resumes on the next tick.
+      const estimate = estimateDatasetRequests(config);
+      const estimatedRequests = estimate.total;
+      const usedRequests = Number(kc.calls || 0);
+      if (estimatedRequests > REQUEST_BUDGET) {
+        job.active = false;
+        job.blocked = true;
+        job.blocked_reason = `dataset needs ${estimatedRequests} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows), above the safe per-run budget of ${REQUEST_BUDGET}`;
+        job.updated_at = now;
+        await store.kvSet(db, JOB_KEY, job);
+        return { active: false, completed: false, blocked: true, reason: job.blocked_reason, job };
+      }
+      if (usedRequests + estimatedRequests > REQUEST_BUDGET) {
+        return {
+          active: true, completed: false, deferred: true,
+          reason: "request budget reserved for live scanner and scheduled tasks",
+          used_requests: usedRequests, estimated_requests: estimatedRequests,
+          request_budget: REQUEST_BUDGET, index: job.index, total: job.symbols.length, job,
+        };
+      }
+      const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / KLINE_PAGE) + 2 });
+      if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
+      const exact = candles.slice(-config.backtestBars);
+      if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
+      const funding = await kc.fundingHistory(symbol, start, end + step);
+      dataset = { candles: exact, funding, saved_at: now };
+      await store.kvSet(db, datasetKey(symbol), dataset);
+      job.progressState = null;
+    }
+
+    const chunk = patternWalkForwardStep(symbol, dataset.candles, dataset.funding, config, job.progressState || null, {
+      folds: config.backtestFolds,
+      decisionStepBars: config.backtestStepBars,
+      maxDecisions: config.backtestDecisionsPerTick,
+    });
+    job.errors ||= {};
+    delete job.errors[symbol];
+    job.current_symbol = symbol;
+    job.progressState = chunk.state;
+    job.updated_at = now;
+
+    if (chunk.completed) {
+      job.reports[symbol] = chunk.report;
+      job.index++;
+      job.progressState = null;
+      delete job.current_symbol;
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
+      if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+      await store.kvSet(db, JOB_KEY, job);
+      return {
+        active: job.active, completed: job.completed, processed: symbol,
+        index: job.index, total: job.symbols.length, metrics: chunk.report.metrics, job,
+      };
+    }
+
+    await store.kvSet(db, JOB_KEY, job);
+    return {
+      active: true, completed: false, processing: symbol, index: job.index,
+      total: job.symbols.length, decisions: chunk.state.decisionsProcessed,
+      decisions_total: chunk.state.totalDecisions, folds_completed: chunk.state.foldIndex,
+      folds_total: config.backtestFolds, job,
+    };
+  } catch (e) {
+    job.errors[symbol] = String(e.message || e).slice(0, 400);
+    job.attempts ||= {};
+    job.attempts[symbol] = Number(job.attempts[symbol] || 0) + 1;
+    const attempts = job.attempts[symbol];
+    if (attempts >= 3) {
+      job.index++;
+      job.skipped ||= {};
+      job.skipped[symbol] = { attempts, error: job.errors[symbol], skipped_at: now };
+      job.progressState = null;
+      delete job.current_symbol;
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
+      if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
+    }
+    job.updated_at = now;
+    await store.kvSet(db, JOB_KEY, job);
+    await store.log(db, "WARN", "pattern-backtest", `${symbol}: attempt ${attempts}/3: ${job.errors[symbol]}`);
+    return { active: job.active, completed: job.completed, failed: symbol, attempts, skipped: attempts >= 3, error: job.errors[symbol], index: job.index, total: job.symbols.length, job };
+  }
+}
+
+export function formatPatternBacktest(job) {
+  const lines = [
+    "🧪 <b>بک‌تست Walk-forward استراتژی الگو</b>",
+    `وضعیت: ${job.completed ? "✅ تکمیل" : job.active ? "⏳ در حال اجرا" : "⚪ شروع نشده"}`,
+    `پیشرفت ارزها: ${job.index || 0}/${(job.symbols || []).length}`,
+    job.current_symbol ? `ارز در حال پردازش: ${job.current_symbol} | تصمیم‌ها: ${job.progressState?.decisionsProcessed || 0}/${job.progressState?.totalDecisions || 0} | فولدهای تکمیل‌شده: ${job.progressState?.foldIndex || 0}/${job.folds || 0}` : "",
+    `تایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
+  ].filter(Boolean);
+  for (const symbol of job.symbols || []) {
+    const r = job.reports?.[symbol], e = job.errors?.[symbol];
+    if (r) {
+      const m = r.metrics;
+      lines.push(`\n<b>${symbol}</b> | معاملات: ${m.total_trades} | Win: ${m.win_rate === null ? "-" : (m.win_rate * 100).toFixed(1) + "%"} | PF: ${m.profit_factor ?? "-"} | MDD: ${m.max_drawdown_r}R | Expectancy: ${m.expectancy_r ?? "-"}R | ${m.sample_status}`);
+    } else if (e) lines.push(`\n<b>${symbol}</b> | ⚠️ ${e}`);
+    else lines.push(`\n<b>${symbol}</b> | در صف`);
+  }
+  return lines.join("\n");
+}
