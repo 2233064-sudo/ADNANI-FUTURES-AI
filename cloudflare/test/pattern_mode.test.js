@@ -94,3 +94,20 @@ test("pattern progress reports resumable bootstrap candle counts instead of zero
   assert.equal(progress.pendingHistory[2].candles, 0);
   assert.equal(progress.pendingHistory[2].bootstrapping, false);
 });
+
+
+test("pattern progress exposes per-symbol match, dominance and setup rejection diagnostics", () => {
+  const config = { timeframe: "1m", historyBars: 3000, minMatches: 10 };
+  const fingerprint = JSON.stringify(config);
+  const candles = Array.from({ length: 3000 }, (_, i) => ({ ts: i + 1 }));
+  const caches = {
+    BTC: { timeframe: "1m", candles, analysis: { barTime: 3000, config: fingerprint, result: { reason: "not enough historical matches", matches: 7, directionalMatches: 7, requiredMatches: 10 } } },
+    ETH: { timeframe: "1m", candles, analysis: { barTime: 3000, config: fingerprint, result: { reason: "no dominant scenario", dominance: 0.5 } } },
+    SOL: { timeframe: "1m", candles, analysis: { barTime: 3000, config: fingerprint, result: { signal: null, candidates: [] } } },
+  };
+  const progress = summarizePatternProgress(["BTC", "ETH", "SOL"], caches, config);
+  assert.equal(progress.rows[0].matches, 7);
+  assert.equal(progress.rows[0].requiredMatches, 10);
+  assert.equal(progress.rows[1].dominance, 0.5);
+  assert.equal(progress.rows[2].setupRejected, true);
+});
