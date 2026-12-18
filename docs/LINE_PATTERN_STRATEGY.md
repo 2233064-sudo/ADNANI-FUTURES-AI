@@ -36,7 +36,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Minimum signal score | 70 |
 | Score weights | 40 / 25 / 15 / 20 |
 | Path invalidation | 10 bars, correlation below 0.30 |
-| Symbol refresh batch | 4 symbols per cron tick (maximum 8) |
+| Symbol refresh batch | 2 symbols per cron tick (maximum 8) |
 | KuCoin public request spacing | 300ms minimum between serialized requests |
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
@@ -48,10 +48,10 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 ## Data and execution safety
 
 - Only closed candles enter live analysis.
-- Each symbol's 3000-bar cache is bootstrapped one symbol per cron tick and then incrementally refreshed.
-- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes.
+- Each symbol's 3000-bar cache is bootstrapped one symbol per cron tick. Partial downloads are persisted and incrementally refreshed instead of being downloaded from scratch on every retry.
+- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes. Refresh batches are bounded to two symbols per cron invocation, and warm refresh is skipped in the same invocation as a large bootstrap to preserve the Worker request budget.
 - A best-of-market signal is withheld until every configured symbol has a complete, gap-free history and a current analysis.
-- A cache with missing bars or a gap is rejected rather than filled with synthetic candles.
+- A cache with missing bars or a gap is never filled with synthetic candles. That symbol stays excluded from signal ranking until its rolling history becomes complete and gap-free; incomplete symbols do not block other ready symbols.
 - Historical match continuations must finish before the current query window.
 - The 20 selected pattern windows are greedily selected by descending correlation and cannot overlap.
 - Backtest entries are simulated at the next candle open; a gap through SL or TP before entry cancels the setup.
