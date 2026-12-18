@@ -162,13 +162,21 @@ export function signalClosureReport(s, rows = []) {
   };
   const exit = s.exit_price ?? d.exit_price ?? (events.length ? events[events.length - 1].price : null);
   const result = s.result_r ?? d.result_r ?? null;
+  const reasonFa = {
+    "stop loss hit": "قیمت به حد ضرر اولیه رسیده است.",
+    "TP1 then break-even stop": "هدف اول محقق شد؛ سپس باقی‌مانده در نقطه سربه‌سر بسته شد.",
+    "TP1 and TP2 reached": "هدف اول و سپس هدف دوم محقق شدند.",
+    "expiry reached without TP1 or SL": "مهلت سیگنال بدون رسیدن به هدف اول یا حد ضرر تمام شد.",
+    "TP1 reached, remainder expired": "هدف اول محقق شد؛ باقی‌مانده موقعیت در پایان مهلت بسته شد.",
+  };
+  const whyText = reasonFa[why] || why || statusReason[s.status] || "علت در رویدادهای ذخیره‌شده مشخص نشده است.";
   const lines = [
     "🧾 <b>گزارش نهایی و علت بسته‌شدن سیگنال</b>",
     "📌 وضعیت نهایی: <b>" + esc(STATUS_FA[s.status] || s.status) + "</b>",
     "📍 ورود: <code>" + esc(fmtPrice(s.entry)) + "</code>",
     "🚪 خروج: <code>" + (exit === null || exit === undefined ? "ثبت نشده" : esc(fmtPrice(exit))) + "</code>",
     "📊 نتیجه خالص: <b>" + (result === null || result === undefined ? "ثبت نشده" : sgn(Number(result)) + "R") + "</b>",
-    "🧠 علت: " + esc(why || statusReason[s.status] || "علت در رویدادهای ذخیره‌شده مشخص نشده است."),
+    "🧠 علت: " + esc(whyText),
   ];
   if (s.closed_at) lines.push("🕐 زمان خروج: " + esc(tsTehran(Date.parse(s.closed_at))) + " تهران");
   if (Number.isFinite(Number(d.bars_held))) lines.push("⏱ کندل‌های نگهداری: " + Number(d.bars_held));
@@ -205,6 +213,12 @@ export function liveCard(v) {
   const L = [head, "━━━━━━━━━━━━━━"];
   L.push(`💲 قیمت فعلی: <b><code>${esc(fmtPrice(v.price))}</code></b>${v.mark ? `  (Mark ${esc(fmtPrice(v.mark))})` : ""}`);
   L.push(`📍 ورود: <code>${esc(fmtPrice(a.entry))}</code> → ${good ? "✅ به نفع معامله" : "🔻 خلاف معامله"} ${pc((v.price - a.entry) / a.entry)}`);
+  if (v.structure) {
+    const biasFa = { BULLISH: "صعودی", BEARISH: "نزولی", EXPANDING: "گسترشی", CONTRACTING: "فشرده", RANGE: "خنثی/رنج" }[v.structure.bias] || "نامشخص";
+    L.push("🧭 ساختار بازار (" + esc(v.structure.timeframe.toUpperCase()) + "): <b>" + biasFa + "</b> · " + v.structure.highTag + "/" + v.structure.lowTag);
+  } else {
+    L.push("🧭 ساختار بازار: داده کافی برای دو سقف و دو کف تأییدشده وجود ندارد.");
+  }
   L.push(`💰 سود/زیان شناور: <b>${sgn(v.floating_r)}R</b>${v.risk_amount ? ` (≈ ${sgn(v.floating_r * v.risk_amount, 1)} USDT روی ریسک ${fixed(v.risk_amount, 0)} USDT)` : ""}  <i>قبل از کارمزد</i>`);
   L.push("━━━━━━━━━━━━━━");
   L.push(`🛑 ${v.tp1_done ? "حد ضرر (سربه‌سر)" : "حد ضرر"}: <code>${esc(fmtPrice(v.stop_now))}</code> — فاصله ${pc(v.dist.sl)}${v.dist.sl < 0 ? " ⚠️ عبور کرده" : ""}`);
