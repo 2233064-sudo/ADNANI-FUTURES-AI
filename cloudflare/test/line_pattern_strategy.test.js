@@ -148,7 +148,7 @@ test("trendline rejection accepts a recent touch followed by a fresh closed-cand
   const trend = { valueAt: () => 100 };
   const long = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
   long[6] = { open: 100.1, high: 100.8, low: 99.8, close: 100.4 };
-  long[9] = { open: 100.2, high: 101.1, low: 100.1, close: 100.8 };
+  long[9] = { open: 100.2, high: 101.1, low: 100.3, close: 100.8 };
   assert.deepEqual(findTrendlineRejection(long, trend, "LONG", 5, 0.25), {
     index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
   });
@@ -158,7 +158,7 @@ test("trendline rejection accepts a recent touch followed by a fresh closed-cand
 
   const short = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
   short[6] = { open: 99.9, high: 100.2, low: 99.2, close: 99.6 };
-  short[9] = { open: 99.8, high: 99.9, low: 99.0, close: 99.2 };
+  short[9] = { open: 99.8, high: 99.7, low: 99.0, close: 99.2 };
   assert.deepEqual(findTrendlineRejection(short, trend, "SHORT", 5, 0.25), {
     index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
   });
