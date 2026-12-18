@@ -85,8 +85,11 @@ export function summarizePatternProgress(symbols, caches, config) {
     const complete = Boolean(row?.timeframe === config.timeframe && row?.complete === true && candles.length >= config.historyBars && !(row.gapCount > 0) && row.latestBarOk !== false);
     const lastTs = candles.length ? candles[candles.length - 1].ts : null;
     const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
+    const result = row?.analysis?.result;
     const reason = complete
-      ? (row?.analysis?.result?.reason || (analyzed ? "تحلیل انجام شده" : "در انتظار تحلیل"))
+      ? (result?.reason
+        ? `${result.reason}${result.diagnostics ? `؛ تطبیق ${result.diagnostics.matchesFound}/${result.diagnostics.requiredMatches}؛ بهترین شباهت ${result.diagnostics.maxSimilarity === null ? "-" : Number(result.diagnostics.maxSimilarity).toFixed(3)}؛ غلبه ${Math.round(Number(result.diagnostics.dominance || 0) * 100)}٪` : ""}`
+        : (result?.signal ? `سیگنال ${result.signal.direction}` : analyzed ? "تحلیل انجام شد؛ بدون سیگنال" : "در انتظار تحلیل"))
       : (candles.length ? `داده ناقص ${candles.length}/${config.historyBars}؛ شکاف ${Number(row?.gapCount || 0)}؛ آخرین کندل ${row?.latestBarOk === false ? "غایب" : "موجود"}` : "تاریخچه دریافت نشده");
     return { symbol, candles: candles.length, complete, analyzed, reason };
   });
@@ -121,6 +124,11 @@ export async function patternStatusText(db) {
     if (progress.pendingHistory.length > 6) lines.push(`• و ${progress.pendingHistory.length - 6} ارز دیگر`);
   }
   if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
+  const rejected = progress.rows.filter((x) => x.complete && x.analyzed && x.reason && !x.reason.startsWith("سیگنال "));
+  if (rejected.length) {
+    lines.push("علت نداشتن سیگنال در ارزهای آماده:");
+    for (const item of rejected.slice(0, 6)) lines.push(`• ${item.symbol}: ${item.reason}`);
+  }
   if (last) lines.push(`آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | داده بارگذاری‌شده ${last.loaded ?? last.scanned ?? 0} | تحلیل در انتظار ${last.analysisPending || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`);
   lines.push(
     `الگوی مقایسه: ${c.patternBars} کندل | ادامه: ${c.projectionBars}`,
