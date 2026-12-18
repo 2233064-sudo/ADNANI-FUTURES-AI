@@ -7,6 +7,10 @@ import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateN
 const cacheKey = (symbol) => `pattern:candles:${symbol}`;
 const bootstrapKey = (symbol) => `pattern:bootstrap:data:${symbol}`;
 const BOOTSTRAP_PAGES_PER_SYMBOL = 3;
+
+export function patternAnalysisBudget(config = {}) {
+  return Math.max(1, Math.min(4, Number(config.analysisSymbolsPerTick) || 2));
+}
 const signalKey = (id) => `pattern:signal:${id}`;
 const configFingerprint = (config) => JSON.stringify(config);
 
@@ -172,7 +176,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   // Refresh warm symbols in a bounded round-robin batch. This prevents a large watchlist
   // from exhausting a Worker invocation or bursting the exchange API on every minute tick.
   const warm = symbols.filter((symbol) => !missing.includes(symbol) && caches[symbol]);
-  const analysisBudget = Math.max(1, Math.min(4, Number(config.analysisSymbolsPerTick) || 2));
+  const analysisBudget = patternAnalysisBudget(config);
   const refreshLimit = Math.max(1, Math.min(missing.length ? 2 : 4, Number(config.refreshSymbolsPerTick) || 4, analysisBudget));
   const refreshRow = await store.kvGet(db, "pattern:refresh:cursor", { next: 0 });
   const refreshStart = Number.isInteger(refreshRow?.next) ? refreshRow.next % Math.max(1, warm.length) : 0;
