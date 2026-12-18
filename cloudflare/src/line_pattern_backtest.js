@@ -40,12 +40,15 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   const fingerprint = fingerprintFor(config);
   // Existing resumable jobs were created before retestLookbackBars existed. Preserve
   // their original one-bar break/retest rule and fingerprint until those jobs finish.
-  const legacyConfig = { ...config };
-  delete legacyConfig.retestLookbackBars;
-  delete legacyConfig.analysisSymbolsPerTick;
-  const legacyFingerprint = fingerprintFor(legacyConfig);
-  const resumeLegacy = Boolean(stateInput && stateInput.fingerprint === legacyFingerprint);
-  if (resumeLegacy) config.retestLookbackBars = 1;
+  const noAnalysisBudgetConfig = { ...config };
+  delete noAnalysisBudgetConfig.analysisSymbolsPerTick;
+  const noAnalysisBudgetFingerprint = fingerprintFor(noAnalysisBudgetConfig);
+  const preRetestLegacyConfig = { ...noAnalysisBudgetConfig };
+  delete preRetestLegacyConfig.retestLookbackBars;
+  const preRetestLegacyFingerprint = fingerprintFor(preRetestLegacyConfig);
+  const resumeWithoutAnalysisBudget = Boolean(stateInput && stateInput.fingerprint === noAnalysisBudgetFingerprint);
+  const resumePreRetestLegacy = Boolean(stateInput && stateInput.fingerprint === preRetestLegacyFingerprint);
+  if (resumePreRetestLegacy) config.retestLookbackBars = 1;
   let state = stateInput ? {
     ...stateInput,
     trades: [...(stateInput.trades || [])],
@@ -62,7 +65,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     }).reduce((a, x) => a + x, 0),
     completed: false,
   };
-  if (state.fingerprint !== fingerprint && !resumeLegacy) throw new Error("backtest state does not match the current symbol, data or config");
+  if (state.fingerprint !== fingerprint && !resumeWithoutAnalysisBudget && !resumePreRetestLegacy) throw new Error("backtest state does not match the current symbol, data or config");
 
   let processed = 0;
   while (state.foldIndex < folds && processed < maxDecisions) {
