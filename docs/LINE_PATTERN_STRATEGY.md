@@ -24,7 +24,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Pattern window | 60 |
 | Maximum non-overlapping matches | 20 |
 | Minimum qualified matches | 10 of up to 20 selected matches |
-| Minimum Pearson similarity | 0.80 |
+| Minimum Pearson similarity | 0.65 (0.80 is an optional strict research baseline) |
 | Dominant scenario | 60% |
 | Projection horizon | 200 |
 | Confirmed pivot left/right | 5 / 5 |
@@ -38,7 +38,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Minimum signal score | 70 |
 | Score weights | 40 / 25 / 15 / 20 |
 | Path invalidation | 10 bars, correlation below 0.30 |
-| Symbol refresh batch | 4 symbols per cron tick (maximum 8) |
+| Live refresh and analysis budget | 2 symbols per cron tick by default (maximum 4) |
 | KuCoin public request spacing | 300ms minimum between serialized requests |
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
@@ -50,9 +50,9 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 ## Data and execution safety
 
 - Only closed candles enter live analysis.
-- Each symbol's 3000-bar cache is bootstrapped one symbol per cron tick and then incrementally refreshed.
-- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes.
-- A best-of-market signal is withheld until every configured symbol has a complete, gap-free history and a current analysis.
+- Each symbol's history cache is bootstrapped in bounded batches (up to 4 symbols per cron tick, 3 pages per symbol) and then incrementally refreshed.
+- Pattern analysis is cached per symbol and recalculated only when its latest closed candle or strategy configuration changes. Live refresh and analysis are bounded to 2 symbols per cron tick by default to avoid long-running Worker invocations.
+- A best-of-market signal is withheld until at least 3 configured symbols have complete, gap-free history and a current analysis; symbols with gaps or stale analysis are excluded.
 - A cache with missing bars or a gap is rejected rather than filled with synthetic candles.
 - Historical match continuations must finish before the current query window.
 - Similarity is currently calculated from normalized log-close shape; OHLC candles are used for the chart and line/setup logic, but wick/body similarity is not yet part of the match score.
