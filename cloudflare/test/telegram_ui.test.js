@@ -10,6 +10,14 @@ const sig = { id: "ADN-T-1", symbol: "XBTUSDTM", timeframe: "1h", direction: "LO
   confidence: { validated: false, n: 3 }, risk: { lots: 5, risk_pct: 1, equity: 10000, net_rr_blended: 1.3 }, bar_time: Date.UTC(2026, 11, 14, 12),
   filters: [{ name: "EMA", name_fa: "روند <EMA>", status: "OK", directional: true, vote: 1, contribution: 3, reason: "a<b & c" }, { name: "RSI", name_fa: "RSI", status: "OK", directional: true, vote: -1, contribution: -1, reason: "x" }] };
 
+test("Telegram visual status meter stays bounded and handles empty totals", async () => {
+  const { visualMeter } = await import("../src/telegram.js");
+  assert.equal(visualMeter(0, 10), "▱▱▱▱▱▱▱▱▱▱");
+  assert.equal(visualMeter(5, 10), "▰▰▰▰▰▱▱▱▱▱");
+  assert.equal(visualMeter(20, 10), "▰▰▰▰▰▰▰▰▰▰");
+  assert.equal(visualMeter(0, 0), "▱▱▱▱▱▱▱▱▱▱");
+});
+
 test("signal card: required header, levels, Tehran time, HTML-escaped", () => {
   const c = signalCard(sig);
   assert.ok(c.startsWith("<b>🟢 LONG ⬆️  BTC-USDT · 1H</b>"));
