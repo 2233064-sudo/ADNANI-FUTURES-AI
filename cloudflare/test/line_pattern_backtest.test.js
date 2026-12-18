@@ -31,6 +31,24 @@ test("chunked walk-forward resumes to the same result as a full run", () => {
   assert.ok(state.decisionsProcessed <= state.totalDecisions);
 });
 
+test("in-flight backtests resume after analysis budget addition without changing retest behavior", () => {
+  const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
+  const candles = series(3120);
+  const options = { folds: 2, decisionStepBars: 10, maxDecisions: 1 };
+  const first = patternWalkForwardStep("BTC", candles, [], config, null, options);
+  const validated = { ...DEFAULT_LINE_PATTERN_CONFIG, ...config };
+  const previousFingerprint = JSON.stringify({
+    symbol: "BTC", timeframe: validated.timeframe, folds: 2, decisionStepBars: 10,
+    equity: 10000, riskPct: 1, cooldownBars: 3,
+    config: Object.fromEntries(Object.entries(validated).filter(([key]) => key !== "analysisSymbolsPerTick")),
+    firstTs: candles[0].ts, lastTs: candles.at(-1).ts, length: candles.length,
+  });
+  const oldState = { ...first.state, fingerprint: previousFingerprint };
+  const resumed = patternWalkForwardStep("BTC", candles, [], config, oldState, options);
+  assert.equal(resumed.state.decisionsProcessed, first.state.decisionsProcessed + 1);
+  assert.equal(resumed.state.fingerprint, previousFingerprint);
+});
+
 test("in-flight legacy backtests resume with their original one-bar retest fingerprint", () => {
   const legacyConfig = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
   delete legacyConfig.retestLookbackBars;
