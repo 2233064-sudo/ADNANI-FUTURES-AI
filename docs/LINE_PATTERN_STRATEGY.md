@@ -23,7 +23,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Closed history bars | 3000 |
 | Pattern window | 60 |
 | Maximum non-overlapping matches | 20 |
-| Minimum qualified matches | 20 |
+| Minimum qualified matches | 10 of up to 20 selected matches |
 | Minimum Pearson similarity | 0.80 |
 | Dominant scenario | 60% |
 | Projection horizon | 200 |
