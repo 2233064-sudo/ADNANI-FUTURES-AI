@@ -7,6 +7,7 @@ const MODE_KEY = "pattern:mode";
 const RESTORE_KEY = "pattern:restore";
 const CONFIG_KEY = "pattern:config";
 const CONFIG_KEYS = new Set(Object.keys(DEFAULT_LINE_PATTERN_CONFIG));
+// Detailed setup rejection codes are persisted with each completed symbol analysis.
 
 export async function patternMode(db) {
   return (await store.kvGet(db, MODE_KEY, { active: false })) || { active: false };
