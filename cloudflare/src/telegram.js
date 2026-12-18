@@ -4,7 +4,7 @@ import { REGISTRY, validateParams } from "./filters.js";
 import { GLOBAL_SCHEMA } from "./settings.js";
 import * as store from "./store.js";
 import { activeSignals, getSignal, scanAll, pairs, portfolio, rowOut } from "./service.js";
-import { signalCard, signalUpdateCard, signalBrief, detailButton, liveButton, signalMarkup, isOpen, liveCard, liveMarkup, fmtPrice, tsUtc, DECISION_FA, STATUS_FA, faReason, registerFilterNames } from "./format.js";
+import { signalCard, signalUpdateCard, signalBrief, detailButton, liveButton, signalMarkup, isOpen, liveCard, liveMarkup, signalClosureReport, fmtPrice, tsUtc, DECISION_FA, STATUS_FA, faReason, registerFilterNames } from "./format.js";
 import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
 import { displaySymbol, coinName, parseSymbolInput } from "./symbols.js";
 import { userHelp, adminHelp } from "./help.js";
@@ -230,9 +230,12 @@ async function signalDetail(env, args) {
   if (!args[0]) return "استفاده: /signal ID";
   const s = await getSignal(db, args[0]);
   if (!s) return "سیگنال پیدا نشد.";
-  const ev = (await db.prepare("SELECT event,created_at FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
-  const st = `\n\nوضعیت | Status: <b>${STATUS_TXT(s.status)}</b>${s.result_r !== null && s.result_r !== undefined ? ` | نتیجه ${fixed(s.result_r, 2)}R` : ""}\nرویدادها: ${ev.map((e) => `${e.event} ${e.created_at.slice(5, 16).replace("T", " ")}`).join(" → ") || "-"}`;
-  return { html: signalCard(s) + st, markup: signalMarkup(s) };
+  const ev = (await db.prepare("SELECT event,created_at,details,price,reason FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(s.id).all()).results;
+  const closed = s.result_r !== null && s.result_r !== undefined;
+  const st = closed
+    ? signalClosureReport(s, ev)
+    : "\n\nوضعیت | Status: <b>" + STATUS_TXT(s.status) + "</b>\nرویدادهای ثبت‌شده: " + (ev.map((e) => esc(e.event) + " " + e.created_at.slice(5, 16).replace("T", " ")).join(" → ") || "-");
+  return { html: signalCard(s) + "\n\n" + st, markup: signalMarkup(s) };
 }
 
 // ------------------------------------------------------------------ engines (shadow competition) — read + shadow on/off only
