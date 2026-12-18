@@ -6,6 +6,8 @@ import { patternConfig } from "./pattern_mode.js";
 import { validateLinePatternConfig } from "./line_pattern_strategy.js";
 
 const JOB_KEY = "pattern:backtest:job";
+const HISTORY_KEY = "pattern:backtest:history";
+const HISTORY_LIMIT = 12;
 const datasetKey = (symbol, timeframe = "1m") => `pattern:backtest:data:${timeframe}:${symbol}`;
 
 const REQUEST_BUDGET = 38;
@@ -40,13 +42,63 @@ export async function patternBacktestStatus(db) {
   return await store.kvGet(db, JOB_KEY, { active: false, completed: false, symbols: [], index: 0, reports: {}, errors: {} });
 }
 
+export async function patternBacktestHistory(db) {
+  const rows = await store.kvGet(db, HISTORY_KEY, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function recordPatternBacktestHistory(db, job, now = Date.now()) {
+  if (!job?.completed) return null;
+  const id = String(job.started_at || now);
+  const history = await patternBacktestHistory(db);
+  const results = Object.fromEntries(Object.entries(job.reports || {}).map(([symbol, report]) => {
+    const m = report.metrics || {};
+    return [symbol, {
+      total_trades: m.total_trades ?? 0, win_rate: m.win_rate ?? null,
+      profit_factor: m.profit_factor ?? null, net_r: m.net_r ?? null,
+      max_drawdown_r: m.max_drawdown_r ?? 0, expectancy_r: m.expectancy_r ?? null,
+      sample_status: m.sample_status || "UNKNOWN",
+      rejection_diagnostics: report.rejection_diagnostics || {},
+    }];
+  }));
+  const entry = {
+    id, started_at: job.started_at || now, completed_at: now,
+    started_by: job.started_by || null, timeframe: job.timeframe || null,
+    bars: job.bars || null, folds: job.folds || null,
+    symbols: [...(job.symbols || [])], completed_symbols: Object.keys(results),
+    skipped: { ...(job.skipped || {}) }, errors: { ...(job.errors || {}) },
+    config: { ...(job.config || {}) }, results,
+    assumptions: { research_only: true, orders_sent: false, no_lookahead: true, fees_slippage_funding_included: true },
+  };
+  await store.kvSet(db, HISTORY_KEY, [entry, ...history.filter((x) => x.id !== id)].slice(0, HISTORY_LIMIT));
+  job.history_recorded_at = now;
+  await store.kvSet(db, JOB_KEY, job);
+  return entry;
+}
+
+export function formatPatternBacktestHistory(rows = []) {
+  if (!rows.length) return "📚 هنوز سابقه‌ای از بک‌تست الگو ثبت نشده است.";
+  const lines = ["📚 <b>تاریخچه بک‌تست‌های الگو</b>", "فقط نتایج پژوهشی؛ بدون سفارش واقعی."];
+  for (const run of rows.slice(0, 8)) {
+    const date = run.completed_at ? new Date(run.completed_at).toISOString().slice(0, 16).replace("T", " ") : "-";
+    lines.push(`\\n<b>${run.timeframe || "-"} | ${date} UTC</b> · ${run.completed_symbols?.length || 0}/${run.symbols?.length || 0} ارز · ${run.bars || "-"} کندل · ${run.folds || "-"} فولد`);
+    for (const [symbol, m] of Object.entries(run.results || {}).slice(0, 12)) {
+      const win = m.win_rate === null ? "-" : `${(m.win_rate * 100).toFixed(1)}%`;
+      lines.push(`${symbol}: ${m.total_trades} معامله | Win ${win} | PF ${m.profit_factor ?? "-"} | Net ${m.net_r ?? "-"}R | MDD ${m.max_drawdown_r}R | ${m.sample_status}`);
+    }
+    const skipped = Object.keys(run.skipped || {});
+    if (skipped.length) lines.push(`نمادهای ردشده: ${skipped.join(", ")}`);
+  }
+  return lines.join("\\n");
+}
+
 export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
   const job = await patternBacktestStatus(db);
   if (!job.active) return { active: false, completed: !!job.completed, job };
   const config = validateLinePatternConfig(job.config || await patternConfig(db));
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
-    await store.kvSet(db, JOB_KEY, job);
+    await recordPatternBacktestHistory(db, job, now);
     return { active: false, completed: true, job };
   }
 
@@ -107,7 +159,8 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       delete job.current_symbol;
       await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
-      await store.kvSet(db, JOB_KEY, job);
+      if (job.completed) await recordPatternBacktestHistory(db, job, now);
+      else await store.kvSet(db, JOB_KEY, job);
       return {
         active: job.active, completed: job.completed, processed: symbol,
         index: job.index, total: job.symbols.length, metrics: chunk.report.metrics, job,
@@ -136,7 +189,8 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
     }
     job.updated_at = now;
-    await store.kvSet(db, JOB_KEY, job);
+    if (job.completed) await recordPatternBacktestHistory(db, job, now);
+    else await store.kvSet(db, JOB_KEY, job);
     await store.log(db, "WARN", "pattern-backtest", `${symbol}: attempt ${attempts}/3: ${job.errors[symbol]}`);
     return { active: job.active, completed: job.completed, failed: symbol, attempts, skipped: attempts >= 3, error: job.errors[symbol], index: job.index, total: job.symbols.length, job };
   }
