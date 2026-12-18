@@ -89,9 +89,17 @@ export function summarizePatternProgress(symbols, caches, config, bootstrap = {}
     const bootstrapping = !complete && partial?.timeframe === config.timeframe && partialCandles.length > 0;
     const lastTs = candles.length ? candles[candles.length - 1].ts : null;
     const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
+    const result = row?.analysis?.result || null;
+    const patterns = result?.patterns || null;
+    const matches = Number(result?.matches ?? patterns?.matches?.length ?? 0);
+    const directionalMatches = Number(result?.directionalMatches ?? patterns?.totalDirectional ?? 0);
+    const requiredMatches = Number(result?.requiredMatches ?? config.minMatches ?? 0);
+    const dominance = Number(result?.dominance ?? patterns?.dominance ?? 0);
+    const reason = result?.reason || null;
+    const setupRejected = Boolean(complete && analyzed && !result?.signal && !reason);
     return {
       symbol, candles: count, complete, bootstrapping, analyzed,
-      reason: row?.analysis?.result?.reason || null,
+      reason, matches, directionalMatches, requiredMatches, dominance, setupRejected,
     };
   });
   return {
@@ -135,8 +143,29 @@ export async function patternStatusText(db) {
   if (progress.pendingAnalysis.length) lines.push(`در صف تحلیل: ${progress.pendingAnalysis.map((x) => x.symbol).slice(0, 6).join("، ")}`);
   const reasons = progress.rows.filter((x) => x.complete && x.analyzed && x.reason)
     .reduce((acc, x) => { acc[x.reason] = (acc[x.reason] || 0) + 1; return acc; }, {});
+  const setupRejected = progress.rows.filter((x) => x.setupRejected).length;
+  if (setupRejected) reasons["رد در مرحله ساخت ستاپ/تأیید خطوط/RR/امتیاز"] = setupRejected;
   const reasonSummary = Object.entries(reasons).map(([reason, count]) => `${reason}: ${count}`).join(" | ");
   if (reasonSummary) lines.push(`علت نبود کاندیدا: ${reasonSummary}`);
+  const analyzedRows = progress.rows.filter((x) => x.analyzed);
+  if (analyzedRows.length) {
+    lines.push("جزئیات تحلیل هر ارز:");
+    for (const item of analyzedRows) {
+      if (item.reason === "not enough historical matches") {
+        lines.push(`• ${item.symbol}: تطبیق ${item.matches}/${item.requiredMatches} | جهت‌دار ${item.directionalMatches}`);
+      } else if (item.reason === "query window contains candle gap") {
+        lines.push(`• ${item.symbol}: رد به‌علت شکاف در پنجره ${c.patternBars} کندلی`);
+      } else if (item.reason === "no dominant scenario") {
+        lines.push(`• ${item.symbol}: غلبه ${(item.dominance * 100).toFixed(1)}% | حداقل ${Math.round(c.dominancePct * 100)}%`);
+      } else if (item.setupRejected) {
+        lines.push(`• ${item.symbol}: تطبیق و جهت‌گیری اولیه عبور کرده؛ رد در مرحله خطوط/ورود/RR/امتیاز`);
+      } else if (item.reason) {
+        lines.push(`• ${item.symbol}: ${item.reason}`);
+      } else if (item.matches) {
+        lines.push(`• ${item.symbol}: ${item.matches} تطبیق | غلبه ${(item.dominance * 100).toFixed(1)}%`);
+      }
+    }
+  }
   if (last) lines.push(
     `آخرین اجرای زمان‌بندی‌شده: آماده ${last.ready ?? last.scanned ?? 0}/${last.symbols || progress.total} | بررسی ${last.scanned || 0} | کاندیدا ${last.candidates || 0} | ${last.issue || "بدون نتیجه ثبت‌شده"}`,
     `آخرین دور دریافت داده: ${(last.bootstrappedSymbols || []).length} ارز تکمیل‌شده | ${(last.refreshed || []).length} ارز به‌روزرسانی‌شده`,
