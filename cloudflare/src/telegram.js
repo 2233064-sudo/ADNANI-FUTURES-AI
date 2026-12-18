@@ -95,7 +95,7 @@ export function parse(text) {
   const t = String(text || "").trim();
   const nt = t.replace(/\ufe0f/g, "");
   const bk = Object.keys(BUTTONS).find((key) => key === t || key.replace(/\ufe0f/g, "") === nt);
-  if (bk) return [BUTTONS[bk][0], []];
+  if (bk) return [BUTTONS[bk][0], BUTTONS[bk][1] || []];
   const parts = t.split(/\s+/);
   let head = parts[0] || "";
   if (head.startsWith("/")) return [head.slice(1).split("@")[0].toLowerCase(), parts.slice(1)];
@@ -763,7 +763,7 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
   return { sent, filtered: plan.filtered.length, skipped };
 }
 
-export const KB_VERSION = "6";
+export const KB_VERSION = "7";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -778,7 +778,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>به‌روزرسانی منوی مدیر فعال شد</b>\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>: مشاهده وضعیت و فعال‌سازی فقط با تأیید مدیر\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای قبلی\n🧪 <b>بک‌تست پژوهشی</b>: <code>/pattern backtest start</code> و <code>/pattern backtest status</code>\n\nسایر ابزارهای بازار، تحلیل ارز، هشدار قیمت و مدیریت ریسک بدون تغییر باقی مانده‌اند. این سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>به‌روزرسانی منوی مدیر فعال شد</b>\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>: مشاهده وضعیت و فعال‌سازی فقط با تأیید مدیر\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای قبلی\n🧪 <b>بک‌تست پژوهشی</b>: دکمه‌های شروع بک‌تست ۵m و مشاهده وضعیت به منو اضافه شدند؛ اجرای تایم‌فریم فعال و گزارش وضعیت نیز از دستورها در دسترس است\n\nسایر ابزارهای بازار، تحلیل ارز، هشدار قیمت و مدیریت ریسک بدون تغییر باقی مانده‌اند. این سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {
