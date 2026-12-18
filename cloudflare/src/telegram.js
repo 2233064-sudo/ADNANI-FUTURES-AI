@@ -686,7 +686,7 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   const sendOne = async (chat, body) => {
     if (isPattern && s.chartUrl) {
       try {
-        await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML" });
+        await tg(env, "sendPhoto", { chat_id: chat, photo: s.chartUrl, caption: body.slice(0, 1000), parse_mode: "HTML", ...(isOpen(signal) ? { reply_markup: signalMarkup(signal) } : {}) });
         return;
       } catch (e) {
         // Chart provider/Telegram photo failures must not suppress the actual signal.
