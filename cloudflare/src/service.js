@@ -294,30 +294,47 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       catch (e) { await log(db, "WARN", "track", `${key}: ${e.message}`); }
       if (seen.size >= 2) break;
     }
-    // 3) Strategy mode is isolated from the legacy filter engine. Risk/lifecycle gates stay in issue().
-    const patternModeModule = await import("./pattern_mode.js");
-    const patternActive = (await patternModeModule.patternMode(db)).active;
-    const runPlan = scannerRunPlan(patternActive, s.paused);
-    if (runPlan.runPattern) {
-      const patternService = await import("./pattern_service.js");
-      out.pattern = await patternService.tickPattern(env, { kc, now, notify });
+    // Resolve pattern mode defensively. A mode/config read failure must not stop the primary scanner.
+    let patternActive = false;
+    try {
+      const patternModeModule = await import("./pattern_mode.js");
+      patternActive = (await patternModeModule.patternMode(db)).active;
+    } catch (e) {
+      out.pattern_mode_error = e.message;
+      await log(db, "WARN", "pattern-mode", `mode lookup failed; primary scanner continues: ${e.message}`);
     }
-    // The primary scanner runs independently of pattern mode. Both engines share
-    // this invocation's KuCoin client, D1 lease, signal gates, and notification path.
+    const runPlan = scannerRunPlan(patternActive, s.paused);
+
+    // Run the primary 1h/4h scanner first so pattern bootstrapping/rate limits cannot starve it.
+    // Each engine is isolated: an exception in one is recorded without suppressing the other.
     if (runPlan.runLegacy) {
-      // 4) evaluate pairs whose bar closed since their last evaluation (oldest first)
-      const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
-      const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
-        // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
-        .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
-        .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
-        .slice(0, maxPairs);
-      const loader = new DataLoader(kc, db, s, now);
-      const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
-      for (const [sym, tf] of due) {
-        const r = await scanPair(env, loader, snap, sym, tf, "cron", shadow);
-        out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
-        if (r.signal) await notify("signal", r.signal);
+      try {
+        const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
+        const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
+          // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
+          .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
+          .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
+          .slice(0, maxPairs);
+        const loader = new DataLoader(kc, db, s, now);
+        const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
+        for (const [sym, tf] of due) {
+          const r = await scanPair(env, loader, snap, sym, tf, "cron", shadow);
+          out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
+          if (r.signal) await notify("signal", r.signal);
+        }
+      } catch (e) {
+        out.scanner_error = e.message;
+        await log(db, "ERROR", "scan-cron", `primary scanner failed; pattern engine continues: ${e.message}`);
+      }
+    }
+
+    if (runPlan.runPattern) {
+      try {
+        const patternService = await import("./pattern_service.js");
+        out.pattern = await patternService.tickPattern(env, { kc, now, notify });
+      } catch (e) {
+        out.pattern = { active: true, error: e.message };
+        await log(db, "ERROR", "pattern-cron", `pattern engine failed; primary scanner result preserved: ${e.message}`);
       }
     }
     // Walk-forward jobs also progress while the legacy strategy mode is selected.
