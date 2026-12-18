@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { signalCard, signalUpdateCard, esc, tsTehran } from "../src/format.js";
 import { parse } from "../src/telegram.js";
 import { adminKeyboard, userKeyboard, BUTTONS } from "../src/keyboards.js";
-import { announceUiUpgrade, KB_VERSION } from "../src/telegram.js";
+import { announceUiUpgrade, KB_VERSION, USER_BOT_COMMANDS, ADMIN_BOT_COMMANDS } from "../src/telegram.js";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 
 const sig = { id: "ADN-T-1", symbol: "XBTUSDTM", timeframe: "1h", direction: "LONG", entry: 100, stop_loss: 98, tp1: 103, tp2: 106, rr: 1.5, setup_score: 55.55, quality: "B",
@@ -98,7 +98,6 @@ test("NO-TRADE reasons are rendered in Persian", async () => {
   assert.equal(faReason("something new"), "something new");
 });
 
-
 test("admin keyboard announcement is recorded only after successful delivery and retries failures", { skip: !sqliteAvailable }, async () => {
   const db = makeD1();
   const originalFetch = globalThis.fetch;
@@ -125,4 +124,13 @@ test("admin keyboard announcement is recorded only after successful delivery and
     globalThis.fetch = originalFetch;
     db.raw.close();
   }
+});
+
+test("Telegram slash command menus expose member tools and admin diagnostics", () => {
+  const users = USER_BOT_COMMANDS.map((x) => x.command);
+  const admins = ADMIN_BOT_COMMANDS.map((x) => x.command);
+  for (const command of ["start", "help", "status", "scan", "active", "signals", "watchlist", "history", "performance", "market", "coin", "alerts", "alert", "size", "plans", "mysub", "report"]) assert.ok(users.includes(command), command);
+  for (const command of ["pattern", "pattern5m", "patternstatus", "backtest", "engines", "filters", "settings", "symbols", "timeframes", "errors", "audit", "pause", "resume", "cleanup", "groups"]) assert.ok(admins.includes(command), command);
+  assert.equal(new Set(admins).size, admins.length);
+  assert.ok(admins.length <= 100);
 });

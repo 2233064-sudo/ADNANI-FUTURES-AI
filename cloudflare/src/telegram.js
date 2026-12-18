@@ -30,7 +30,7 @@ export const FA_ALIASES = {
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
+const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -593,7 +593,9 @@ export async function handleUpdate(update, env, ctx) {
   const uid = String(m.from.id), chat = String(m.chat.id);
   // a pending multi-step dialog of the existing UI (e.g. broadcast) owns the next message
   if (await db.prepare("SELECT 1 AS x FROM telegram_ui_state WHERE telegram_user_id=?").bind(uid).first()) return false;
-  const [cmd, args] = parse(m.text);
+  let [cmd, args] = parse(m.text);
+  if (cmd === "pattern5m") { cmd = "pattern"; args = ["backtest", "start", "5m"]; }
+  if (cmd === "patternstatus") { cmd = "pattern"; args = ["backtest", "status"]; }
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
   const admin = await isAdmin(env, uid);
@@ -784,6 +786,61 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
     if (sent && sent % 20 === 0) await new Promise((r) => setTimeout(r, 1000));
   }
   return { sent, filtered: plan.filtered.length, skipped };
+}
+
+
+export const USER_BOT_COMMANDS = [
+  ["start", "شروع و معرفی ربات"], ["help", "راهنمای استفاده"],
+  ["status", "وضعیت سیستم و رصد بازار"], ["scan", "درخواست اسکن بازار"],
+  ["active", "سیگنال‌های فعال"], ["signals", "آخرین سیگنال‌ها"],
+  ["watchlist", "فهرست پایش نمادها"], ["history", "تاریخچه سیگنال‌ها"],
+  ["performance", "گزارش عملکرد ثبت‌شده"], ["market", "نمای کلی بازار"],
+  ["coin", "تحلیل یک ارز"], ["alerts", "فهرست هشدارهای قیمت"],
+  ["alert", "ثبت هشدار قیمت"], ["size", "محاسبه حجم پوزیشن"],
+  ["plans", "طرح‌های اشتراک"], ["mysub", "وضعیت اشتراک من"],
+  ["report", "گزارش روزانه"]
+].map(([command, description]) => ({ command, description }));
+
+export const ADMIN_BOT_COMMANDS = [
+  ...USER_BOT_COMMANDS,
+  ...[
+  ["dashboard", "ورود امن به داشبورد وب"], ["filters", "وضعیت فیلترها"],
+  ["filter", "جزئیات یک فیلتر"], ["enable", "فعال‌سازی فیلتر با شناسه"],
+  ["disable", "غیرفعال‌سازی فیلتر با شناسه"], ["settings", "تنظیمات موتور و ریسک"],
+  ["set", "تغییر پارامتر مجاز"], ["reset", "بازنشانی تنظیمات فیلتر"],
+  ["symbols", "مدیریت نمادهای تحت پایش"], ["timeframes", "مدیریت تایم‌فریم‌ها"],
+  ["pattern", "استراتژی خطوط و کپی الگو"],
+  ["pattern5m", "شروع بک‌تست مستقل ۵ دقیقه‌ای"], ["patternstatus", "وضعیت و پیشرفت بک‌تست الگو"],
+  ["backtest", "گزارش بک‌تست و واک‌فوروارد"],
+  ["engines", "وضعیت موتورهای تحلیلی و AI"],
+  ["pause", "توقف صدور سیگنال جدید"], ["resume", "ادامه رصد و صدور سیگنال"],
+  ["errors", "آخرین خطاهای سیستم"], ["audit", "تاریخچه تغییر تنظیمات"],
+  ["cleanup", "مدیریت پاک‌سازی سیگنال‌ها"], ["groups", "مدیریت گروه‌های تلگرام"],
+  ["adduser", "افزودن مدیر مجاز"], ["removeuser", "حذف مدیر مجاز"],
+  ["cancel", "لغو عملیات در انتظار"], ["invalidate", "ابطال سیگنال"]
+].map(([command, description]) => ({ command, description }))
+];
+
+/** Keep Telegram's slash-command menu synchronized for members and private admin chats. */
+export async function syncBotCommands(env) {
+  if (!telegramConfigured(env)) return { skipped: true };
+  const db = env.DB;
+  const key = "ui:bot_commands_version";
+  const version = "2";
+  const current = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+  if (current?.value === version) return { skipped: true };
+  await tg(env, "setMyCommands", { commands: USER_BOT_COMMANDS });
+  let adminsUpdated = 0;
+  for (const chat of await adminChats(env)) {
+    await tg(env, "setMyCommands", {
+      commands: ADMIN_BOT_COMMANDS,
+      scope: { type: "chat", chat_id: Number(chat) }
+    });
+    adminsUpdated++;
+  }
+  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")
+    .bind(key, version, new Date().toISOString()).run();
+  return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
 export const KB_VERSION = "8";
