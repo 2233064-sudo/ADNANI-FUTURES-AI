@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
-  findBreakRetest, patternChartUrl,
+  findBreakRetest, findTrendlineRejection, patternChartUrl,
 } from "../src/line_pattern_strategy.js";
 
 function candles(n = 3000) {
@@ -142,6 +142,26 @@ test("break-retest supports the mirrored long setup", () => {
   const result = findBreakRetest(long, [resistance], "LONG", { retestLookbackBars: 4, breakAtr: 0.1 }, 1, 0.25);
   assert.equal(result.breakIndex, 3);
   assert.equal(result.retestIndex, 6);
+});
+
+test("trendline rejection accepts a recent touch followed by a fresh closed-candle confirmation", () => {
+  const trend = { valueAt: () => 100 };
+  const long = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  long[6] = { open: 100.1, high: 100.8, low: 99.8, close: 100.4 };
+  long[9] = { open: 100.2, high: 101.1, low: 100.1, close: 100.8 };
+  assert.deepEqual(findTrendlineRejection(long, trend, "LONG", 5, 0.25), {
+    index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
+  });
+  const unconfirmed = long.map((x) => ({ ...x }));
+  unconfirmed[9] = { open: 100.8, high: 100.9, low: 100.1, close: 100.2 };
+  assert.equal(findTrendlineRejection(unconfirmed, trend, "LONG", 5, 0.25), null);
+
+  const short = Array.from({ length: 10 }, () => ({ open: 100, high: 100.5, low: 99.5, close: 100 }));
+  short[6] = { open: 99.9, high: 100.2, low: 99.2, close: 99.6 };
+  short[9] = { open: 99.8, high: 99.9, low: 99.0, close: 99.2 };
+  assert.deepEqual(findTrendlineRejection(short, trend, "SHORT", 5, 0.25), {
+    index: 6, value: 100, confirmationIndex: 9, barsSinceTouch: 3,
+  });
 });
 
 test("Telegram pattern chart uses OHLC candles, projected path and risk/reward zones", () => {
