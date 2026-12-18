@@ -316,7 +316,8 @@ function scoreSignal(similarity, dominance, touches, rr, c) {
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
 }
 
-function makeSetup(direction, type, candles, lines, patterns, c) {
+function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = []) {
+  const reject = (code) => { diagnostics.push({ setup: type, direction, code }); return null; };
   const n = candles.length, last = candles[n - 1], prev = candles[n - 2], before = candles[n - 3];
   const entry = last.close, a = lines.atr, tol = lines.tolerance;
   const rising = lines.risingLow, falling = lines.fallingHigh;
@@ -325,12 +326,12 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
   const trend = direction === "LONG" ? rising : falling;
   let sl = null, tp = null, touches = 0, reference = null;
   if (type === "A") {
-    if (!trend) return null;
+    if (!trend) return reject("no_valid_trendline");
     const y = trend.valueAt(n - 1);
     const rejected = direction === "LONG"
       ? last.low <= y + tol && last.close > y && last.close > last.open
       : last.high >= y - tol && last.close < y && last.close < last.open;
-    if (!rejected) return null;
+    if (!rejected) return reject("trendline_rejection_not_confirmed");
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
@@ -353,7 +354,7 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
       const confirmed = direction === "LONG" ? last.close > levelLast && last.close > last.open : last.close < levelLast && last.close < last.open;
       if (broke && retest && confirmed) { reference = { type: x.type, value: levelLast, touches: x.touches }; break; }
     }
-    if (!reference) return null;
+    if (!reference) return reject("break_retest_confirmation_missing");
     if (direction === "LONG") {
       sl = Math.min(prev.low, last.low) - c.stopBufferAtr * a;
       tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
@@ -363,13 +364,13 @@ function makeSetup(direction, type, candles, lines, patterns, c) {
     }
     touches = Number(reference.touches || 2);
   }
-  if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return null;
+  if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return reject("invalid_or_missing_target_stop");
   const holdHours = c.projectionBars * tfMs(c.timeframe) / 3600000;
   const rr = calculateNetRR(direction, entry, sl, tp, c, holdHours);
-  if (!finite(rr) || rr < c.minNetRR) return null;
+  if (!finite(rr) || rr < c.minNetRR) return reject("net_rr_below_minimum");
   const similarity = dominantMatch?.similarity ?? 0;
   const parts = scoreSignal(similarity, patterns.dominance, touches, rr, c);
-  if (parts.score < c.minScore) return null;
+  if (parts.score < c.minScore) return reject("score_below_minimum");
   return { direction, setup: type, entry, stopLoss: sl, takeProfit: tp, netRR: rr, score: parts.score, scoreParts: parts.parts,
     similarity, dominance: patterns.dominance, dominantPatterns: patterns.dominant, matchCount: patterns.matches.length,
     lineTouches: touches, reference, scenario: dominantMatch, barTime: last.ts };
@@ -390,9 +391,10 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
   }
   if (patterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: patterns.dominance };
   const direction = patterns.dominant;
-  const candidates = [makeSetup(direction, "A", cs, lines, patterns, c), makeSetup(direction, "B", cs, lines, patterns, c)].filter(Boolean);
+  const setupRejections = [];
+  const candidates = [makeSetup(direction, "A", cs, lines, patterns, c, setupRejections), makeSetup(direction, "B", cs, lines, patterns, c, setupRejections)].filter(Boolean);
   candidates.sort((a, b) => b.score - a.score);
-  return { signal: candidates[0] || null, candidates, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  return { signal: candidates[0] || null, candidates, setupRejections, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
 }
 
 /** Correlation of the first ten realised log-price steps with the stored projected scenario. */

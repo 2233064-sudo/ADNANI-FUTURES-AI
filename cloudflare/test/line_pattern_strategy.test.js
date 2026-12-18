@@ -93,6 +93,23 @@ test("strategy ignores forming candles and requires configured closed history", 
   assert.match(short.reason, /need 3000 closed candles/);
 });
 
+test("setup analysis returns explicit rejection diagnostics when no setup qualifies", () => {
+  const cs = candles(3000);
+  const now = cs[cs.length - 1].ts + 60000;
+  const result = analyzeLinePattern(cs, {
+    ...DEFAULT_LINE_PATTERN_CONFIG,
+    minSimilarity: 0,
+    minMatches: 1,
+    dominancePct: 0,
+  }, now);
+  assert.ok(Array.isArray(result.setupRejections));
+  if (!result.signal) assert.ok(result.setupRejections.length > 0);
+  for (const rejection of result.setupRejections) {
+    assert.ok(["A", "B"].includes(rejection.setup));
+    assert.ok(typeof rejection.code === "string" && rejection.code.length > 0);
+  }
+});
+
 test("path correlation rejects incomplete realised path and scores aligned paths", () => {
   const scenario = { path: Array.from({ length: 201 }, (_, i) => Math.exp(i * 0.001 + Math.sin(i * 0.3) * 0.0002)) };
   assert.equal(patternPathCorrelation(scenario, candles(5), 10), null);
