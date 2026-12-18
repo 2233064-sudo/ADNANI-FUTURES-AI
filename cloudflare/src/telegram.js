@@ -129,8 +129,10 @@ async function statusText(env) {
     noTrade: pairStates.filter((p) => p && !p.last_error && p.last_decision === "NO_TRADE").length,
     errors: pairStates.filter((p) => p && p.last_error).length,
   };
-  const evaluated = counts.long + counts.short + counts.noTrade + counts.errors;
-  const waiting = Math.max(0, totalPairs - evaluated);
+  // Coverage counts completed decisions only. Data errors are reported separately,
+  // never counted as successful evaluations.
+  const evaluated = counts.long + counts.short + counts.noTrade;
+  const waiting = Math.max(0, totalPairs - evaluated - counts.errors);
   const pct = totalPairs ? Math.round((evaluated / totalPairs) * 100) : 0;
   const activePct = s.max_concurrent ? Math.round((Math.min(pf.active, s.max_concurrent) / s.max_concurrent) * 100) : 0;
   const lines = [
@@ -142,9 +144,9 @@ async function statusText(env) {
     `⚠️ خطادار ${counts.errors}  ⏳ در انتظار ${waiting}`,
     `🎯 ظرفیت سیگنال: [${visualMeter(pf.active, s.max_concurrent)}] ${pf.active}/${s.max_concurrent}`,
     "━━━━━━━━━━━━━━",
-    `🏦 KuCoin USDT-M | ${s.symbols.length} ارز × ${s.timeframes.length} تایم‌فریم | فیلترها ${enabled}/${Object.keys(REGISTRY).length}`,
+    `🏦 KuCoin USDT-M | ${s.symbols.length} ارز × ${s.timeframes.length} تایم‌فریم | فیلترهای مستقل ${enabled}/${Object.keys(REGISTRY).length}${pattern.active ? " (در حالت الگو غیرفعال)" : ""}`,
     `🧠 استراتژی: ${pattern.active ? "خطوط + کپی الگو فعال" : "فیلترهای عادی"}`,
-    `📈 نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت سرمایه: ${fixed(pf.drawdown_r, 2)}R | خطای ساعت اخیر: ${errs.n}`,
+    `📈 نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت از اوج کل: ${fixed(pf.drawdown_r, 2)}R | خطای ساعت اخیر: ${errs.n}`,
     "━━━━━━━━━━━━━━",
     "آخرین تصمیم روی کندل بسته‌شده:",
   ];
