@@ -803,6 +803,7 @@ export const USER_BOT_COMMANDS = [
 
 export const ADMIN_BOT_COMMANDS = [
   ...USER_BOT_COMMANDS,
+  ...[
   ["dashboard", "ورود امن به داشبورد وب"], ["filters", "وضعیت فیلترها"],
   ["filter", "جزئیات یک فیلتر"], ["enable", "فعال‌سازی فیلتر با شناسه"],
   ["disable", "غیرفعال‌سازی فیلتر با شناسه"], ["settings", "تنظیمات موتور و ریسک"],
@@ -817,7 +818,8 @@ export const ADMIN_BOT_COMMANDS = [
   ["cleanup", "مدیریت پاک‌سازی سیگنال‌ها"], ["groups", "مدیریت گروه‌های تلگرام"],
   ["adduser", "افزودن مدیر مجاز"], ["removeuser", "حذف مدیر مجاز"],
   ["cancel", "لغو عملیات در انتظار"], ["invalidate", "ابطال سیگنال"]
-].map(([command, description]) => ({ command, description }));
+].map(([command, description]) => ({ command, description }))
+];
 
 /** Keep Telegram's slash-command menu synchronized for members and private admin chats. */
 export async function syncBotCommands(env) {
