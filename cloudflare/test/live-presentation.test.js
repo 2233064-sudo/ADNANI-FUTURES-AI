@@ -44,7 +44,7 @@ test("closure report explains persisted TP1 then break-even sequence", () => {
   assert.match(report, /هدف اول، بستن ۵۰٪ حجم/);
   assert.match(report, /حد ضرر سربه‌سر فعال شد/);
   assert.match(report, /کارمزد ثبت‌شده/);
-  assert.match(report, /فاندینگ پرداخت‌شده/);
+  assert.match(report, /فاندینگ خالص/);
 });
 
 test("closure report explicitly discloses missing event detail", () => {
