@@ -55,7 +55,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
 /pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
-/pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت
+/pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
@@ -309,6 +309,10 @@ async function doAdmin(env, cmd, args, actor) {
       if (args[0] === "backtest" && args[1] === "status") {
         const job = await import("./pattern_backtest_job.js");
         return { html: job.formatPatternBacktest(await job.patternBacktestStatus(db)) };
+      }
+      if (args[0] === "backtest" && args[1] === "history") {
+        const job = await import("./pattern_backtest_job.js");
+        return { html: job.formatPatternBacktestHistory(await job.patternBacktestHistory(db)) };
       }
       if (args[0] === "set" && args.length >= 3) {
         const cfg = await updatePatternConfig(db, args[1], args.slice(2).join(" "), actor);
