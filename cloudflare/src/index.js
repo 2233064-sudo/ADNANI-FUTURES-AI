@@ -33,7 +33,7 @@ function manualScan(env, chat, ctx) {
         if (r.error) { lines.push(`⚠️ ${r.symbol} ${r.timeframe}: خطای داده`); continue; }
         if (r.pattern) {
           const p = r.pattern;
-          lines.push(`🎯 ${p.active ? "استراتژی الگو فعال" : "غیرفعال"} | اسکن ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "سیگنال " + p.issued : "بدون سیگنال واجد شرایط"}`);
+          lines.push(`🎯 ${p.active ? "استراتژی الگو فعال" : "غیرفعال"} | آماده ${p.ready ?? p.scanned ?? 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "سیگنال " + p.issued : p.issue || "بدون سیگنال واجد شرایط"}`);
           continue;
         }
         lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(r.decision?.setup_score || 0, 1)}`);
