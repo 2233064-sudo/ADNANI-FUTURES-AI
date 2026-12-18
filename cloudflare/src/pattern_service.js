@@ -12,7 +12,7 @@ export function patternAnalysisBudget(config = {}) {
   return Math.max(1, Math.min(4, Number(config.analysisSymbolsPerTick) || 2));
 }
 const signalKey = (id) => `pattern:signal:${id}`;
-const configFingerprint = (config) => JSON.stringify(config);
+const configFingerprint = (config) => JSON.stringify({ analysisAlgorithm: 2, config });
 
 export function staleAnalysisSymbols(symbols, caches, fingerprint) {
   return symbols.filter((symbol) => {
