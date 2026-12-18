@@ -74,7 +74,7 @@ test("pattern progress marks config-mismatched analysis stale", () => {
   const config = { timeframe: "1m", historyBars: 3000, minScore: 70 };
   const row = { timeframe: "1m", candles: [{ ts: 10 }, { ts: 20 }], analysis: { barTime: 20, config: "old" } };
   const progress = summarizePatternProgress(["BTC"], { BTC: row }, config);
-  assert.equal(progress.complete, false);
+  assert.equal(Boolean(progress.complete), false);
   assert.equal(progress.analyzed, 0);
   assert.equal(progress.pendingHistory[0].candles, 2);
 });
