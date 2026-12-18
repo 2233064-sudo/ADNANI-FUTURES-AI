@@ -67,7 +67,7 @@ export function validateLinePatternConfig(input = {}) {
   if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
   if (c.backtestStepBars > 60) throw new Error("backtestStepBars cannot exceed 60");
-  if (c.backtestDecisionsPerTick > 5) throw new Error("backtestDecisionsPerTick cannot exceed 5");
+  if (c.backtestDecisionsPerTick > 10) throw new Error("backtestDecisionsPerTick cannot exceed 10");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
   if (c.retestLookbackBars > 10) throw new Error("retestLookbackBars cannot exceed 10");
