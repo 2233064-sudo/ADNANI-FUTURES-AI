@@ -155,6 +155,8 @@ export function formatPatternBacktest(job) {
     if (r) {
       const m = r.metrics;
       lines.push(`\n<b>${symbol}</b> | معاملات: ${m.total_trades} | Win: ${m.win_rate === null ? "-" : (m.win_rate * 100).toFixed(1) + "%"} | PF: ${m.profit_factor ?? "-"} | MDD: ${m.max_drawdown_r}R | Expectancy: ${m.expectancy_r ?? "-"}R | ${m.sample_status}`);
+      const rejected = Object.entries(r.rejection_diagnostics || {}).filter(([key, value]) => key !== "decisions_evaluated" && key !== "accepted_trades" && Number(value) > 0).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 6);
+      if (rejected.length) lines.push(`ردهای پرتکرار: ${rejected.map(([key, value]) => `${key}=${value}`).join(" | ")} | تصمیم‌ها: ${r.rejection_diagnostics.decisions_evaluated ?? "-"}`);
     } else if (e) lines.push(`\n<b>${symbol}</b> | ⚠️ ${e}`);
     else lines.push(`\n<b>${symbol}</b> | در صف`);
   }
