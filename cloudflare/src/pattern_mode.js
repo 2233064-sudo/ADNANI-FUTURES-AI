@@ -96,10 +96,11 @@ export function summarizePatternProgress(symbols, caches, config, bootstrap = {}
     const requiredMatches = Number(result?.requiredMatches ?? config.minMatches ?? 0);
     const dominance = Number(result?.dominance ?? patterns?.dominance ?? 0);
     const reason = result?.reason || null;
+    const setupRejections = Array.isArray(result?.setupRejections) ? result.setupRejections : [];
     const setupRejected = Boolean(complete && analyzed && !result?.signal && !reason);
     return {
       symbol, candles: count, complete, bootstrapping, analyzed,
-      reason, matches, directionalMatches, requiredMatches, dominance, setupRejected,
+      reason, matches, directionalMatches, requiredMatches, dominance, setupRejected, setupRejections,
     };
   });
   return {
@@ -158,7 +159,16 @@ export async function patternStatusText(db) {
       } else if (item.reason === "no dominant scenario") {
         lines.push(`• ${item.symbol}: غلبه ${(item.dominance * 100).toFixed(1)}% | حداقل ${Math.round(c.dominancePct * 100)}%`);
       } else if (item.setupRejected) {
-        lines.push(`• ${item.symbol}: تطبیق و جهت‌گیری اولیه عبور کرده؛ رد در مرحله خطوط/ورود/RR/امتیاز`);
+        const labels = {
+          no_valid_trendline: "خط روند معتبر پیدا نشد",
+          trendline_rejection_not_confirmed: "واکنش معتبر به خط روند تأیید نشد",
+          break_retest_confirmation_missing: "شکست و پولبک با کندل تأیید کامل نشد",
+          invalid_or_missing_target_stop: "حدضرر یا هدف معتبر نبود",
+          net_rr_below_minimum: "نسبت سود به زیان خالص کمتر از حداقل بود",
+          score_below_minimum: "امتیاز ستاپ کمتر از حداقل بود",
+        };
+        const details = item.setupRejections.map((x) => `${x.setup}: ${labels[x.code] || x.code}`);
+        lines.push(`• ${item.symbol}: ${details.length ? details.join("؛ ") : "ستاپ بدون علت جزئی ثبت‌شده رد شد"}`);
       } else if (item.reason) {
         lines.push(`• ${item.symbol}: ${item.reason}`);
       } else if (item.matches) {
