@@ -59,8 +59,11 @@ export async function recordPatternBacktestHistory(db, job, now = Date.now()) {
       max_drawdown_r: m.max_drawdown_r ?? 0, expectancy_r: m.expectancy_r ?? null,
       sample_status: m.sample_status || "UNKNOWN",
       rejection_diagnostics: report.rejection_diagnostics || {},
+      assumptions: report.assumptions || {},
     }];
   }));
+  const reports = Object.values(job.reports || {});
+  const fundingRowsBySymbol = Object.fromEntries(reports.map((report) => [report.symbol, Number(report.assumptions?.funding_rows || 0)]));
   const entry = {
     id, started_at: job.started_at || now, completed_at: now,
     started_by: job.started_by || null, timeframe: job.timeframe || null,
@@ -68,7 +71,13 @@ export async function recordPatternBacktestHistory(db, job, now = Date.now()) {
     symbols: [...(job.symbols || [])], completed_symbols: Object.keys(results),
     skipped: { ...(job.skipped || {}) }, errors: { ...(job.errors || {}) },
     config: { ...(job.config || {}) }, results,
-    assumptions: { research_only: true, orders_sent: false, no_lookahead: true, fees_slippage_funding_included: true },
+    assumptions: {
+      research_only: true, orders_sent: false,
+      no_lookahead: reports.length > 0 && reports.every((report) => report.assumptions?.no_lookahead === true),
+      fees_included: true, slippage_included: true,
+      funding_included: reports.length > 0 && reports.every((report) => Number(report.assumptions?.funding_rows || 0) > 0),
+      funding_rows_by_symbol: fundingRowsBySymbol,
+    },
   };
   await store.kvSet(db, HISTORY_KEY, [entry, ...history.filter((x) => x.id !== id)].slice(0, HISTORY_LIMIT));
   job.history_recorded_at = now;
