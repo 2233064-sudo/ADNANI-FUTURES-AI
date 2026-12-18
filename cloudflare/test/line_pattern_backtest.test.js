@@ -34,6 +34,7 @@ test("chunked walk-forward resumes to the same result as a full run", () => {
 test("in-flight legacy backtests resume with their original one-bar retest fingerprint", () => {
   const legacyConfig = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
   delete legacyConfig.retestLookbackBars;
+  delete legacyConfig.analysisSymbolsPerTick;
   const candles = series(3120);
   const options = { folds: 2, decisionStepBars: 10, maxDecisions: 1 };
   const first = patternWalkForwardStep("BTC", candles, [], legacyConfig, null, options);
@@ -41,7 +42,7 @@ test("in-flight legacy backtests resume with their original one-bar retest finge
   const legacyFingerprint = JSON.stringify({
     symbol: "BTC", timeframe: validated.timeframe, folds: 2, decisionStepBars: 10,
     equity: 10000, riskPct: 1, cooldownBars: 3,
-    config: Object.fromEntries(Object.entries(validated).filter(([key]) => key !== "retestLookbackBars")),
+    config: Object.fromEntries(Object.entries(validated).filter(([key]) => !["retestLookbackBars", "analysisSymbolsPerTick"].includes(key))),
     firstTs: candles[0].ts, lastTs: candles.at(-1).ts, length: candles.length,
   });
   const oldState = { ...first.state, fingerprint: legacyFingerprint };
