@@ -279,7 +279,7 @@ async function doAdmin(env, cmd, args, actor) {
         const job = await import("./pattern_backtest_job.js");
         const symbols = (await store.snapshot(db)).settings.symbols;
         const started = await job.startPatternBacktest(db, symbols, actor, requestedTimeframe ? { timeframe: requestedTimeframe } : {});
-        return `🧪 بک‌تست آغاز شد. هر اجرای زمان‌بندی‌شده یک ارز را بررسی می‌کند.\\nتایم‌فریم: ${started.timeframe} | ارزها: ${started.symbols.length} | کندل: ${started.bars} | فولد: ${started.folds}\\nبرای گزارش: /pattern backtest status`;
+        return `🧪 بک‌تست آغاز شد. هر اجرای زمان‌بندی‌شده یک ارز را بررسی می‌کند.\nتایم‌فریم: ${started.timeframe} | ارزها: ${started.symbols.length} | کندل: ${started.bars} | فولد: ${started.folds}\nبرای گزارش: /pattern backtest status`;
       }
       if (args[0] === "backtest" && args[1] === "status") {
         const job = await import("./pattern_backtest_job.js");
