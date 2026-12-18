@@ -1,5 +1,5 @@
 // Persistent Telegram reply keyboards (shared by the engine router and the membership UI).
-const k = (rows) => ({ keyboard: rows.filter((r) => r.length).map((r) => r.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true });
+const k = (rows) => ({ keyboard: rows.filter((r) => r.length).map((r) => r.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true, input_field_placeholder: "یک گزینه از منوی ADNANI انتخاب کنید" });
 export const MAIN_KB = k([["👤 اشتراک من", "💎 طرح‌ها"], ["🆘 راهنما"]]);
 export function adminKeyboard() {
   return k([

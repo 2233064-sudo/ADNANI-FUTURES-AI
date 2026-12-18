@@ -8,4 +8,5 @@ test("admin keyboard exposes safe signal archive entry", () => {
   assert.ok(labels.includes("🧹 پاک‌سازی سیگنال‌ها"));
   assert.deepEqual(BUTTONS["🧹 پاک‌سازی سیگنال‌ها"], ["signals"]);
   assert.equal(keyboard.is_persistent, true);
+  assert.equal(keyboard.input_field_placeholder, "یک گزینه از منوی ADNANI انتخاب کنید");
 });
