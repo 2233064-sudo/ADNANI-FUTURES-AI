@@ -442,13 +442,13 @@ export function patternPathCorrelation(scenario, actualCandles, maxBars = 10) {
 
 /** QuickChart image URL for Telegram; no chart image is sent if URL encoding exceeds the provider limit. */
 export function patternChartUrl(candles, lines, patterns, signal) {
-  const recent = candles.slice(-40);
+  const recent = candles.slice(-24);
   if (!recent.length) return null;
   const offset = candles.length - recent.length;
   const step = recent.length > 1 ? recent[1].ts - recent[0].ts : 60000;
   const lastTs = recent[recent.length - 1].ts;
   const scenario = signal.direction === "LONG" ? patterns.bullish : patterns.bearish;
-  const projectionBars = Math.min(60, Math.max(1, (scenario?.path?.length || 81) - 1));
+  const projectionBars = Math.min(200, Math.max(1, (scenario?.path?.length || 81) - 1));
   const futureEnd = lastTs + step * projectionBars;
   const datasets = [{
     label: "OHLC candles",
