@@ -30,7 +30,7 @@ export const FA_ALIASES = {
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
+const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -593,7 +593,9 @@ export async function handleUpdate(update, env, ctx) {
   const uid = String(m.from.id), chat = String(m.chat.id);
   // a pending multi-step dialog of the existing UI (e.g. broadcast) owns the next message
   if (await db.prepare("SELECT 1 AS x FROM telegram_ui_state WHERE telegram_user_id=?").bind(uid).first()) return false;
-  const [cmd, args] = parse(m.text);
+  let [cmd, args] = parse(m.text);
+  if (cmd === "pattern5m") { cmd = "pattern"; args = ["backtest", "start", "5m"]; }
+  if (cmd === "patternstatus") { cmd = "pattern"; args = ["backtest", "status"]; }
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
   const admin = await isAdmin(env, uid);
@@ -787,7 +789,7 @@ export async function deliverToSubscribers(env, kind, s, text, opts, { sendFn = 
 }
 
 
-const USER_BOT_COMMANDS = [
+export const USER_BOT_COMMANDS = [
   ["start", "شروع و معرفی ربات"], ["help", "راهنمای استفاده"],
   ["status", "وضعیت سیستم و رصد بازار"], ["scan", "درخواست اسکن بازار"],
   ["active", "سیگنال‌های فعال"], ["signals", "آخرین سیگنال‌ها"],
@@ -799,7 +801,7 @@ const USER_BOT_COMMANDS = [
   ["report", "گزارش روزانه"]
 ].map(([command, description]) => ({ command, description }));
 
-const ADMIN_BOT_COMMANDS = [
+export const ADMIN_BOT_COMMANDS = [
   ...USER_BOT_COMMANDS,
   ["dashboard", "ورود امن به داشبورد وب"], ["filters", "وضعیت فیلترها"],
   ["filter", "جزئیات یک فیلتر"], ["enable", "فعال‌سازی فیلتر با شناسه"],
@@ -807,6 +809,7 @@ const ADMIN_BOT_COMMANDS = [
   ["set", "تغییر پارامتر مجاز"], ["reset", "بازنشانی تنظیمات فیلتر"],
   ["symbols", "مدیریت نمادهای تحت پایش"], ["timeframes", "مدیریت تایم‌فریم‌ها"],
   ["pattern", "استراتژی خطوط و کپی الگو"],
+  ["pattern5m", "شروع بک‌تست مستقل ۵ دقیقه‌ای"], ["patternstatus", "وضعیت و پیشرفت بک‌تست الگو"],
   ["backtest", "گزارش بک‌تست و واک‌فوروارد"],
   ["engines", "وضعیت موتورهای تحلیلی و AI"],
   ["pause", "توقف صدور سیگنال جدید"], ["resume", "ادامه رصد و صدور سیگنال"],
