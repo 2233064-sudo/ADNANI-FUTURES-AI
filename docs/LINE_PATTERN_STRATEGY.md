@@ -56,6 +56,7 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 - A cache with missing bars or a gap is rejected rather than filled with synthetic candles.
 - Historical match continuations must finish before the current query window.
 - Similarity is currently calculated from normalized log-close shape; OHLC candles are used for the chart and line/setup logic, but wick/body similarity is not yet part of the match score.
+- Setup A accepts a trendline wick touch/rejection within the last `retestLookbackBars` closed candles, then requires the latest closed candle to close in the trade direction. This removes the old one-candle-only touch restriction without removing confirmation.
 - Setup B accepts a break followed by a retest within the configured lookback, then requires the latest closed candle to confirm direction. The stop uses the reaction extreme from the retest through confirmation.
 - The 20 selected pattern windows are greedily selected by descending correlation and cannot overlap.
 - Backtest entries are simulated at the next candle open; a gap through SL or TP before entry cancels the setup.
