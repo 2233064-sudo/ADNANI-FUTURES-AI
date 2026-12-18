@@ -142,3 +142,13 @@ test("configuration caps prevent Worker CPU and exchange-request exhaustion", ()
   assert.throws(() => validateLinePatternConfig({ minTouches: 1 }), /minTouches must be between 2 and 20/);
   assert.throws(() => validateLinePatternConfig({ stopBufferAtr: 5.1 }), /ATR multipliers cannot exceed 5/);
 });
+
+
+test("pattern analysis exposes maximum observed similarity when strict match gates reject", () => {
+  const cs = candles(3000);
+  const c = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, matchCount: 20, minMatches: 20 };
+  const result = analyzeLinePattern(cs, c, 3000 * 60000);
+  assert.equal(result.reason, "not enough historical matches");
+  assert.ok(Number.isFinite(result.diagnostics.maxSimilarity));
+  assert.equal(result.diagnostics.requiredMatches, 20);
+});
