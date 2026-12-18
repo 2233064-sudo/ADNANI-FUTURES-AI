@@ -1,4 +1,5 @@
 # Deploys the Worker to Cloudflare after the tests pass.
+# The feature-branch path is explicitly restricted to the isolated research Worker.
 # One-time setup: GitHub repo > Settings > Secrets and variables > Actions > New secret
 #   CLOUDFLARE_API_TOKEN  (template "Edit Cloudflare Workers" + D1 edit), CLOUDFLARE_ACCOUNT_ID
 # The Telegram token / webhook secret stay as Cloudflare Worker secrets and are never stored in GitHub.
