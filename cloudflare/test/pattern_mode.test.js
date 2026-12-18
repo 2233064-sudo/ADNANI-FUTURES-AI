@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import * as store from "../src/store.js";
 import {
-  activatePatternMode, patternMode, restorePreviousFilters, updatePatternConfig,
+  activatePatternMode, patternMode, restorePreviousFilters, updatePatternConfig, summarizePatternProgress, patternConfig,
 } from "../src/pattern_mode.js";
 
 test("pattern mode persists across reload and restores every filter exactly", { skip: !sqliteAvailable }, async () => {
@@ -51,4 +51,30 @@ test("pattern settings reject inherited timeframe property names", { skip: !sqli
   } finally {
     db.raw.close();
   }
+});
+
+
+test("pattern progress distinguishes complete history from current analysis", () => {
+  const config = { timeframe: "1m", historyBars: 3000, minScore: 70 };
+  const fingerprint = JSON.stringify(config);
+  const caches = {
+    BTC: { timeframe: "1m", candles: Array.from({ length: 3000 }, (_, i) => ({ ts: i + 1 })), analysis: { barTime: 3000, config: fingerprint, result: { signal: null } } },
+    ETH: { timeframe: "1m", candles: Array.from({ length: 2999 }, (_, i) => ({ ts: i + 1 })) },
+    SOL: { timeframe: "1m", candles: Array.from({ length: 3000 }, (_, i) => ({ ts: i + 1 })), analysis: { barTime: 2999, config: fingerprint, result: { signal: null } } },
+  };
+  const progress = summarizePatternProgress(["BTC", "ETH", "SOL", "XRP"], caches, config);
+  assert.equal(progress.total, 4);
+  assert.equal(progress.complete, 2);
+  assert.equal(progress.analyzed, 1);
+  assert.deepEqual(progress.pendingHistory.map((x) => x.symbol), ["ETH", "XRP"]);
+  assert.deepEqual(progress.pendingAnalysis.map((x) => x.symbol), ["SOL"]);
+});
+
+test("pattern progress marks config-mismatched analysis stale", () => {
+  const config = { timeframe: "1m", historyBars: 3000, minScore: 70 };
+  const row = { timeframe: "1m", candles: [{ ts: 10 }, { ts: 20 }], analysis: { barTime: 20, config: "old" } };
+  const progress = summarizePatternProgress(["BTC"], { BTC: row }, config);
+  assert.equal(progress.complete, false);
+  assert.equal(progress.analyzed, 0);
+  assert.equal(progress.pendingHistory[0].candles, 2);
 });
