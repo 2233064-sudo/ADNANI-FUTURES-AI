@@ -519,7 +519,7 @@ export function patternChartUrl(candles, lines, patterns, signal) {
     },
   };
   const raw = JSON.stringify(cfg);
-  return raw.length < 20000
+  return raw.length < 12000
     ? `https://quickchart.io/chart?version=4&width=1000&height=700&format=png&backgroundColor=%230b1220&c=${encodeURIComponent(raw)}`
     : null;
 }
