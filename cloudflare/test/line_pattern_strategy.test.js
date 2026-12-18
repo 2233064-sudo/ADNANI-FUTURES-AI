@@ -183,6 +183,7 @@ test("default configuration requires all 20 requested non-overlapping matches", 
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.retestLookbackBars, 5);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.minSimilarity, 0.65);
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.backtestDecisionsPerTick, 3);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.analysisSymbolsPerTick, 2);
 });
 
 test("configuration validation prevents impossible or unsafe ranges", () => {
@@ -205,6 +206,7 @@ test("net RR includes fee, slippage and direction-aware funding estimate", () =>
 
 test("new scan fairness settings reject unsafe values", () => {
   assert.throws(() => validateLinePatternConfig({ refreshSymbolsPerTick: 9 }), /refreshSymbolsPerTick/);
+  assert.throws(() => validateLinePatternConfig({ analysisSymbolsPerTick: 5 }), /analysisSymbolsPerTick/);
   assert.throws(() => validateLinePatternConfig({ maxSignalDelayBars: 61 }), /maxSignalDelayBars/);
   assert.throws(() => validateLinePatternConfig({ backtestDecisionsPerTick: 6 }), /backtestDecisionsPerTick/);
 });
