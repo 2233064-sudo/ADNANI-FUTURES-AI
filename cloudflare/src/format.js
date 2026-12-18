@@ -180,9 +180,13 @@ export function signalClosureReport(s, rows = []) {
     "🧠 علت: " + esc(whyText),
   ];
   if (s.closed_at) lines.push("🕐 زمان خروج: " + esc(tsTehran(Date.parse(s.closed_at))) + " تهران");
+  if (s.closed_at && Number.isFinite(Number(s.bar_time))) {
+    const elapsed = Date.parse(s.closed_at) - (Number(s.bar_time) + (TF_MS[s.timeframe] || 0));
+    if (Number.isFinite(elapsed) && elapsed >= 0) lines.push("⏳ مدت معامله: " + dur(elapsed));
+  }
   if (Number.isFinite(Number(d.bars_held))) lines.push("⏱ کندل‌های نگهداری: " + Number(d.bars_held));
   if (Number.isFinite(Number(d.fees))) lines.push("💸 کارمزد ثبت‌شده: " + fixed(Number(d.fees), 6) + " USDT");
-  if (Number.isFinite(Number(d.funding_paid))) lines.push("🔄 فاندینگ پرداخت‌شده: " + fixed(Number(d.funding_paid), 6) + " USDT");
+  if (Number.isFinite(Number(d.funding_paid))) lines.push("🔄 فاندینگ خالص: " + fixed(Number(d.funding_paid), 6) + " USDT");
   if (events.length) {
     lines.push("", "<b>مسیر واقعی خروج:</b>");
     for (const e of events) {
