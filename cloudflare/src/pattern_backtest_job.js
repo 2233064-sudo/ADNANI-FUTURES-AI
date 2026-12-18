@@ -55,7 +55,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
   try {
     // Download the 5,000-bar dataset once per symbol and persist it. Subsequent cron
     // ticks resume the CPU-bounded simulation without repeatedly hitting KuCoin.
-    let dataset = await store.kvGet(db, datasetKey(symbol), null);
+    let dataset = await store.kvGet(db, datasetKey(symbol, tf), null);
     if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
       // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
       // A backtest download is deferred (not failed) when this invocation has too
@@ -132,7 +132,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.skipped[symbol] = { attempts, error: job.errors[symbol], skipped_at: now };
       job.progressState = null;
       delete job.current_symbol;
-      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
     }
     job.updated_at = now;
