@@ -480,7 +480,12 @@ export async function handleUpdate(update, env, ctx) {
       try {
         const v = await liveView(db, id);
         if (!v) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "سیگنال پیدا نشد." }); return true; }
-        html = liveCard(v); mk = liveMarkup(v.signal, v.closed);
+        html = liveCard(v);
+        if (v.closed) {
+          const events = (await db.prepare("SELECT event,created_at,details,price,reason FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(id).all()).results;
+          html += "\n\n" + signalClosureReport(v.signal, events);
+        }
+        mk = liveMarkup(v.signal, v.closed);
       } catch (e) {
         await store.log(db, "WARN", "live", `${id}: ${e.message}`);
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "KuCoin موقتاً پاسخ نداد؛ چند ثانیه بعد دوباره بزنید.", show_alert: false }).catch(() => {});
