@@ -27,7 +27,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   backtestFolds: 4,
   backtestStepBars: 10,
   backtestDecisionsPerTick: 3,
-  refreshSymbolsPerTick: 4,
+  refreshSymbolsPerTick: 2,
   maxSignalDelayBars: 15,
   maxEntryDriftAtr: 0.25,
   invalidationBars: 10,
@@ -194,13 +194,13 @@ export function pearson(a, b) {
  */
 export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG) {
   const c = validateLinePatternConfig(config);
-  if (candles.length < c.historyBars) return { matches: [], bullish: null, bearish: null, queryStart: null };
+  if (candles.length < c.historyBars) return { matches: [], bullish: null, bearish: null, queryStart: null, maxSimilarity: null };
   const queryStart = candles.length - c.patternBars;
   const queryLogs = candles.slice(queryStart).map((x) => Math.log(x.close));
   const queryMean = mean(queryLogs);
   const queryDev = queryLogs.map((x) => x - queryMean);
   const querySq = queryDev.reduce((sum, x) => sum + x * x, 0);
-  if (!(querySq > 1e-12)) return { matches: [], bullish: null, bearish: null, queryStart };
+  if (!(querySq > 1e-12)) return { matches: [], bullish: null, bearish: null, queryStart, maxSimilarity: null };
 
   // Compute log prices and prefix moments once. Candidate correlations are then
   // O(patternBars) dot products without repeatedly allocating/z-scoring each window.
@@ -217,6 +217,7 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
   }
 
   const candidates = [];
+  let maxSimilarity = -1;
   const n = c.patternBars;
   const maxStart = queryStart - n - c.projectionBars;
   for (let start = 0; start <= maxStart; start++) {
@@ -227,6 +228,7 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
     let dot = 0;
     for (let j = 0; j < n; j++) dot += queryDev[j] * logs[start + j];
     const similarity = clamp(dot / Math.sqrt(querySq * varianceSum), -1, 1);
+    maxSimilarity = Math.max(maxSimilarity, similarity);
     if (similarity < c.minSimilarity) continue;
 
     const base = candles[start + n - 1].close;
@@ -265,6 +267,7 @@ export function findPatternMatches(candles, config = DEFAULT_LINE_PATTERN_CONFIG
     matches, bullish, bearish, bullishPct, bearishPct,
     dominant: bullishPct >= bearishPct ? "LONG" : "SHORT",
     dominance: Math.max(bullishPct, bearishPct), totalDirectional: total, queryStart,
+    maxSimilarity: maxSimilarity >= 0 ? maxSimilarity : null,
   };
 }
 
@@ -372,12 +375,25 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
   const lines = buildPriceLines(cs, c);
   if (!lines) return { signal: null, reason: "ATR unavailable" };
   const patterns = findPatternMatches(cs, c);
-  if (patterns.matches.length < c.minMatches || patterns.totalDirectional < c.minMatches) return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length };
-  if (patterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: patterns.dominance };
+  const diagnostics = {
+    matchesFound: patterns.matches.length,
+    directionalMatches: patterns.totalDirectional,
+    requiredMatches: c.minMatches,
+    maxSimilarity: patterns.maxSimilarity,
+    dominant: patterns.dominant,
+    dominance: patterns.dominance,
+    requiredDominance: c.dominancePct,
+  };
+  if (patterns.matches.length < c.minMatches || patterns.totalDirectional < c.minMatches) {
+    return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length, diagnostics, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  }
+  if (patterns.dominance < c.dominancePct) {
+    return { signal: null, reason: "no dominant scenario", diagnostics, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  }
   const direction = patterns.dominant;
   const candidates = [makeSetup(direction, "A", cs, lines, patterns, c), makeSetup(direction, "B", cs, lines, patterns, c)].filter(Boolean);
   candidates.sort((a, b) => b.score - a.score);
-  return { signal: candidates[0] || null, candidates, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  return { signal: candidates[0] || null, reason: candidates.length ? null : "no valid line reaction or break-retest setup", diagnostics, candidates, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
 }
 
 /** Correlation of the first ten realised log-price steps with the stored projected scenario. */
