@@ -25,6 +25,11 @@ export async function makeSignalId(symbol, tf, barTime, direction) {
 export const lastClosedBar = (tf, now = Date.now()) => Math.floor(now / tfMs(tf)) * tfMs(tf) - tfMs(tf);
 export const pairs = (s) => s.symbols.flatMap((sym) => s.timeframes.map((tf) => [sym, tf]));
 
+// Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
+export function scannerRunPlan(patternActive, paused) {
+  return { runPattern: Boolean(patternActive), runLegacy: !paused };
+}
+
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
 export class DataLoader {
   constructor(kc, db, s, now = Date.now()) { this.kc = kc; this.db = db; this.s = s; this.now = now; this.cache = new Map(); }
@@ -291,10 +296,15 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     }
     // 3) Strategy mode is isolated from the legacy filter engine. Risk/lifecycle gates stay in issue().
     const patternModeModule = await import("./pattern_mode.js");
-    if ((await patternModeModule.patternMode(db)).active) {
+    const patternActive = (await patternModeModule.patternMode(db)).active;
+    const runPlan = scannerRunPlan(patternActive, s.paused);
+    if (runPlan.runPattern) {
       const patternService = await import("./pattern_service.js");
       out.pattern = await patternService.tickPattern(env, { kc, now, notify });
-    } else if (!s.paused) {
+    }
+    // The primary scanner runs independently of pattern mode. Both engines share
+    // this invocation's KuCoin client, D1 lease, signal gates, and notification path.
+    if (runPlan.runLegacy) {
       // 4) evaluate pairs whose bar closed since their last evaluation (oldest first)
       const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
       const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
