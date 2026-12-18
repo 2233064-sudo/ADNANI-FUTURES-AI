@@ -145,9 +145,9 @@ test("break-retest supports the mirrored long setup", () => {
 });
 
 test("Telegram pattern chart uses OHLC candles, projected path and risk/reward zones", () => {
-  const cs = candles(80);
+  const cs = candles(240);
   const lines = { risingLow: null, fallingHigh: null, supports: [{ level: 95 }], resistances: [{ level: 110 }] };
-  const patterns = { bullish: { path: Array.from({ length: 81 }, (_, i) => 1 + i * 0.001) }, bearish: null };
+  const patterns = { bullish: { path: Array.from({ length: 201 }, (_, i) => 1 + i * 0.001) }, bearish: null };
   const signal = { direction: "LONG", setup: "A", entry: 100, stopLoss: 98, takeProfit: 104, score: 80, netRR: 2 };
   const url = patternChartUrl(cs, lines, patterns, signal);
   assert.ok(url);
@@ -156,6 +156,7 @@ test("Telegram pattern chart uses OHLC candles, projected path and risk/reward z
   assert.equal(config.type, "candlestick");
   assert.ok(config.data.datasets.some((x) => x.label === "OHLC candles"));
   assert.ok(config.data.datasets.some((x) => x.label === "Bars Pattern projection"));
+  assert.equal(config.data.datasets.find((x) => x.label === "Bars Pattern projection").data.length, 201);
   assert.ok(config.data.datasets.some((x) => x.label === "Volume"));
   assert.ok(config.options.plugins.annotation.annotations.riskZone);
   assert.ok(config.options.plugins.annotation.annotations.rewardZone);
