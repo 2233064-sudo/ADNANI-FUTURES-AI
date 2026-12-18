@@ -42,6 +42,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   // their original one-bar break/retest rule and fingerprint until those jobs finish.
   const legacyConfig = { ...config };
   delete legacyConfig.retestLookbackBars;
+  delete legacyConfig.analysisSymbolsPerTick;
   const legacyFingerprint = fingerprintFor(legacyConfig);
   const resumeLegacy = Boolean(stateInput && stateInput.fingerprint === legacyFingerprint);
   if (resumeLegacy) config.retestLookbackBars = 1;
