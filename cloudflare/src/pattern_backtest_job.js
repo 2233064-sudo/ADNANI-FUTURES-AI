@@ -81,7 +81,7 @@ export function formatPatternBacktestHistory(rows = []) {
   const lines = ["📚 <b>تاریخچه بک‌تست‌های الگو</b>", "فقط نتایج پژوهشی؛ بدون سفارش واقعی."];
   for (const run of rows.slice(0, 8)) {
     const date = run.completed_at ? new Date(run.completed_at).toISOString().slice(0, 16).replace("T", " ") : "-";
-    lines.push(`\\n<b>${run.timeframe || "-"} | ${date} UTC</b> · ${run.completed_symbols?.length || 0}/${run.symbols?.length || 0} ارز · ${run.bars || "-"} کندل · ${run.folds || "-"} فولد`);
+    lines.push(`\n<b>${run.timeframe || "-"} | ${date} UTC</b> · ${run.completed_symbols?.length || 0}/${run.symbols?.length || 0} ارز · ${run.bars || "-"} کندل · ${run.folds || "-"} فولد`);
     for (const [symbol, m] of Object.entries(run.results || {}).slice(0, 12)) {
       const win = m.win_rate === null ? "-" : `${(m.win_rate * 100).toFixed(1)}%`;
       lines.push(`${symbol}: ${m.total_trades} معامله | Win ${win} | PF ${m.profit_factor ?? "-"} | Net ${m.net_r ?? "-"}R | MDD ${m.max_drawdown_r}R | ${m.sample_status}`);
@@ -89,7 +89,7 @@ export function formatPatternBacktestHistory(rows = []) {
     const skipped = Object.keys(run.skipped || {});
     if (skipped.length) lines.push(`نمادهای ردشده: ${skipped.join(", ")}`);
   }
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
