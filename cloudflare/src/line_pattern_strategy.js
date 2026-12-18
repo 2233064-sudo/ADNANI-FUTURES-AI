@@ -29,6 +29,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   backtestStepBars: 10,
   backtestDecisionsPerTick: 3,
   refreshSymbolsPerTick: 4,
+  analysisSymbolsPerTick: 2,
   maxSignalDelayBars: 15,
   maxEntryDriftAtr: 0.25,
   invalidationBars: 10,
@@ -49,7 +50,7 @@ const tfMs = (tf) => { if (!Object.hasOwn(TF_MS, tf)) throw new Error(`unsupport
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
   if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
-  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "retestLookbackBars", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
+  const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "retestLookbackBars", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "analysisSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
   if (c.historyBars > 6000) throw new Error("historyBars cannot exceed 6000 (Worker request budget)");
@@ -61,6 +62,7 @@ export function validateLinePatternConfig(input = {}) {
   if (c.minTouches < 2 || c.minTouches > 20) throw new Error("minTouches must be between 2 and 20");
   if (c.backtestBars > 7000) throw new Error("backtestBars cannot exceed 7000 (KuCoin request budget)");
   if (c.refreshSymbolsPerTick > 8) throw new Error("refreshSymbolsPerTick cannot exceed 8");
+  if (c.analysisSymbolsPerTick > 4) throw new Error("analysisSymbolsPerTick cannot exceed 4");
   if (c.maxSignalDelayBars > 60) throw new Error("maxSignalDelayBars cannot exceed 60");
   if (c.invalidationBars > c.projectionBars) throw new Error("invalidationBars cannot exceed projectionBars");
   if (c.backtestFolds < 2 || c.backtestFolds > 10) throw new Error("backtestFolds must be between 2 and 10");
