@@ -57,6 +57,7 @@ test("completed pattern backtests are retained as compact, idempotent history re
         XBTUSDTM: {
           metrics: { total_trades: 42, win_rate: 0.61, profit_factor: 1.8, net_r: 12.5, max_drawdown_r: 3.2, expectancy_r: 0.29, sample_status: "OK" },
           rejection_diagnostics: { decisions_evaluated: 300, accepted_trades: 42 },
+          assumptions: { no_lookahead: true, funding_rows: 0 },
         },
       },
       skipped: { ETHUSDTM: { attempts: 3, error: "history incomplete" } },
@@ -71,6 +72,11 @@ test("completed pattern backtests are retained as compact, idempotent history re
     assert.equal(rows[0].results.XBTUSDTM.profit_factor, 1.8);
     assert.equal(rows[0].skipped.ETHUSDTM.attempts, 3);
     assert.equal(rows[0].assumptions.orders_sent, false);
+    assert.equal(rows[0].assumptions.no_lookahead, true);
+    assert.equal(rows[0].assumptions.fees_included, true);
+    assert.equal(rows[0].assumptions.slippage_included, true);
+    assert.equal(rows[0].assumptions.funding_included, false, "missing funding history must not be reported as included");
+    assert.equal(rows[0].assumptions.funding_rows_by_symbol.XBTUSDTM, 0);
     assert.equal(job.history_recorded_at, 1700003601000);
     const formatted = formatPatternBacktestHistory(rows);
     assert.ok(formatted.includes("تاریخچه بک‌تست‌های الگو"));
