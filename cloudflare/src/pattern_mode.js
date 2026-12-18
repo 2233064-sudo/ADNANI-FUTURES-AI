@@ -82,7 +82,7 @@ export function summarizePatternProgress(symbols, caches, config) {
   const rows = symbols.map((symbol) => {
     const row = caches[symbol];
     const candles = Array.isArray(row?.candles) ? row.candles : [];
-    const complete = row?.timeframe === config.timeframe && candles.length >= config.historyBars;
+    const complete = Boolean(row?.timeframe === config.timeframe && candles.length >= config.historyBars);
     const lastTs = candles.length ? candles[candles.length - 1].ts : null;
     const analyzed = complete && row.analysis?.barTime === lastTs && row.analysis?.config === fingerprint;
     return { symbol, candles: candles.length, complete, analyzed, reason: row?.analysis?.result?.reason || null };
