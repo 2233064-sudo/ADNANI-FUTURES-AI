@@ -94,11 +94,12 @@ async function monitorPatternPaths(db, symbols, config, notify) {
   const open = await activeSignals(db, null, config.timeframe, { tracking: true });
   for (const signal of open) {
     const meta = await store.kvGet(db, signalKey(signal.id), null);
-    if (!meta || meta.path_checked || !symbols[signal.symbol]) continue;
+    if (!meta || meta.path_checked || !symbols[signal.symbol] || symbols[signal.symbol].complete !== true) continue;
     const cs = symbols[signal.symbol].candles;
     const idx = cs.findIndex((x) => x.ts === signal.bar_time);
     if (idx < 0 || idx + config.invalidationBars >= cs.length) continue;
     const actual = cs.slice(idx, idx + config.invalidationBars + 1);
+    if (findGaps(actual, config.timeframe).length) continue;
     const corr = patternPathCorrelation(meta.scenario, actual, config.invalidationBars);
     if (corr === null) continue;
     meta.path_checked = true;
@@ -222,9 +223,18 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       if (analysis?.signal) candidates.push({ symbol, analysis, candles: row.candles });
     }
   }
+  const ready = symbols.filter((symbol) => {
+    const row = caches[symbol];
+    return row?.complete === true && row.candles?.length >= config.historyBars && !(row.gapCount > 0) && row.latestBarOk !== false;
+  }).length;
   candidates.sort((a, b) => b.analysis.signal.score - a.analysis.signal.score || a.symbol.localeCompare(b.symbol));
   const best = candidates[0] || null;
-  let issued = null, issueMessage = "no candidate met all conditions";
+  let issued = null;
+  let issueMessage = ready === 0
+    ? "waiting for complete, gap-free history; no symbol is eligible yet"
+    : ready < symbols.length
+      ? `no candidate among ${ready}/${symbols.length} data-ready symbols; remaining symbols are still preparing`
+      : "no candidate met all conditions";
   if (best) {
     const p = best.analysis.signal;
     try {
@@ -303,10 +313,6 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
       if (backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(backtest.job) });
     }
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
-  const ready = symbols.filter((symbol) => {
-    const row = caches[symbol];
-    return row?.complete === true && row.candles?.length >= config.historyBars && !(row.gapCount > 0) && row.latestBarOk !== false;
-  }).length;
   return {
     active: true, timeframe: config.timeframe, symbols: symbols.length, ready, bootstrapping: symbols.length - ready, bootstrapped, refreshed: refreshBatch,
     scanned: ready, loaded: Object.keys(caches).length, analysisPending, candidates: candidates.length,
