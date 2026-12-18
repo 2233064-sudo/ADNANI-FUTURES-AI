@@ -6,7 +6,7 @@ import { patternConfig } from "./pattern_mode.js";
 import { validateLinePatternConfig } from "./line_pattern_strategy.js";
 
 const JOB_KEY = "pattern:backtest:job";
-const datasetKey = (symbol) => `pattern:backtest:data:${symbol}`;
+const datasetKey = (symbol, timeframe = "1m") => `pattern:backtest:data:${timeframe}:${symbol}`;
 
 const REQUEST_BUDGET = 38;
 function estimateDatasetRequests(config) {
@@ -16,10 +16,11 @@ function estimateDatasetRequests(config) {
   return { klinePages, fundingChunks, total: klinePages + fundingChunks };
 }
 
-export async function startPatternBacktest(db, symbols, actor) {
+export async function startPatternBacktest(db, symbols, actor, options = {}) {
   const existing = await store.kvGet(db, JOB_KEY, null);
   if (existing?.active) throw new Error("a pattern backtest is already running");
-  const config = await patternConfig(db);
+  const baseConfig = await patternConfig(db);
+  const config = validateLinePatternConfig({ ...baseConfig, ...(options.timeframe ? { timeframe: options.timeframe } : {}) });
   const estimate = estimateDatasetRequests(config);
   if (estimate.total > REQUEST_BUDGET) {
     throw new Error(`backtest dataset needs ${estimate.total} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows); current timeframe/history exceeds the safe per-run budget of ${REQUEST_BUDGET}. Reduce timeframe or backtestBars.`);
@@ -84,7 +85,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
       const funding = await kc.fundingHistory(symbol, start, end + step);
       dataset = { candles: exact, funding, saved_at: now };
-      await store.kvSet(db, datasetKey(symbol), dataset);
+      await store.kvSet(db, datasetKey(symbol, tf), dataset);
       job.progressState = null;
     }
 
@@ -104,7 +105,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.index++;
       job.progressState = null;
       delete job.current_symbol;
-      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol)).run();
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
       await store.kvSet(db, JOB_KEY, job);
       return {
@@ -147,7 +148,7 @@ export function formatPatternBacktest(job) {
     `وضعیت: ${job.completed ? "✅ تکمیل" : job.active ? "⏳ در حال اجرا" : "⚪ شروع نشده"}`,
     `پیشرفت ارزها: ${job.index || 0}/${(job.symbols || []).length}`,
     job.current_symbol ? `ارز در حال پردازش: ${job.current_symbol} | تصمیم‌ها: ${job.progressState?.decisionsProcessed || 0}/${job.progressState?.totalDecisions || 0} | فولدهای تکمیل‌شده: ${job.progressState?.foldIndex || 0}/${job.folds || 0}` : "",
-    `تایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
+    `نوع اجرا: ${job.timeframe === "5m" ? "مقایسه مستقل ۵ دقیقه‌ای، بدون تغییر اسکن زنده" : "بک‌تست تایم‌فریم فعال"}\nتایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
   ].filter(Boolean);
   for (const symbol of job.symbols || []) {
     const r = job.reports?.[symbol], e = job.errors?.[symbol];
