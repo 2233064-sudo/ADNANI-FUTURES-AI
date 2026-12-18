@@ -43,7 +43,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
 | Backtest sample | 5000 bars, 4 folds, every 10th bar |
-| Backtest CPU budget | 3 decisions per cron tick by default (resumable; hard cap 5) |
+| Backtest CPU budget | 3 decisions per cron tick by default (resumable; configurable up to 10 after isolated timing validation) |
 
 All values above are stored in the strategy config in `line_pattern_strategy.js` and can be overridden persistently with `/pattern set KEY VALUE`. The current strategy config is also stored in D1.
 
