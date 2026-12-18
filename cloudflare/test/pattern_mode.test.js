@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import * as store from "../src/store.js";
 import {
-  activatePatternMode, patternMode, restorePreviousFilters, updatePatternConfig, summarizePatternProgress, patternConfig,
+  activatePatternMode, patternMode, restorePreviousFilters, updatePatternConfig, summarizePatternProgress,
 } from "../src/pattern_mode.js";
 
 test("pattern mode persists across reload and restores every filter exactly", { skip: !sqliteAvailable }, async () => {
