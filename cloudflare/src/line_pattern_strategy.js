@@ -10,7 +10,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   minSimilarity: 0.80,
   dominancePct: 0.60,
   projectionBars: 200,
-  minMatches: 20,
+  minMatches: 10,
   retestLookbackBars: 5,
   pivotLeft: 5,
   pivotRight: 5,
