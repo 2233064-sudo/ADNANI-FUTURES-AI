@@ -42,10 +42,11 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     trades: [...(stateInput.trades || [])],
     foldReports: [...(stateInput.foldReports || [])],
     foldTrades: [...(stateInput.foldTrades || [])],
+    rejections: { ...(stateInput.rejections || {}) },
   } : {
     fingerprint, symbol, foldIndex: 0,
     nextIndex: foldBounds(warmup, usable, folds, 0).start,
-    busyUntil: -1, trades: [], foldReports: [], foldTrades: [],
+    busyUntil: -1, trades: [], foldReports: [], foldTrades: [], rejections: {},
     decisionsProcessed: 0, totalDecisions: Array.from({ length: folds }, (_, f) => {
       const x = foldBounds(warmup, usable, folds, f);
       return Math.ceil(Math.max(0, x.end - x.start) / decisionStepBars);
@@ -82,7 +83,15 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     const history = candles.slice(i - warmup, i);
     const signalAt = candles[i].ts;
     const decision = analyzeLinePattern(history, config, signalAt);
-    if (!decision.signal) continue;
+    if (!decision.signal) {
+      const reason = decision.reason || (decision.setupRejections?.length ? "setup_rejected" : "no_signal_reason");
+      state.rejections[reason] = (state.rejections[reason] || 0) + 1;
+      for (const item of decision.setupRejections || []) {
+        const key = `setup:${item.setup}:${item.code}`;
+        state.rejections[key] = (state.rejections[key] || 0) + 1;
+      }
+      continue;
+    }
     const p = decision.signal;
     const future = candles.slice(i, Math.min(bounds.end, i + config.projectionBars));
     if (!future.length) continue;
@@ -91,7 +100,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     const crossedBeforeEntry = p.direction === "LONG"
       ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
       : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
-    if (crossedBeforeEntry) continue;
+    if (crossedBeforeEntry) { state.rejections.price_crossed_before_entry = (state.rejections.price_crossed_before_entry || 0) + 1; continue; }
 
     // Entry decisions use only funding known at signal time. Realised funding rows
     // are supplied to the simulator solely for the subsequent trade outcome.
@@ -99,14 +108,14 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     const estimatedFundingRate = knownFunding ? Number(knownFunding[1]) : config.fundingRate;
     const actualRR = calculateNetRR(p.direction, actualEntry, p.stopLoss, p.takeProfit,
       { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
-    if (actualRR < config.minNetRR) continue;
+    if (actualRR < config.minNetRR) { state.rejections.live_entry_net_rr_below_minimum = (state.rejections.live_entry_net_rr_below_minimum || 0) + 1; continue; }
 
     const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
       signalAt, future, config.projectionBars, {
         fee: config.takerFee, slipBps: config.slippageBps, funding,
         finalize: future.length >= config.projectionBars,
       });
-    if (outcome.result_r === null) continue;
+    if (outcome.result_r === null) { state.rejections.incomplete_forward_outcome = (state.rejections.incomplete_forward_outcome || 0) + 1; continue; }
 
     const trade = {
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
@@ -128,6 +137,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     symbol, timeframe: config.timeframe, mode: "walk-forward-oos", candles: candles.length,
     warmup_bars: warmup, folds: state.foldReports, trades: state.trades,
     metrics: metrics(state.trades, equity, riskPct),
+    rejection_diagnostics: { ...state.rejections, decisions_evaluated: state.decisionsProcessed, accepted_trades: state.trades.length },
     assumptions: {
       fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
       funding_rows: funding.length, max_holding_bars: config.projectionBars,
