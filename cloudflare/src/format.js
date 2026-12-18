@@ -121,6 +121,75 @@ function bar(pos, n = 12) { const k = Math.max(0, Math.min(n, Math.round(pos * n
 function dur(ms) { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? `${d} روز و ${h % 24} ساعت` : h ? `${h} ساعت و ${m % 60} دقیقه` : `${m} دقیقه`; }
 const PROV_FA = { SL: "🛑 قیمت در کندل جاری به حد ضرر رسیده است", TP1_BE: "↩️ پس از هدف ۱، قیمت به نقطه ورود (سربه‌سر) برگشته است", TP1_TP2: "🏆 قیمت به هدف ۲ رسیده است", TP1: "🎯 قیمت به هدف ۱ رسیده است", TP1_OPEN: "🎯 هدف ۱ لمس شده است؛ حد ضرر باقی‌مانده = نقطه ورود" };
 
+function gaugeDial(value, min, max, label, valueText) {
+  const arc = "▁▂▃▄▅▆▇█▇▆▅▄▃▂";
+  const n = Number(value);
+  const ratio = Number.isFinite(n) && max > min ? Math.max(0, Math.min(1, (n - min) / (max - min))) : 0;
+  const pointer = " ".repeat(Math.round(ratio * (arc.length - 1))) + "▲";
+  return "🎛️ <b>" + label + ": " + esc(valueText) + "</b>\n<code>" + arc + "</code>\n<code>" + pointer + "</code>";
+}
+
+const CLOSE_EVENT_FA = {
+  TP1: "🎯 هدف اول، بستن ۵۰٪ حجم",
+  TP2: "🏆 هدف دوم، بستن باقی‌مانده حجم",
+  STOP: "🛑 حد ضرر فعال شد",
+  BREAKEVEN: "↩️ حد ضرر سربه‌سر فعال شد",
+  EXPIRY: "⌛ خروج در پایان مهلت سیگنال",
+};
+function parseEventDetails(row) {
+  if (!row || !row.details) return {};
+  try { return typeof row.details === "string" ? JSON.parse(row.details) : row.details; }
+  catch { return {}; }
+}
+/** Full, auditable closure explanation built only from persisted tracker events. */
+export function signalClosureReport(s, rows = []) {
+  const parsed = rows.map((row) => ({ row, details: parseEventDetails(row) }));
+  const final = [...parsed].reverse().find((x) => x.details && (x.details.result_r !== undefined || Array.isArray(x.details.events)));
+  const d = final ? final.details : {};
+  const rawEvents = parsed.flatMap((x) => Array.isArray(x.details.events) ? x.details.events : []);
+  const events = rawEvents.length ? rawEvents : parsed.map((x) => ({
+    event: x.row.event, ts: x.row.created_at ? Date.parse(x.row.created_at) : null,
+    price: x.row.price, part: null,
+  })).filter((x) => x.event && x.event !== "ISSUED");
+  const why = parsed.map((x) => x.row.reason).filter(Boolean).at(-1);
+  const statusReason = {
+    SL: "قیمت به حد ضرر اولیه رسیده است.",
+    TP1: "هدف اول محقق شده و طبق مدل خروج، کل موقعیت بسته شده است.",
+    TP1_BE: "هدف اول محقق شد؛ سپس باقی‌مانده در نقطه سربه‌سر بسته شد.",
+    TP1_TP2: "هدف اول و سپس هدف دوم محقق شدند.",
+    EXPIRED: "مهلت سیگنال تمام شد، بدون آنکه هدف اول یا حد ضرر فعال شود.",
+    TP1_EXPIRED: "هدف اول محقق شد؛ باقی‌مانده موقعیت در پایان مهلت بسته شد.",
+  };
+  const exit = s.exit_price ?? d.exit_price ?? (events.length ? events[events.length - 1].price : null);
+  const result = s.result_r ?? d.result_r ?? null;
+  const lines = [
+    "🧾 <b>گزارش نهایی و علت بسته‌شدن سیگنال</b>",
+    "📌 وضعیت نهایی: <b>" + esc(STATUS_FA[s.status] || s.status) + "</b>",
+    "📍 ورود: <code>" + esc(fmtPrice(s.entry)) + "</code>",
+    "🚪 خروج: <code>" + (exit === null || exit === undefined ? "ثبت نشده" : esc(fmtPrice(exit))) + "</code>",
+    "📊 نتیجه خالص: <b>" + (result === null || result === undefined ? "ثبت نشده" : sgn(Number(result)) + "R") + "</b>",
+    "🧠 علت: " + esc(why || statusReason[s.status] || "علت در رویدادهای ذخیره‌شده مشخص نشده است."),
+  ];
+  if (s.closed_at) lines.push("🕐 زمان خروج: " + esc(tsTehran(Date.parse(s.closed_at))) + " تهران");
+  if (Number.isFinite(Number(d.bars_held))) lines.push("⏱ کندل‌های نگهداری: " + Number(d.bars_held));
+  if (Number.isFinite(Number(d.fees))) lines.push("💸 کارمزد ثبت‌شده: " + fixed(Number(d.fees), 6) + " USDT");
+  if (Number.isFinite(Number(d.funding_paid))) lines.push("🔄 فاندینگ پرداخت‌شده: " + fixed(Number(d.funding_paid), 6) + " USDT");
+  if (events.length) {
+    lines.push("", "<b>مسیر واقعی خروج:</b>");
+    for (const e of events) {
+      const label = CLOSE_EVENT_FA[e.event] || e.event || "رویداد";
+      const at = Number(e.ts) > 0 ? " · " + esc(tsTehran(Number(e.ts))) : "";
+      const px = Number.isFinite(Number(e.price)) ? " · <code>" + esc(fmtPrice(Number(e.price))) + "</code>" : "";
+      const part = Number.isFinite(Number(e.part)) ? " · " + fixed(Number(e.part) * 100, 0) + "٪ حجم" : "";
+      lines.push("• " + label + at + px + part);
+    }
+  } else {
+    lines.push("", "⚠️ جزئیات ریز رویدادهای خروج در داده‌های ذخیره‌شده موجود نیست؛ نتیجه بالا فقط از رکورد نهایی سیگنال خوانده شده است.");
+  }
+  lines.push("", "🆔 <code>" + esc(s.id) + "</code>");
+  return lines.join("\n");
+}
+
 /** Live monitoring card (HTML). v = service.liveView(). */
 export function liveCard(v) {
   const a = v.signal, long = a.direction === "LONG";
@@ -131,7 +200,8 @@ export function liveCard(v) {
   }
   const good = v.r_now >= 0;
   const lo = v.stop_now, hi = a.tp2 || a.tp1;
-  const pos = long ? (v.price - lo) / (hi - lo) : (lo - v.price) / (lo - hi);
+  const span = Math.abs(hi - lo);
+  const pos = span > 0 ? (long ? (v.price - lo) / (hi - lo) : (lo - v.price) / (lo - hi)) : 0;
   const L = [head, "━━━━━━━━━━━━━━"];
   L.push(`💲 قیمت فعلی: <b><code>${esc(fmtPrice(v.price))}</code></b>${v.mark ? `  (Mark ${esc(fmtPrice(v.mark))})` : ""}`);
   L.push(`📍 ورود: <code>${esc(fmtPrice(a.entry))}</code> → ${good ? "✅ به نفع معامله" : "🔻 خلاف معامله"} ${pc((v.price - a.entry) / a.entry)}`);
@@ -140,7 +210,9 @@ export function liveCard(v) {
   L.push(`🛑 ${v.tp1_done ? "حد ضرر (سربه‌سر)" : "حد ضرر"}: <code>${esc(fmtPrice(v.stop_now))}</code> — فاصله ${pc(v.dist.sl)}${v.dist.sl < 0 ? " ⚠️ عبور کرده" : ""}`);
   L.push(`🎯 هدف ۱: <code>${esc(fmtPrice(a.tp1))}</code> — ${v.tp1_done || v.dist.tp1 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp1)}`);
   if (a.tp2) L.push(`🎯 هدف ۲: <code>${esc(fmtPrice(a.tp2))}</code> — ${v.dist.tp2 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp2)}`);
-  L.push(`SL ${bar(Math.max(0, Math.min(1, pos)))} ${a.tp2 ? "TP2" : "TP1"}`);
+  L.push(gaugeDial(v.floating_r, -1, 2.5, "سود/زیان شناور", sgn(v.floating_r) + "R"));
+  L.push(gaugeDial(pos, 0, 1, "موقعیت قیمت از SL تا " + (a.tp2 ? "TP2" : "TP1"), fixed(Math.max(0, Math.min(1, pos)) * 100, 1) + "٪"));
+  L.push(gaugeDial(Number(a.setup_score) || 0, 0, 100, "امتیاز ستاپ ثبت‌شده", fixed(Number(a.setup_score) || 0, 1) + "/100"));
   L.push("━━━━━━━━━━━━━━");
   L.push(`📈 بیشترین سود از ورود: ${sgn(v.mfe_r)}R | 📉 بیشترین افت: ${sgn(v.mae_r)}R`);
   L.push(`⏱ مدت باز بودن: ${dur(v.now - (a.bar_time + (TF_MS[a.timeframe] || 0)))} | تا انقضا: ${v.bars_left} کندل`);
