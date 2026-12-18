@@ -23,8 +23,8 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Closed history bars | 3000 |
 | Pattern window | 60 |
 | Maximum non-overlapping matches | 20 |
-| Minimum qualified matches | 20 |
-| Minimum Pearson similarity | 0.80 |
+| Minimum qualified matches | 10 |
+| Minimum Pearson similarity | 0.65 |
 | Dominant scenario | 60% |
 | Projection horizon | 200 |
 | Confirmed pivot left/right | 5 / 5 |
@@ -33,7 +33,8 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Level tolerance | 0.25 ATR(14) |
 | Break distance | 0.10 ATR |
 | Stop buffer | 0.10 ATR |
-| Minimum net RR | 2.5 |
+| Break-retest lookback | 5 closed bars for the retest; break must precede it within 5 bars |
+| Minimum net RR | 2.5 (video example is about 1.71; lower values require OOS validation) |
 | Minimum signal score | 70 |
 | Score weights | 40 / 25 / 15 / 20 |
 | Path invalidation | 10 bars, correlation below 0.30 |
@@ -42,7 +43,7 @@ Activation snapshots each filter's enabled state and parameters into D1, disable
 | Maximum signal age | 15 bars |
 | Maximum entry drift | 0.25 ATR |
 | Backtest sample | 5000 bars, 4 folds, every 10th bar |
-| Backtest CPU budget | 3 decisions per cron tick (resumable) |
+| Backtest CPU budget | 3 decisions per cron tick by default (resumable; hard cap 5) |
 
 All values above are stored in the strategy config in `line_pattern_strategy.js` and can be overridden persistently with `/pattern set KEY VALUE`. The current strategy config is also stored in D1.
 
@@ -54,6 +55,8 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 - A best-of-market signal is withheld until every configured symbol has a complete, gap-free history and a current analysis.
 - A cache with missing bars or a gap is rejected rather than filled with synthetic candles.
 - Historical match continuations must finish before the current query window.
+- Similarity is currently calculated from normalized log-close shape; OHLC candles are used for the chart and line/setup logic, but wick/body similarity is not yet part of the match score.
+- Setup B accepts a break followed by a retest within the configured lookback, then requires the latest closed candle to confirm direction. The stop uses the reaction extreme from the retest through confirmation.
 - The 20 selected pattern windows are greedily selected by descending correlation and cannot overlap.
 - Backtest entries are simulated at the next candle open; a gap through SL or TP before entry cancels the setup.
 - Backtest outcomes include fees, slippage and historical funding.
@@ -63,4 +66,4 @@ All values above are stored in the strategy config in `line_pattern_strategy.js`
 
 ## Important operational note
 
-The strategy should remain a draft until the complete Cloudflare build, Node tests, D1 toggle/restore/reload test, and a live-data Paper forward test pass. The existing CI workflow on the base feature branch was already reporting failed jobs; the GitHub connector did not expose usable job logs for diagnosis.
+The strategy remains research-only until the complete Cloudflare build, Node tests, D1 toggle/restore/reload tests, multi-fold out-of-sample backtest, and live-data Paper forward test pass. The isolated research Worker uses a separate D1 database and has no Telegram bot token or webhook secret. Keep this branch's deployment target on `wrangler.research-staging.toml`; do not deploy it with the active `wrangler.toml` configuration.
