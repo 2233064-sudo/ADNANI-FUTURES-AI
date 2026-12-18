@@ -59,8 +59,8 @@ test("closure report explicitly discloses missing event detail", () => {
 test("market structure uses confirmed closed-candle swing pivots only", () => {
   const step = 3600000, now = 20 * step;
   const shape = [
-    [10, 7], [11, 6], [12, 5], [11, 4], [10, 5],
-    [14, 6], [13, 6], [12, 6], [16, 7], [15, 6], [14, 7],
+    [10, 7], [11, 6], [12, 5], [11, 4], [10, 6],
+    [14, 6], [13, 5], [12, 6], [16, 7], [15, 6], [14, 7],
   ];
   const candles = shape.map(([high, low], i) => ({
     ts: now - (shape.length - i) * step,
