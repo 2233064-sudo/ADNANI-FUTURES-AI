@@ -179,8 +179,8 @@ export function signalClosureReport(s, rows = []) {
     for (const e of events) {
       const label = CLOSE_EVENT_FA[e.event] || e.event || "رویداد";
       const at = Number(e.ts) > 0 ? " · " + esc(tsTehran(Number(e.ts))) : "";
-      const px = Number.isFinite(Number(e.price)) ? " · <code>" + esc(fmtPrice(Number(e.price))) + "</code>" : "";
-      const part = Number.isFinite(Number(e.part)) ? " · " + fixed(Number(e.part) * 100, 0) + "٪ حجم" : "";
+      const px = e.price !== null && e.price !== undefined && Number.isFinite(Number(e.price)) ? " · <code>" + esc(fmtPrice(Number(e.price))) + "</code>" : "";
+      const part = e.part !== null && e.part !== undefined && Number.isFinite(Number(e.part)) ? " · " + fixed(Number(e.part) * 100, 0) + "٪ حجم" : "";
       lines.push("• " + label + at + px + part);
     }
   } else {
