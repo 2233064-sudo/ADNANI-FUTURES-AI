@@ -104,6 +104,13 @@ export function parse(text) {
 }
 
 // ------------------------------------------------------------------ renderers
+export function visualMeter(value, total, width = 10) {
+  const n = Math.max(0, Math.min(Number(total) || 0, Number(value) || 0));
+  const size = Math.max(1, Math.min(20, Math.trunc(Number(width) || 10)));
+  const filled = total > 0 ? Math.round((n / total) * size) : 0;
+  return `${"▰".repeat(filled)}${"▱".repeat(size - filled)}`;
+}
+
 async function statusText(env) {
   const db = env.DB, snap = await store.snapshot(db), s = snap.settings;
   const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
@@ -114,14 +121,30 @@ async function statusText(env) {
   const pattern = await patternMode(db);
   const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
   const icon = (p) => (!p ? "⏳" : p.last_error ? "⚠️" : p.last_decision === "LONG" ? "🟢" : p.last_decision === "SHORT" ? "🔴" : "⚪");
+  const totalPairs = s.symbols.length * s.timeframes.length;
+  const pairStates = s.symbols.flatMap((sym) => s.timeframes.map((tf) => st.find((p) => p.symbol === sym && p.timeframe === tf) || null));
+  const counts = {
+    long: pairStates.filter((p) => p && !p.last_error && p.last_decision === "LONG").length,
+    short: pairStates.filter((p) => p && !p.last_error && p.last_decision === "SHORT").length,
+    noTrade: pairStates.filter((p) => p && !p.last_error && p.last_decision === "NO_TRADE").length,
+    errors: pairStates.filter((p) => p && p.last_error).length,
+  };
+  const evaluated = counts.long + counts.short + counts.noTrade + counts.errors;
+  const waiting = Math.max(0, totalPairs - evaluated);
+  const pct = totalPairs ? Math.round((evaluated / totalPairs) * 100) : 0;
+  const activePct = s.max_concurrent ? Math.round((Math.min(pf.active, s.max_concurrent) / s.max_concurrent) * 100) : 0;
   const lines = [
-    "📡 وضعیت رصد | System status",
+    "📡 وضعیت رصد | نمای تصویری سیستم",
     "━━━━━━━━━━━━━━",
-    `اسکنر: ${s.paused ? "⏸ متوقف" : "▶️ فعال"} | آخرین اجرای خودکار: ${age === null ? "هنوز اجرا نشده" : age < 150 ? `🟢 ${age} ثانیه پیش` : `🔴 ${age} ثانیه پیش`}`,
-    `صرافی: KuCoin USDT-M Futures (فقط داده عمومی) | فقط سیگنال پژوهشی`,
-    `ارزها: ${s.symbols.length} | تایم‌فریم‌ها: ${s.timeframes.map((t) => t.toUpperCase()).join("، ")} | فیلترهای فعال: ${enabled}/${Object.keys(REGISTRY).length}`,
-    `استراتژی مستقل: ${pattern.active ? "🎯 خطوط + کپی الگو فعال" : "فیلترهای عادی"}`,
-    `سیگنال فعال: ${pf.active}/${s.max_concurrent} | نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت: ${fixed(pf.drawdown_r, 2)}R | خطای ۱ ساعت اخیر: ${errs.n}`,
+    `🧭 اسکنر: ${s.paused ? "⏸ متوقف" : "▶️ فعال"} | آخرین اجرا: ${age === null ? "ثبت نشده" : age < 150 ? `🟢 ${age} ثانیه پیش` : `🔴 ${age} ثانیه پیش`}`,
+    `📊 پوشش ارزیابی: [${visualMeter(evaluated, totalPairs)}] ${evaluated}/${totalPairs}  ·  ${pct}%`,
+    `🟢 LONG ${counts.long}  🔴 SHORT ${counts.short}  ⚪ بدون ورود ${counts.noTrade}`,
+    `⚠️ خطادار ${counts.errors}  ⏳ در انتظار ${waiting}`,
+    `🎯 ظرفیت سیگنال: [${visualMeter(pf.active, s.max_concurrent)}] ${pf.active}/${s.max_concurrent}`,
+    "━━━━━━━━━━━━━━",
+    `🏦 KuCoin USDT-M | ${s.symbols.length} ارز × ${s.timeframes.length} تایم‌فریم | فیلترها ${enabled}/${Object.keys(REGISTRY).length}`,
+    `🧠 استراتژی: ${pattern.active ? "خطوط + کپی الگو فعال" : "فیلترهای عادی"}`,
+    `📈 نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت سرمایه: ${fixed(pf.drawdown_r, 2)}R | خطای ساعت اخیر: ${errs.n}`,
     "━━━━━━━━━━━━━━",
     "آخرین تصمیم روی کندل بسته‌شده:",
   ];
