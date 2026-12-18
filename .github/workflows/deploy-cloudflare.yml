@@ -6,7 +6,7 @@ name: deploy-cloudflare
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, fix/pattern-zero-signals-isolated-20261219]
     paths: ["cloudflare/**"]
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency: deploy-cloudflare
 jobs:
   deploy:
     # Keep the deployment kill-switch effective for both push and manual dispatch.
-    if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/pattern-zero-signals-isolated-20261219') && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
