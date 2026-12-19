@@ -35,8 +35,12 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   const eligible = new Map();
   for (const c of contracts) {
     const symbol = String(c?.symbol || "").toUpperCase();
-    const turnover = Number(c?.turnoverOf24h);
-    if (!/^[A-Z0-9]{2,26}USDTM$/.test(symbol) || c?.status !== "Open" ||
+    const reportedTurnover = Number(c?.turnoverOf24h);
+    const volume = Number(c?.volumeOf24h), mark = Number(c?.markPrice);
+    const turnover = Number.isFinite(reportedTurnover) && reportedTurnover > 0
+      ? reportedTurnover
+      : (Number.isFinite(volume) && volume > 0 && Number.isFinite(mark) && mark > 0 ? volume * mark : 0);
+    if (!/^[A-Z0-9]{2,26}USDTM$/.test(symbol) || (c?.status != null && c.status !== "Open") ||
         c?.quoteCurrency !== "USDT" || c?.settleCurrency !== "USDT" ||
         c?.marketType !== "CRYPTO" || c?.marketStage !== "NORMAL" ||
         c?.expireDate != null || !Number.isFinite(turnover) || turnover <= 0) continue;
