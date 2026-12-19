@@ -15,6 +15,8 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   // Experimental only: cap an overly distant projected target in R multiples. Null preserves legacy behavior.
   maxTargetRR: null,
   targetProjectionMode: "legacy_best_match",
+  // Experimental only: invert each historical continuation path and direction.
+  directionMode: "historical",
   minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
@@ -59,6 +61,7 @@ export function validateLinePatternConfig(input = {}) {
   if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
   if (!Object.hasOwn(TF_MS, c.backtestTimeframe)) throw new Error(`unsupported backtest timeframe ${c.backtestTimeframe}`);
   if (!["robust_quantile", "legacy_best_match"].includes(c.targetProjectionMode)) throw new Error("invalid targetProjectionMode");
+  if (!["historical", "reverse_historical"].includes(c.directionMode)) throw new Error("invalid directionMode");
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
@@ -477,16 +480,42 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
     return { signal: null, reason: "not enough historical matches", matches: patterns.matches.length, directionalMatches: patterns.totalDirectional, requiredMatches: c.minMatches };
   }
   if (patterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: patterns.dominance };
-  const direction = patterns.dominant;
+  // Reverse-historical mode is a true signal-generation experiment: each
+  // historical continuation is mirrored around its own pattern endpoint,
+  // then the dominant projected direction is recomputed before setups are built.
+  // This is distinct from merely relabelling completed trade outcomes.
+  const activePatterns = c.directionMode === "reverse_historical"
+    ? (() => {
+        const matches = patterns.matches.map((match) => ({
+          ...match,
+          direction: match.direction === "LONG" ? "SHORT" : "LONG",
+          change: (1 / (1 + match.change)) - 1,
+          path: match.path.map((factor) => 1 / factor),
+        }));
+        const bulls = matches.filter((x) => x.direction === "LONG");
+        const bears = matches.filter((x) => x.direction === "SHORT");
+        const total = bulls.length + bears.length;
+        const bullishPct = total ? bulls.length / total : 0;
+        const bearishPct = total ? bears.length / total : 0;
+        return {
+          ...patterns, matches, bullish: bulls[0] || null, bearish: bears[0] || null,
+          bullishPct, bearishPct,
+          dominant: bullishPct >= bearishPct ? "LONG" : "SHORT",
+          dominance: Math.max(bullishPct, bearishPct), totalDirectional: total,
+        };
+      })()
+    : patterns;
+  if (activePatterns.dominance < c.dominancePct) return { signal: null, reason: "no dominant scenario", dominance: activePatterns.dominance };
+  const direction = activePatterns.dominant;
   const setupRejections = [];
-  const candidates = [makeSetup(direction, "A", cs, lines, patterns, c, setupRejections), makeSetup(direction, "B", cs, lines, patterns, c, setupRejections)].filter(Boolean);
+  const candidates = [makeSetup(direction, "A", cs, lines, activePatterns, c, setupRejections), makeSetup(direction, "B", cs, lines, activePatterns, c, setupRejections)].filter(Boolean);
   candidates.sort((a, b) => b.score - a.score);
   const quality = signalQuality(cs, direction, c);
   const qualified = candidates.map((candidate) => ({ ...candidate, quality }));
   const requiredQuality = c.qualityFilterMode === "strict" ? 3 : c.qualityFilterMode === "balanced" ? 2 : 0;
   const accepted = qualified.filter((candidate) => quality.score >= requiredQuality);
   return {
-    signal: accepted[0] || null, candidates: qualified, setupRejections, lines, patterns,
+    signal: accepted[0] || null, candidates: qualified, setupRejections, lines, patterns: activePatterns,
     quality, qualityRejected: qualified.length > 0 && accepted.length === 0,
     reason: qualified.length > 0 && accepted.length === 0 ? "quality_filter_rejected" : undefined,
     candles: cs.length, barTime: cs[cs.length - 1].ts,
