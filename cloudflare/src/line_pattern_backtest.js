@@ -70,14 +70,30 @@ function foldBounds(warmup, usable, folds, fold) {
  * The Worker can call this on successive cron ticks so a large 5,000-bar scan
  * never monopolizes one invocation's CPU budget.
  */
+export function calculateFirstTargetPrice(direction, entry, stopLoss, takeProfit, firstTargetR = null) {
+  if (firstTargetR === null) return takeProfit;
+  if (!["LONG", "SHORT"].includes(direction) ||
+      ![entry, stopLoss, takeProfit, firstTargetR].every(Number.isFinite) ||
+      entry <= 0 || stopLoss <= 0 || takeProfit <= 0 || firstTargetR <= 0) return null;
+  const riskDistance = Math.abs(entry - stopLoss);
+  if (!(riskDistance > 0)) return null;
+  const target = direction === "LONG"
+    ? entry + riskDistance * firstTargetR
+    : entry - riskDistance * firstTargetR;
+  return direction === "LONG"
+    ? (target < takeProfit ? target : null)
+    : (target > takeProfit ? target : null);
+}
+
 export function patternWalkForwardStep(symbol, candles, funding = [], inputConfig = {}, stateInput = null, {
   folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3,
-  decisionStepBars = inputConfig.backtestStepBars || 5, maxDecisions = 3, progress = null, entryQualityFilter = null,
+  decisionStepBars = inputConfig.backtestStepBars || 5, maxDecisions = 3, progress = null, entryQualityFilter = null, firstTargetR = null,
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
   if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
   if (!Number.isInteger(folds) || folds < 2 || folds > 10) throw new Error("folds must be between 2 and 10");
   if (!Number.isInteger(maxDecisions) || maxDecisions < 1 || maxDecisions > 20) throw new Error("maxDecisions must be an integer from 1 to 20");
+  if (firstTargetR !== null && (!Number.isFinite(firstTargetR) || firstTargetR <= 0 || firstTargetR >= config.minNetRR)) throw new Error("firstTargetR must be null or a positive R multiple below minNetRR");
   if (!Array.isArray(candles) || candles.length < config.historyBars + folds * 20) {
     throw new Error(`not enough candles: need at least ${config.historyBars + folds * 20}`);
   }
@@ -85,7 +101,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   const step = tfMs(config.timeframe), warmup = config.historyBars, usable = candles.length - warmup;
   const fingerprint = JSON.stringify({
     symbol, timeframe: config.timeframe, folds, decisionStepBars, equity, riskPct, cooldownBars,
-    config, entryQualityFilter, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
+    config, entryQualityFilter, firstTargetR, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
   });
   let state = stateInput ? {
     ...stateInput,
@@ -174,7 +190,9 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
     if (actualRR < config.minNetRR) { state.rejections.live_entry_net_rr_below_minimum = (state.rejections.live_entry_net_rr_below_minimum || 0) + 1; continue; }
 
-    const outcome = simulate(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit,
+    const tp1 = calculateFirstTargetPrice(p.direction, actualEntry, p.stopLoss, p.takeProfit, firstTargetR);
+    if (tp1 === null) { state.rejections.first_target_not_below_final_target = (state.rejections.first_target_not_below_final_target || 0) + 1; continue; }
+    const outcome = simulate(p.direction, actualEntry, p.stopLoss, tp1, p.takeProfit,
       signalAt, future, config.projectionBars, {
         fee: config.takerFee, slipBps: config.slippageBps, funding,
         finalize: future.length >= config.projectionBars,
@@ -184,7 +202,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     const trade = {
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
       direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
-      stop_loss: p.stopLoss, take_profit: p.takeProfit, net_rr: actualRR,
+      stop_loss: p.stopLoss, take_profit: p.takeProfit, tp1, first_target_r: firstTargetR, net_rr: actualRR,
       similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, entry_drift_atr: entryDriftAtr,
       status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
@@ -206,6 +224,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
       funding_rows: funding.length, max_holding_bars: config.projectionBars,
       cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars, entry_quality_filter: entryQualityFilter || null,
+      first_target_r: firstTargetR,
       no_lookahead: true, orders_sent: false,
     },
   };
