@@ -7,7 +7,7 @@ import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/l
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
-const SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
+const PROFILE = process.env.AB_PROFILE || "full";\nconst SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
 const UNIVERSE_LIMIT = Number(process.env.AB_UNIVERSE_LIMIT || 65);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
 const BARS = Number(process.env.AB_BARS || 5500);
@@ -83,7 +83,7 @@ function compact(report) {
   };
 }
 
-const TUNING_CANDIDATES = {
+const TUNING_CANDIDATES = PROFILE === "paired_core" ? {} : {
   reverse_historical: { directionMode: "reverse_historical" },
   balanced: { minSimilarity: 0.60, dominancePct: 0.55, minMatches: 8, minNetRR: 2.0, minScore: 60 },
   relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
@@ -105,7 +105,7 @@ const TUNING_CANDIDATES = {
   staged_tp1_1_5r: { firstTargetR: 1.5 },
   staged_tp1_2r: { firstTargetR: 2.0 },
 };
-const QUALITY_FILTERS = {
+const QUALITY_FILTERS = PROFILE === "paired_core" ? {} : {
   trend_momentum: {
     requireTrendAlignment: true, minBodyFraction: 0.35,
     minDirectionalCloseLocation: 0.55, maxExtensionAtr: 2.0, minMomentumAtr: 0.10,
@@ -139,7 +139,7 @@ const report = {
   title: "ADNANI FUTURES AI paired pattern-target A/B",
   created_at: new Date().toISOString(),
   methodology: {
-    symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
+    profile: PROFILE, symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
     universe_limit: UNIVERSE_LIMIT,
     candidate_pool_limit: CANDIDATE_POOL_LIMIT,
     universe_selection: SYMBOL_OVERRIDE ? "explicit AB_SYMBOLS override" : "ranked active USDT-M candidates with firstOpenDate <= historical window start; retain first 65 passing strict candle/funding/4h validation",
