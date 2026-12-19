@@ -159,6 +159,13 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
     if (crossedBeforeEntry) { state.rejections.price_crossed_before_entry = (state.rejections.price_crossed_before_entry || 0) + 1; continue; }
 
+    const signalAtr = atr14(history, 14);
+    const entryDriftAtr = signalAtr > 0 ? Math.abs(actualEntry - Number(p.entry)) / signalAtr : null;
+    if (config.entryDriftGuardEnabled && entryDriftAtr !== null && entryDriftAtr > config.maxEntryDriftAtr) {
+      state.rejections.entry_drift_exceeded = (state.rejections.entry_drift_exceeded || 0) + 1;
+      continue;
+    }
+
     // Entry decisions use only funding known at signal time. Realised funding rows
     // are supplied to the simulator solely for the subsequent trade outcome.
     const knownFunding = [...funding].filter((x) => Number(x[0]) <= signalAt).sort((a, b) => a[0] - b[0]).at(-1);
@@ -178,7 +185,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
       direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
       stop_loss: p.stopLoss, take_profit: p.takeProfit, net_rr: actualRR,
-      similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures,
+      similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, entry_drift_atr: entryDriftAtr,
       status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
     };
