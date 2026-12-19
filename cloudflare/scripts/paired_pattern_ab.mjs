@@ -1,0 +1,149 @@
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { KuCoin, tfMs, findGaps } from "../src/kucoin.js";
+import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/line_pattern_strategy.js";
+import { patternWalkForward } from "../src/line_pattern_backtest.js";
+import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
+
+const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,DOGEUSDTM")
+  .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
+const BARS = Number(process.env.AB_BARS || 5000);
+const FOLDS = Number(process.env.AB_FOLDS || 4);
+const STEP = Number(process.env.AB_DECISION_STEP || 10);
+const now = Date.now(), interval = tfMs(TIMEFRAME);
+const end = Math.floor(now / interval) * interval - interval;
+const start = end - (BARS - 1) * interval;
+const kucoin = new KuCoin();
+
+function statusCounts(trades) {
+  const count = (fn) => trades.filter(fn).length;
+  return {
+    trades: trades.length,
+    wins: count((t) => t.result_r > 0),
+    losses: count((t) => t.result_r < 0),
+    breakeven: count((t) => t.result_r === 0),
+    take_profit_exits: count((t) => ["TP1", "TP1_TP2", "TP2"].includes(t.status)),
+    stop_loss_exits: count((t) => t.status === "SL"),
+    break_even_exits: count((t) => t.status === "TP1_BE"),
+    expiry_exits: count((t) => ["EXPIRED", "TP1_EXPIRED"].includes(t.status)),
+  };
+}
+
+function compact(report) {
+  return {
+    metrics: report.metrics,
+    outcomes: statusCounts(report.trades),
+    rejection_diagnostics: report.rejection_diagnostics,
+    folds: report.folds.map((fold) => ({
+      fold: fold.fold, test_start: fold.test_start, test_end: fold.test_end,
+      test_bars: fold.test_bars, outcomes: statusCounts(report.trades.filter((t) => t.fold === fold.fold)),
+      metrics: fold.metrics,
+    })),
+  };
+}
+
+const baseConfig = validateLinePatternConfig({
+  ...DEFAULT_LINE_PATTERN_CONFIG,
+  timeframe: TIMEFRAME,
+  backtestTimeframe: TIMEFRAME,
+  backtestBars: BARS,
+  backtestFolds: FOLDS,
+  backtestStepBars: STEP,
+  backtestDecisionsPerTick: 3,
+});
+
+const report = {
+  title: "ADNANI FUTURES AI paired pattern-target A/B",
+  created_at: new Date().toISOString(),
+  methodology: {
+    symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
+    decision_step_bars: STEP, warmup_bars: baseConfig.historyBars,
+    baseline_mode: "legacy_best_match", candidate_mode: "robust_quantile",
+    only_changed_parameter: "targetProjectionMode",
+    fees_per_side: baseConfig.takerFee, slippage_bps_per_side: baseConfig.slippageBps,
+    funding: "historical KuCoin funding rows; same rows supplied to both runs",
+    no_lookahead: true, orders_sent: false,
+    min_sample_trades: MIN_SAMPLE_TRADES,
+  },
+  datasets: {}, by_symbol: {}, errors: {},
+};
+
+const all = { legacy_best_match: [], robust_quantile: [] };
+for (const symbol of SYMBOLS) {
+  process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\\n`);
+  try {
+    const [candles, funding] = await Promise.all([
+      kucoin.klines(symbol, TIMEFRAME, start, end, { closedOnly: true, nowMs: now, maxPages: 50 }),
+      kucoin.fundingHistory(symbol, start, end + interval),
+    ]);
+    if (candles.length !== BARS) throw new Error(`incomplete candle history: ${candles.length}/${BARS}`);
+    const gaps = findGaps(candles, TIMEFRAME);
+    if (gaps.length) throw new Error(`candle gaps detected: ${gaps.length}`);
+    if (!funding.length) throw new Error("funding history is empty; refusing to treat missing funding as zero");
+    const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding })).digest("hex");
+    report.datasets[symbol] = {
+      candles: candles.length, funding_rows: funding.length, first_ts: candles[0].ts,
+      last_ts: candles.at(-1).ts, sha256, gaps: gaps.length,
+    };
+
+    for (const mode of ["legacy_best_match", "robust_quantile"]) {
+      const config = validateLinePatternConfig({ ...baseConfig, targetProjectionMode: mode });
+      const result = patternWalkForward(symbol, candles, funding, config, {
+        folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+      });
+      report.by_symbol[symbol] ||= {};
+      report.by_symbol[symbol][mode] = compact(result);
+      all[mode].push(...result.trades);
+      process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\\n`);
+    }
+  } catch (error) {
+    report.errors[symbol] = String(error?.message || error);
+  }
+}
+
+for (const mode of ["legacy_best_match", "robust_quantile"]) {
+  report.combined ||= {};
+  report.combined[mode] = {
+    metrics: metrics(all[mode], 10000, 1),
+    outcomes: statusCounts(all[mode]),
+    trades_by_symbol: Object.fromEntries(SYMBOLS.map((symbol) => [
+      symbol, (report.by_symbol[symbol]?.[mode]?.outcomes?.trades ?? 0),
+    ])),
+    fold_metrics: Array.from({ length: FOLDS }, (_, index) => {
+      const trades = all[mode].filter((t) => t.fold === index + 1);
+      return { fold: index + 1, outcomes: statusCounts(trades), metrics: metrics(trades, 10000, 1) };
+    }),
+  };
+}
+
+const complete = Object.keys(report.datasets).length === SYMBOLS.length;
+report.verdict = {
+  dataset_complete: complete,
+  same_dataset_for_both_modes: complete && SYMBOLS.every((s) => report.datasets[s]?.sha256),
+  eligible_for_interpretation: complete &&
+    report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
+    report.combined.robust_quantile.metrics.total_trades >= MIN_SAMPLE_TRADES,
+  note: "No parameter is promoted automatically. A result below 30 resolved trades is insufficient evidence, and fold-level stability must be reviewed.",
+};
+mkdirSync("artifacts", { recursive: true });
+writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const lines = [
+    "# ADNANI FUTURES AI paired A/B",
+    `- Dataset complete: **${complete}**`,
+    `- Timeframe: **${TIMEFRAME}**, candles per symbol: **${BARS}**, folds: **${FOLDS}**`,
+    "",
+    "| Mode | Trades | Wins | Losses | Breakeven | Win rate | PF | Net R | Max DD R | Expectancy R |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+  ];
+  for (const mode of ["legacy_best_match", "robust_quantile"]) {
+    const m = report.combined[mode].metrics, o = report.combined[mode].outcomes;
+    lines.push(`| ${mode} | ${o.trades} | ${o.wins} | ${o.losses} | ${o.breakeven} | ${m.win_rate == null ? "n/a" : (m.win_rate * 100).toFixed(1) + "%"} | ${m.profit_factor ?? "n/a"} | ${m.net_r} | ${m.max_drawdown_r} | ${m.expectancy_r} |`);
+  }
+  lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
+  for (const [symbol, data] of Object.entries(report.datasets)) lines.push(`- ${symbol}: ${data.candles} candles, ${data.funding_rows} funding rows, SHA-256 ${data.sha256}`);
+  if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\\n") + "\\n");
+}
+if (!complete) process.exitCode = 2;
