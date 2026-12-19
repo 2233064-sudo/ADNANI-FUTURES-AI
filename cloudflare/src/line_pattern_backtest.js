@@ -251,6 +251,29 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       });
     if (outcome.result_r === null) { state.rejections.incomplete_forward_outcome = (state.rejections.incomplete_forward_outcome || 0) + 1; continue; }
 
+    // Paired counterfactual: replay the exact same signal timestamp and future OHLCV
+    // in the opposite direction with geometrically mirrored SL/TP levels. This is
+    // diagnostic only; it does not alter signal generation or the primary result.
+    const reverseDirection = p.direction === "LONG" ? "SHORT" : "LONG";
+    const reverseStop = 2 * actualEntry - p.stopLoss;
+    const reverseTarget = 2 * actualEntry - p.takeProfit;
+    const reverseTp1 = tp1 === null ? null : 2 * actualEntry - tp1;
+    const reverseLevelsValid = reverseStop > 0 && reverseTarget > 0 &&
+      (reverseDirection === "LONG"
+        ? reverseStop < actualEntry && actualEntry < reverseTarget
+        : reverseTarget < actualEntry && actualEntry < reverseStop) &&
+      (reverseTp1 === null || (reverseDirection === "LONG"
+        ? reverseStop < actualEntry && reverseTp1 > actualEntry && reverseTp1 < reverseTarget
+        : reverseTarget < reverseTp1 && reverseTp1 < actualEntry && reverseStop > actualEntry));
+    const reverseOutcome = reverseLevelsValid
+      ? simulate(reverseDirection, actualEntry, reverseStop, reverseTp1, reverseTarget,
+        signalAt, future, config.projectionBars, {
+          fee: config.takerFee, slipBps: config.slippageBps, funding,
+          finalize: future.length >= config.projectionBars,
+          sameBarBreakevenAfterTp1: firstTargetR !== null,
+        })
+      : null;
+
     const trade = {
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
       direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
@@ -258,6 +281,12 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, higher_timeframe_regime: regimeFeatures, entry_drift_atr: entryDriftAtr,
       status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
+      counterfactual_reverse: reverseOutcome?.result_r === null || !reverseOutcome
+        ? null
+        : { direction: reverseDirection, stop_loss: reverseStop, take_profit: reverseTarget,
+            tp1: reverseTp1, status: reverseOutcome.status, result_r: reverseOutcome.result_r,
+            bars_held: reverseOutcome.bars_held, fees: reverseOutcome.fees,
+            funding_paid: reverseOutcome.funding, exit_ts: reverseOutcome.exit_ts },
     };
     state.trades.push(trade);
     state.foldTrades.push(trade);
