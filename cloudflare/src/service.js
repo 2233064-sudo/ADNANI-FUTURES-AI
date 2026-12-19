@@ -449,7 +449,7 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   const price = Number(tk.price), mark = mk ? Number(mk.value) : null;
   if (!Number.isFinite(price) || price <= 0) throw new Error("invalid ticker price");
   const start = a.bar_time + step, end = now;
-  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 50 }) : [];
+  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 3 }) : [];
   const risk = Math.abs(a.entry - a.stop_loss);
   const rOf = (px) => (dir * (px - a.entry)) / risk;
   let mfe = rOf(price), mae = rOf(price);
@@ -461,7 +461,7 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   const stopNow = tp1Done ? a.entry : a.stop_loss;
   // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
   const floating = tp1Done ? 0.5 * Math.abs(a.tp1 - a.entry) / risk + 0.5 * rOf(price) : rOf(price);
-  const barsHeld = bars.filter((x) => x.ts + step <= now).length;
+  const barsHeld = Math.max(0, Math.floor((now - start) / step));
   return {
     signal: a, closed: false, now, price, mark, bid: Number(tk.bestBidPrice) || null, ask: Number(tk.bestAskPrice) || null, priceTs: Number(tk.ts) ? Math.floor(Number(tk.ts) / 1e6) : now,
     r_now: rOf(price), floating_r: floating, mfe_r: mfe, mae_r: mae, tp1_done: tp1Done, stop_now: stopNow,
