@@ -329,7 +329,7 @@ const datasetComplete = coveredSymbols === expectedSymbols;
 const complete = datasetComplete && universeSelectionComplete && (SYMBOL_OVERRIDE ? Object.keys(report.errors).length === 0 : true);
 report.verdict = {
   dataset_complete: datasetComplete,
-  requested_universe_size: SYMBOLS.length,
+  requested_universe_size: expectedSymbols,
   universe_selection_complete: universeSelectionComplete,
   dataset_coverage_sufficient: complete,
   dataset_coverage: `${coveredSymbols}/${expectedSymbols} (${(coverage * 100).toFixed(1)}%)`,
