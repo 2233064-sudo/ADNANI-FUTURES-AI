@@ -102,9 +102,23 @@ export function formatPatternBacktestHistory(rows = []) {
   return lines.join("\n");
 }
 
-export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now()) {
+export async function extendPatternBacktestUniverse(db, symbols = []) {
   const job = await patternBacktestStatus(db);
+  if (!job.active || !Array.isArray(symbols) || !symbols.length) return job;
+  const known = new Set(job.symbols || []);
+  const additions = symbols.map((x) => String(x || "").toUpperCase()).filter((x) => x && !known.has(x));
+  if (additions.length) {
+    job.symbols = [...(job.symbols || []), ...additions];
+    job.updated_at = Date.now();
+    await store.kvSet(db, JOB_KEY, job);
+  }
+  return job;
+}
+
+export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.now(), universeSymbols = null) {
+  let job = await patternBacktestStatus(db);
   if (!job.active) return { active: false, completed: !!job.completed, job };
+  if (Array.isArray(universeSymbols) && universeSymbols.length) job = await extendPatternBacktestUniverse(db, universeSymbols);
   const config = validateLinePatternConfig(job.config || await patternConfig(db));
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
