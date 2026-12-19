@@ -33,6 +33,10 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   refreshSymbolsPerTick: 4,
   maxSignalDelayBars: 15,
   maxEntryDriftAtr: 0.25,
+  entryDriftGuardEnabled: false,
+  qualityFilterMode: "off",
+  qualityVolumeRatioMin: 0.8,
+  qualitySlopeBars: 10,
   invalidationBars: 10,
   invalidationCorrelation: 0.30,
   scoreWeightSimilarity: 40,
@@ -80,6 +84,10 @@ export function validateLinePatternConfig(input = {}) {
   if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   if (c.maxEntryDriftAtr <= 0) throw new Error("maxEntryDriftAtr must be greater than zero");
+  if (typeof c.entryDriftGuardEnabled !== "boolean") throw new Error("entryDriftGuardEnabled must be boolean");
+  if (!["off", "balanced", "strict"].includes(c.qualityFilterMode)) throw new Error("invalid qualityFilterMode");
+  if (!finite(c.qualityVolumeRatioMin) || c.qualityVolumeRatioMin <= 0 || c.qualityVolumeRatioMin > 5) throw new Error("qualityVolumeRatioMin out of range");
+  if (!Number.isInteger(c.qualitySlopeBars) || c.qualitySlopeBars < 2 || c.qualitySlopeBars > 50) throw new Error("qualitySlopeBars out of range");
   if (c.takerFee > 0.05 || c.slippageBps > 1000 || Math.abs(c.fundingRate) > 0.1) throw new Error("fee, slippage or funding rate exceeds safety bounds");
   const scoreWeightSum = c.scoreWeightSimilarity + c.scoreWeightDominance + c.scoreWeightTouches + c.scoreWeightRR;
   if (Math.abs(scoreWeightSum - 100) > 1e-9) throw new Error("score weights must sum to 100");
@@ -355,6 +363,36 @@ function scoreSignal(similarity, dominance, touches, rr, c) {
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
 }
 
+function emaLast(values, period) {
+  if (!Array.isArray(values) || values.length < period) return null;
+  let value = mean(values.slice(0, period));
+  const alpha = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) value = alpha * values[i] + (1 - alpha) * value;
+  return value;
+}
+
+function signalQuality(candles, direction, c) {
+  const closes = candles.map((x) => Number(x.close));
+  const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
+  const priorEma50 = emaLast(closes.slice(0, -c.qualitySlopeBars), 50);
+  const last = candles.at(-1);
+  const priorVolumes = candles.slice(-21, -1).map((x) => Number(x.volume ?? x.vol ?? 0)).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  const medianVolume = priorVolumes.length ? priorVolumes[Math.floor(priorVolumes.length / 2)] : null;
+  const currentVolume = Number(last.volume ?? last.vol ?? 0);
+  const volumeRatio = medianVolume && currentVolume > 0 ? currentVolume / medianVolume : null;
+  const trendAligned = ema20 !== null && ema50 !== null && (direction === "LONG" ? ema20 > ema50 : ema20 < ema50);
+  const slopeAligned = ema50 !== null && priorEma50 !== null && (direction === "LONG" ? ema50 > priorEma50 : ema50 < priorEma50);
+  const volumeConfirmed = volumeRatio !== null && volumeRatio >= c.qualityVolumeRatioMin;
+  const score = Number(trendAligned) + Number(slopeAligned) + Number(volumeConfirmed);
+  return {
+    score, components: 3, trendAligned, slopeAligned, volumeConfirmed,
+    ema20, ema50,
+    ema50SlopePct: ema50 && priorEma50 ? (ema50 / priorEma50 - 1) * 100 : null,
+    volumeRatio, volumeMedian: medianVolume,
+    filterMode: c.qualityFilterMode,
+  };
+}
+
 function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = []) {
   const reject = (code) => { diagnostics.push({ setup: type, direction, code }); return null; };
   const n = candles.length, last = candles[n - 1], prev = candles[n - 2], before = candles[n - 3];
@@ -433,7 +471,16 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
   const setupRejections = [];
   const candidates = [makeSetup(direction, "A", cs, lines, patterns, c, setupRejections), makeSetup(direction, "B", cs, lines, patterns, c, setupRejections)].filter(Boolean);
   candidates.sort((a, b) => b.score - a.score);
-  return { signal: candidates[0] || null, candidates, setupRejections, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  const quality = signalQuality(cs, direction, c);
+  const qualified = candidates.map((candidate) => ({ ...candidate, quality }));
+  const requiredQuality = c.qualityFilterMode === "strict" ? 3 : c.qualityFilterMode === "balanced" ? 2 : 0;
+  const accepted = qualified.filter((candidate) => quality.score >= requiredQuality);
+  return {
+    signal: accepted[0] || null, candidates: qualified, setupRejections, lines, patterns,
+    quality, qualityRejected: qualified.length > 0 && accepted.length === 0,
+    reason: qualified.length > 0 && accepted.length === 0 ? "quality_filter_rejected" : undefined,
+    candles: cs.length, barTime: cs[cs.length - 1].ts,
+  };
 }
 
 /** Correlation of the first ten realised log-price steps with the stored projected scenario. */
