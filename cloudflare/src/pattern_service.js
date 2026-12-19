@@ -328,7 +328,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
     const job = await import("./pattern_backtest_job.js");
     const status = await job.patternBacktestStatus(db);
     if (status.active) {
-      backtest = await job.processPatternBacktest(db, kc, now);
+      backtest = await job.processPatternBacktest(db, kc, now, symbols);
       if (backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(backtest.job) });
     }
   } catch (e) { await store.log(db, "WARN", "pattern-backtest", e.message); }
