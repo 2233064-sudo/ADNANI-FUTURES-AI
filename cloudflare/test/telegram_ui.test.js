@@ -70,6 +70,7 @@ test("live card: floating R, distances, break-even stop after TP1, closed signal
   assert.ok(t.includes("حد ضرر (سربه‌سر): <code>100</code>") && t.includes("هدف ۱: <code>103</code> — ✅ رسیده") && t.includes("ثبت رسمی"));
   const stopped = liveCard({ ...base, price: 97, r_now: -1.5, floating_r: -1.5, dist: { ...base.dist, sl: -0.01 }, provisional: "SL" });
   assert.ok(stopped.includes("حد ضرر لمس شده، در انتظار ثبت رسمی خروج"), "a provisional stop must override the green ACTIVE header");
+  assert.ok(stopped.includes("🛑 <b>LONG BTC-USDT · 1H</b>"), "a provisional stop must not retain the green direction icon");
   assert.ok(stopped.includes("ثبت رسمی نتیجه پس از بسته‌شدن کندل انجام می‌شود."));
   assert.ok(liveCard({ signal: { ...a, status: "SL", result_r: -1 }, closed: true }).includes("-1.00R"));
   assert.equal(liveMarkup(a, false).inline_keyboard[0][0].callback_data, "af:r:ADN-T-1");
