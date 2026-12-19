@@ -11,6 +11,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   minSimilarity: 0.65,
   dominancePct: 0.60,
   projectionBars: 200,
+  targetProjectionPercentile: 0.35,
   minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
@@ -69,10 +70,10 @@ export function validateLinePatternConfig(input = {}) {
   if (c.backtestDecisionsPerTick > 5) throw new Error("backtestDecisionsPerTick cannot exceed 5");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
-  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
+  for (const k of ["minSimilarity", "dominancePct", "targetProjectionPercentile", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
-  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.targetProjectionPercentile < 0.05 || c.targetProjectionPercentile > 0.95 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
   if (c.toleranceAtr > 5 || c.breakAtr > 5 || c.stopBufferAtr > 5) throw new Error("ATR multipliers cannot exceed 5");
   if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
@@ -301,11 +302,36 @@ function validLevels(direction, entry, sl, tp) {
   return direction === "LONG" ? sl < entry && entry < tp : tp < entry && entry < sl;
 }
 
-function projectedTarget(match, price, direction) {
-  if (!match) return null;
-  const vals = match.path.slice(1).map((x) => price * x);
-  if (!vals.length) return null;
-  return direction === "LONG" ? Math.max(...vals) : Math.min(...vals);
+function quantile(values, percentile) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const position = (sorted.length - 1) * percentile;
+  const lower = Math.floor(position), upper = Math.ceil(position);
+  if (lower === upper) return sorted[lower];
+  return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+}
+
+/**
+ * Estimate a conservative projected target from the distribution of favourable
+ * excursions across every selected match in the dominant direction. The old
+ * single-best-match extreme is highly sensitive to one unusually large move.
+ * A lower quantile (default 35th percentile) avoids anchoring the target to that
+ * outlier. Only fully historical paths returned by findPatternMatches are used.
+ */
+export function projectedTargetFromMatches(matches, price, direction, percentile = 0.35) {
+  if (!Array.isArray(matches) || !Number.isFinite(price) || price <= 0 ||
+      !["LONG", "SHORT"].includes(direction) || !Number.isFinite(percentile) ||
+      percentile < 0.05 || percentile > 0.95) return null;
+  const excursions = matches
+    .filter((match) => match?.direction === direction && Array.isArray(match.path) && match.path.length > 1)
+    .map((match) => {
+      const path = match.path.slice(1).filter((value) => Number.isFinite(value) && value > 0);
+      if (!path.length) return null;
+      return direction === "LONG" ? Math.max(...path) : Math.min(...path);
+    })
+    .filter((value) => Number.isFinite(value) && (direction === "LONG" ? value > 1 : value < 1));
+  const factor = quantile(excursions, percentile);
+  return factor === null ? null : price * factor;
 }
 
 function scoreSignal(similarity, dominance, touches, rr, c) {
@@ -337,7 +363,7 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
-      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile);
     } else {
       sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
       const opposing = rising?.valueAt(n - 1);
