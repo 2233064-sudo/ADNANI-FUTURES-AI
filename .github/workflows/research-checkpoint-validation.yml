@@ -3,7 +3,8 @@ on:
   push:
     branches:
       - research/resumable-paired-ab-20261219
-      - research/fix-reverse-pairing-20261219\n      - research/paired-core-65-20261219
+      - research/fix-reverse-pairing-20261219
+      - research/paired-core-65-20261219
     paths:
       - "cloudflare/scripts/paired_pattern_ab.mjs"
       - "cloudflare/src/**"
@@ -33,7 +34,8 @@ jobs:
       - name: Run isolated 65-symbol checkpointed strategy research
         timeout-minutes: 30
         env:
-          AB_PROFILE: "paired_core"\n          AB_UNIVERSE_LIMIT: "65"
+          AB_PROFILE: "paired_core"
+          AB_UNIVERSE_LIMIT: "65"
           AB_CANDIDATE_POOL: "90"
           AB_BARS: "5500"
           AB_FOLDS: "4"
