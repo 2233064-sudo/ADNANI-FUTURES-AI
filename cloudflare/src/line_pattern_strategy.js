@@ -12,6 +12,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   dominancePct: 0.60,
   projectionBars: 200,
   targetProjectionPercentile: 0.35,
+  targetProjectionMode: "robust_quantile",
   minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
@@ -318,11 +319,19 @@ function quantile(values, percentile) {
  * A lower quantile (default 35th percentile) avoids anchoring the target to that
  * outlier. Only fully historical paths returned by findPatternMatches are used.
  */
-export function projectedTargetFromMatches(matches, price, direction, percentile = 0.35) {
+export function projectedTargetFromMatches(matches, price, direction, percentile = 0.35, mode = "robust_quantile") {
   if (!Array.isArray(matches) || !Number.isFinite(price) || price <= 0 ||
       !["LONG", "SHORT"].includes(direction) || !Number.isFinite(percentile) ||
-      percentile < 0.05 || percentile > 0.95) return null;
-  const excursions = matches
+      percentile < 0.05 || percentile > 0.95 || !["robust_quantile", "legacy_best_match"].includes(mode)) return null;
+  const directional = matches.filter((match) => match?.direction === direction && Array.isArray(match.path) && match.path.length > 1);
+  if (mode === "legacy_best_match") {
+    const best = directional.slice().sort((a, b) => Number(b.similarity || 0) - Number(a.similarity || 0))[0];
+    const path = best?.path?.slice(1).filter((value) => Number.isFinite(value) && value > 0) || [];
+    if (!path.length) return null;
+    const factor = direction === "LONG" ? Math.max(...path) : Math.min(...path);
+    return (direction === "LONG" ? factor > 1 : factor < 1) ? price * factor : null;
+  }
+  const excursions = directional
     .filter((match) => match?.direction === direction && Array.isArray(match.path) && match.path.length > 1)
     .map((match) => {
       const path = match.path.slice(1).filter((value) => Number.isFinite(value) && value > 0);
@@ -363,7 +372,7 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
-      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile);
+      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     } else {
       sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
       const opposing = rising?.valueAt(n - 1);
