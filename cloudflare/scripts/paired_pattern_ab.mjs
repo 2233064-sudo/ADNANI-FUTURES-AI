@@ -1,3 +1,4 @@
+// Research-only universe snapshot: top active USDT-M contracts by 24h turnover.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { KuCoin, tfMs, findGaps, selectTopUsdtmContracts } from "../src/kucoin.js";
