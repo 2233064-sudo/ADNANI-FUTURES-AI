@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
+  projectedTargetFromMatches,
 } from "../src/line_pattern_strategy.js";
 
 function candles(n = 3000) {
@@ -81,6 +82,30 @@ test("optimized rolling correlation matches the reference z-score/Pearson calcul
   const candidate = zscore(cs.slice(m.start, m.start + c.patternBars).map((x) => x.close));
   assert.ok(Math.abs(m.similarity - pearson(query, candidate)) < 1e-9);
   assert.equal(m.path.length, c.projectionBars + 1);
+});
+
+
+test("robust target projection uses a conservative quantile across all dominant matches", () => {
+  const matches = [
+    { direction: "LONG", path: [1, 1.02, 1.05] },
+    { direction: "LONG", path: [1, 1.03, 1.10] },
+    { direction: "LONG", path: [1, 1.04, 1.50] }, // isolated extreme must not set the target
+    { direction: "SHORT", path: [1, 0.90, 0.80] },
+  ];
+  const target = projectedTargetFromMatches(matches, 100, "LONG", 0.35);
+  assert.ok(target > 105 && target < 110);
+  assert.ok(target < 150);
+  const short = projectedTargetFromMatches(matches, 100, "SHORT", 0.35);
+  assert.ok(short > 80 && short < 90);
+  assert.equal(projectedTargetFromMatches([], 100, "LONG", 0.35), null);
+  assert.equal(projectedTargetFromMatches(matches, 100, "LONG", 0.01), null);
+});
+
+test("target projection percentile is bounded and defaults to a conservative lower quantile", () => {
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionPercentile, 0.35);
+  assert.equal(validateLinePatternConfig({ targetProjectionPercentile: 0.5 }).targetProjectionPercentile, 0.5);
+  assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.01 }), /percentage/);
+  assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.99 }), /percentage/);
 });
 
 test("strategy ignores forming candles and requires configured closed history", () => {
