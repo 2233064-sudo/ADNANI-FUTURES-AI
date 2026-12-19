@@ -41,7 +41,7 @@ export const GLOBAL_SCHEMA = {
   shadow_engines: { type: "list", default: ["baseline", "A_math", "B_smc", "C_quant", "D_orderflow", "E_mtf", "center"], help: "Engines evaluated in shadow mode on every closed candle (hypothetical only, never issued)", group: "engines" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
-// Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
+// Free plan: 4 pairs per cron minute -> 50 symbols x 2 default timeframes rotate in 25 minutes.
 export const MAX_SYMBOLS = 50, MAX_PAIRS = 100;
 
 export function validateSetting(key, value, current = null) {
