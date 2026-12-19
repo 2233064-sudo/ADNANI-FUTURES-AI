@@ -21,15 +21,25 @@ const pack = (r) => [Number(r.lastTradePrice), Number(r.markPrice), Number(r.pri
 /** Returns { t, m: {symbol: packedRow} } for the requested symbols; unknown / closed contracts are omitted. */
 export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60000, now = Date.now() } = {}) {
   const cache = (await store.kvGet(env.DB, CACHE_KEY)) || {};
-  const stale = symbols.filter((s) => !cache[s] || now - cache[s].t > maxAgeMs);
-  let changed = false;
-  for (let i = 0; i < stale.length; i += 3) {
-    await Promise.all(stale.slice(i, i + 3).map(async (s) => {
+  const stale = symbols.filter((s) => (!cache[s] || now - cache[s].t > maxAgeMs) && !(cache[s]?.retryAfter > now));
+  let changed = false, failed = 0, rateLimited = 0;
+  for (let i = 0; i < stale.length; i += 2) {
+    await Promise.all(stale.slice(i, i + 2).map(async (s) => {
       try {
-        const r = await kc.get(`/api/v1/contracts/${encodeURIComponent(s)}`, {}, 1);
+        const r = await kc.get(`/api/v1/contracts/${encodeURIComponent(s)}`, {}, 0);
         cache[s] = r && r.status === "Open" && r.quoteCurrency === "USDT" ? { t: now, r: pack(r) } : { t: now, r: null };
         changed = true;
-      } catch (e) { if (!cache[s]) throw e; /* keep the older snapshot on a transient error */ }
+      } catch (e) {
+        failed++;
+        if (/HTTP 429/.test(String(e?.message || e))) rateLimited++;
+        // Keep a previously cached quote. If no quote exists, cool this symbol down
+        // briefly so repeated page opens do not hammer an already rate-limited endpoint.
+        cache[s] = {
+          ...(cache[s] || { t: now, r: null }),
+          retryAfter: now + (/HTTP 429/.test(String(e?.message || e)) ? 60000 : 15000)
+        };
+        changed = true;
+      }
     }));
   }
   if (changed) {
@@ -38,7 +48,7 @@ export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60
   }
   const m = {}; let t = now;
   for (const s of symbols) if (cache[s]?.r) { m[s] = cache[s].r; t = Math.min(t, cache[s].t); }
-  return { t, m };
+  return { t, m, failed, rateLimited };
 }
 const C = (row) => row && { last: row[0], mark: row[1], chg: row[2], turnover: row[3], funding: row[4], nextFunding: row[5], oi: row[6], mult: row[7], lot: row[8], high: row[9], low: row[10], maxLev: row[11] };
 
