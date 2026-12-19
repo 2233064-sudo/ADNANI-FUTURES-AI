@@ -106,7 +106,12 @@ test("robust target projection uses a conservative quantile across all dominant 
   assert.equal(projectedTargetFromMatches(matches, 100, "LONG", 0.01), null);
 });
 
-test("production default preserves legacy target projection; robust mode is explicit opt-in", () => {\n  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionMode, "legacy_best_match");\n  assert.equal(validateLinePatternConfig({ targetProjectionMode: "robust_quantile" }).targetProjectionMode, "robust_quantile");\n});\n\ntest("target projection percentile is bounded and defaults to a conservative lower quantile", () => {
+test("production default preserves legacy target projection; robust mode is explicit opt-in", () => {
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionMode, "legacy_best_match");
+  assert.equal(validateLinePatternConfig({ targetProjectionMode: "robust_quantile" }).targetProjectionMode, "robust_quantile");
+});
+
+test("target projection percentile is bounded and defaults to a conservative lower quantile", () => {
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionPercentile, 0.35);
   assert.equal(validateLinePatternConfig({ targetProjectionPercentile: 0.5 }).targetProjectionPercentile, 0.5);
   assert.equal(validateLinePatternConfig({ targetProjectionMode: "legacy_best_match" }).targetProjectionMode, "legacy_best_match");
