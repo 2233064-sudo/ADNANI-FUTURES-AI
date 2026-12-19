@@ -16,6 +16,9 @@ on:
       - ".github/workflows/research-checkpoint-validation.yml"
 permissions:
   contents: read
+concurrency:
+  group: quality-filter-research-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   validate-research-runner:
     runs-on: ubuntu-24.04
