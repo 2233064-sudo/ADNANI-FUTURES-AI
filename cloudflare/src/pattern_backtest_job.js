@@ -129,6 +129,16 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
   const config = validateLinePatternConfig(legacyBacktestTimeframe
     ? { ...storedConfig, backtestTimeframe: job.timeframe || storedConfig.timeframe || "1m" }
     : storedConfig);
+  if (legacyBacktestTimeframe) {
+    // The validator now adds backtestTimeframe to the config fingerprint. Reset
+    // only the current symbol's CPU walk-forward cursor once, while reusing any
+    // already downloaded legacy-timeframe dataset and preserving prior reports.
+    job.config = config;
+    job.timeframe = config.backtestTimeframe;
+    job.progressState = null;
+    job.updated_at = now;
+    await store.kvSet(db, JOB_KEY, job);
+  }
   const backtestConfig = validateLinePatternConfig({ ...config, timeframe: config.backtestTimeframe || config.timeframe });
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
