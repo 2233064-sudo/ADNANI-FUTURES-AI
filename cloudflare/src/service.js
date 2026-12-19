@@ -437,7 +437,7 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   const [tk, mk] = await Promise.all([kc.ticker(a.symbol), kc.markPrice(a.symbol).catch(() => null)]);
   const price = Number(tk.price), mark = mk ? Number(mk.value) : null;
   if (!Number.isFinite(price) || price <= 0) throw new Error("invalid ticker price");
-  const start = a.bar_time + step, end = Math.min(now, a.bar_time + step * expiryBars);
+  const start = a.bar_time + step, end = now;
   const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 50 }) : [];
   const risk = Math.abs(a.entry - a.stop_loss);
   const rOf = (px) => (dir * (px - a.entry)) / risk;
