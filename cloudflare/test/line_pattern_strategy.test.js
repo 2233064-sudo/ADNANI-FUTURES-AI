@@ -98,6 +98,8 @@ test("robust target projection uses a conservative quantile across all dominant 
   assert.ok(target < 150);
   const short = projectedTargetFromMatches(matches, 100, "SHORT", 0.35);
   assert.ok(short > 80 && short < 90);
+  const legacy = projectedTargetFromMatches(matches, 100, "LONG", 0.35, "legacy_best_match");
+  assert.equal(legacy, 150);
   assert.equal(projectedTargetFromMatches([], 100, "LONG", 0.35), null);
   assert.equal(projectedTargetFromMatches(matches, 100, "LONG", 0.01), null);
 });
@@ -105,6 +107,8 @@ test("robust target projection uses a conservative quantile across all dominant 
 test("target projection percentile is bounded and defaults to a conservative lower quantile", () => {
   assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionPercentile, 0.35);
   assert.equal(validateLinePatternConfig({ targetProjectionPercentile: 0.5 }).targetProjectionPercentile, 0.5);
+  assert.equal(validateLinePatternConfig({ targetProjectionMode: "legacy_best_match" }).targetProjectionMode, "legacy_best_match");
+  assert.throws(() => validateLinePatternConfig({ targetProjectionMode: "optimistic" }), /targetProjectionMode/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.01 }), /percentage/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.99 }), /percentage/);
 });
