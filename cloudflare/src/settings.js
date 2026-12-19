@@ -4,7 +4,7 @@ import { coerce, REGISTRY } from "./filters.js";
 import { TIMEFRAMES } from "./kucoin.js";
 
 export const GLOBAL_SCHEMA = {
-  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
+  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM", "LTCUSDTM", "AVAXUSDTM", "TRXUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
   timeframes: { type: "list", default: ["1h", "4h"], help: "Scan timeframes", group: "scanner" },
   paused: { type: "bool", default: false, help: "Pause market scanning", group: "scanner" },
   history_bars: { type: "int", default: 400, min: 150, max: 600, help: "Closed candles loaded per evaluation", group: "scanner" },
@@ -19,7 +19,7 @@ export const GLOBAL_SCHEMA = {
   sl_buffer_atr: { type: "float", default: 0.2, min: 0, max: 3, group: "strategy" },
   sl_min_atr: { type: "float", default: 0.5, min: 0.1, max: 5, group: "strategy" },
   sl_max_atr: { type: "float", default: 4.0, min: 0.5, max: 10, group: "strategy" },
-  signal_expiry_bars: { type: "int", default: 24, min: 1, max: 500, help: "Close unresolved signal after N bars", group: "strategy" },
+  signal_expiry_bars: { type: "int", default: 24, min: 1, max: 500, help: "Legacy compatibility only; open signals now remain active until TP or SL", group: "strategy" },
   cooldown_bars: { type: "int", default: 3, min: 0, max: 100, help: "Bars to wait after a signal", group: "strategy" },
   account_equity: { type: "float", default: 10000.0, min: 10, max: 1e9, help: "Hypothetical equity (USDT)", group: "risk" },
   risk_pct: { type: "float", default: 1.0, min: 0.01, max: 1.0, help: "Risk per trade %, hard cap 1%", group: "risk" },

@@ -3,7 +3,7 @@
 // the old signal is INVALIDATED with a reason and the engine issues a new signal with a new id.
 
 export const OPEN_STATUSES = ["ACTIVE", "TP1_OPEN"];
-export const CLOSED_STATUSES = ["SL", "TP1_BE", "TP1_TP2", "EXPIRED", "TP1_EXPIRED"];
+export const CLOSED_STATUSES = ["SL", "TP1", "TP1_BE", "TP1_TP2", "EXPIRED", "TP1_EXPIRED"];
 export const ADMIN_STATES = ["CANCELLED", "INVALIDATED"];
 
 /**
@@ -12,7 +12,7 @@ export const ADMIN_STATES = ["CANCELLED", "INVALIDATED"];
  * issuance. TP3 is not produced: no statistical evidence supports a third target (see docs).
  */
 export const LIFECYCLE = {
-  ACTIVE: "ACTIVE", TP1_OPEN: "TP1_HIT", TP1_TP2: "TP2_HIT", SL: "STOP_LOSS", TP1_BE: "BREAK_EVEN",
+  ACTIVE: "ACTIVE", TP1_OPEN: "TP1_HIT", TP1: "TP1_HIT", TP1_TP2: "TP2_HIT", SL: "STOP_LOSS", TP1_BE: "BREAK_EVEN",
   EXPIRED: "EXPIRED", TP1_EXPIRED: "EXPIRED",
 };
 export const LIFECYCLE_FA = {

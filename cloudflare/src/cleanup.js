@@ -62,8 +62,9 @@ export const ACTIONS = {
     extra: "(SELECT o.id FROM af_signals o WHERE o.symbol=s.symbol AND o.timeframe=s.timeframe AND o.direction=s.direction AND o.status IN ('ACTIVE','TP1_OPEN') AND o.admin_state IS NULL ORDER BY o.bar_time, o.id LIMIT 1) AS dup_of",
   },
   invalidate_stale: {
-    kind: "invalidate", fa: "خروج سیگنال‌های قدیمی از فهرست فعال (نامعتبر)", reason: () => "stale: past valid_until + 2 bars and the outcome could not be tracked (data gaps)",
-    whereNow: (now) => [`${OPEN} AND s.admin_state IS NULL AND s.valid_until IS NOT NULL AND s.valid_until + 2 * (${TF_CASE}) < ?`, [now]],
+    kind: "invalidate", fa: "غیرفعال: سیگنال باز تا TP یا SL فعال می‌ماند", reason: () => "automatic stale invalidation disabled: open signals remain active until TP or SL; data gaps postpone tracking",
+    // Time alone must never invalidate an entered trade. Missing market data is logged and tracking is retried.
+    whereNow: () => ["0=1", []],
   },
   archive_closed: { kind: "archive", fa: "آرشیو گروهی سیگنال‌های بسته‌شده", where: () => [`s.status NOT IN ('ACTIVE','TP1_OPEN') AND ${NOT_ARCHIVED}`, []] },
   archive_selective: { kind: "archive", fa: "آرشیو انتخابی (نماد / تایم‌فریم / وضعیت / بازه زمانی)", where: (p) => selectiveWhere(p) },

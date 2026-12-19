@@ -749,7 +749,7 @@ export async function deliver(env, kind, s, notifySubscribers = null) {
   } catch (e) { await store.log(env.DB, "WARN", "deliver", `subscribers: ${e.message}`); }
 }
 
-const ALERT_OF = (status) => (status === "SL" ? "sl" : /^TP1_(OPEN|TP2|BE)$/.test(status) ? "tp" : /EXPIRED/.test(status) ? "expiry" : null);
+const ALERT_OF = (status) => (status === "SL" ? "sl" : status === "TP1" || /^TP1_(OPEN|TP2|BE)$/.test(status) ? "tp" : /EXPIRED/.test(status) ? "expiry" : null);
 /**
  * Subscriber delivery with per-group rules (groups.js) and an idempotent per-recipient log (af_delivery_log):
  * the same signal/update is never sent twice to the same user, and every filtered recipient is recorded with a reason.

@@ -63,9 +63,9 @@ test("coin display names and input parsing", async () => {
 test("live card: floating R, distances, break-even stop after TP1, closed signal", async () => {
   const { liveCard, liveMarkup } = await import("../src/format.js");
   const a = { ...sig, status: "ACTIVE", risk: { risk_amount: 100 } };
-  const base = { signal: a, closed: false, now: Date.UTC(2026, 11, 14, 14, 0, 5), price: 101, mark: 101.02, r_now: 0.5, floating_r: 0.5, mfe_r: 0.8, mae_r: -0.2, tp1_done: false, stop_now: 98, dist: { sl: 0.0297, tp1: 0.0198, tp2: 0.0495 }, provisional: "OPEN", bars_left: 22, risk_amount: 100 };
+  const base = { signal: a, closed: false, now: Date.UTC(2026, 11, 14, 14, 0, 5), price: 101, mark: 101.02, r_now: 0.5, floating_r: 0.5, mfe_r: 0.8, mae_r: -0.2, tp1_done: false, stop_now: 98, dist: { sl: 0.0297, tp1: 0.0198, tp2: 0.0495 }, provisional: "OPEN", bars_held: 22, bars_left: null, risk_amount: 100 };
   const c = liveCard(base);
-  for (const k of ["BTC-USDT · 1H", "قیمت فعلی: <b><code>101</code>", "به نفع معامله", "+0.50R", "+50.0 USDT", "حد ضرر: <code>98</code>", "تا انقضا: 22 کندل", "17:30:05 تهران"]) assert.ok(c.includes(k), k);
+  for (const k of ["BTC-USDT · 1H", "قیمت فعلی: <b><code>101</code>", "به نفع معامله", "+0.50R", "+50.0 USDT", "حد ضرر: <code>98</code>", "کندل‌های سپری‌شده: 22", "17:30:05 تهران"]) assert.ok(c.includes(k), k);
   const t = liveCard({ ...base, tp1_done: true, stop_now: 100, provisional: "TP1_OPEN" });
   assert.ok(t.includes("حد ضرر (سربه‌سر): <code>100</code>") && t.includes("هدف ۱: <code>103</code> — ✅ رسیده") && t.includes("ثبت رسمی"));
   assert.ok(liveCard({ signal: { ...a, status: "SL", result_r: -1 }, closed: true }).includes("-1.00R"));

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { track } from "../src/service.js";
 
-test("forward tracking includes historical funding in expired trade R", async () => {
+test("forward tracking includes historical funding and closes only at TP", async () => {
   const step = 60 * 60 * 1000;
   const base = Math.floor(1_800_000_000_000 / step) * step;
   const signal = {
@@ -55,6 +55,7 @@ test("forward tracking includes historical funding in expired trade R", async ()
     high: 101,
     low: 99,
     close: 100,
+    high: i === 23 ? 121 : 101,
     volume: 1,
     turnover: 100,
   }));
@@ -87,12 +88,12 @@ test("forward tracking includes historical funding in expired trade R", async ()
     endMs: base + 24 * step,
   });
   assert.equal(changed.length, 1);
-  assert.equal(changed[0].status, "EXPIRED");
-  assert.equal(changed[0].result_r, -0.3);
+  assert.equal(changed[0].status, "TP1_TP2");
+  assert.equal(changed[0].result_r, 1.2);
   assert.equal(eventDetails.funding_paid, 3);
   assert.equal(eventDetails.funding_price_basis, "candle_open_proxy");
   assert.equal(eventDetails.fees, 0);
-  assert.equal(eventDetails.result_r, -0.3);
+  assert.equal(eventDetails.result_r, 1.2);
 });
 
 test("funding history failure postpones the outcome without closing or updating the signal", async () => {
