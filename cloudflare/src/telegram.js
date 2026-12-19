@@ -20,7 +20,7 @@ import { metrics } from "./metrics.js";
 import { createLoginLink } from "./auth.js";
 import { ENGINES } from "./engines.js";
 import { liveStats } from "./api_engines.js";
-import { marketView, coinView, coinPicker, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
+import { marketView, coinView, coinPicker, marketSymbols, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 
 export const FA_ALIASES = {
@@ -640,7 +640,7 @@ export async function handleUpdate(update, env, ctx) {
       case "performance": out = await performanceText(env); break;
       case "signal": out = await signalDetail(env, args); break;
       case "market": out = await marketView(env); break;
-      case "coin": out = args[0] ? await coinView(env, args[0]) : { html: "🔬 <b>تحلیل ارز</b>\nارز موردنظر را انتخاب کنید:", markup: coinPicker((await store.snapshot(db)).settings.symbols, "af:c:") }; break;
+      case "coin": out = args[0] ? await coinView(env, args[0]) : { html: "🔬 <b>تحلیل ارز هوشمند</b>\nنماد را از یونیورس فعال ۵۰تایی انتخاب کنید. صفحهٔ تحلیل، وضعیت استراتژی فعال و آخرین ارزیابی معتبر را نشان می‌دهد:", markup: coinPicker(await marketSymbols(env), "af:c:") }; break;
       case "alert": out = args.length >= 2 ? await addAlert(env, uid, chat, args[0], args[1]) : args[0] && /^(del|حذف)$/i.test(args[0]) ? await listAlerts(env, uid) : { html: alertUsage() }; break;
       case "alerts": out = await listAlerts(env, uid); break;
       case "size": out = await sizeView(env, args[0], args[1] || null); break;
