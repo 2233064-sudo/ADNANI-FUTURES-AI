@@ -12,6 +12,8 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   dominancePct: 0.60,
   projectionBars: 200,
   targetProjectionPercentile: 0.35,
+  // Experimental only: cap an overly distant projected target in R multiples. Null preserves legacy behavior.
+  maxTargetRR: null,
   targetProjectionMode: "robust_quantile",
   minMatches: 10,
   pivotLeft: 5,
@@ -82,6 +84,7 @@ export function validateLinePatternConfig(input = {}) {
   if (c.minSimilarity > 1 || c.dominancePct > 1 || c.targetProjectionPercentile < 0.05 || c.targetProjectionPercentile > 0.95 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
   if (c.toleranceAtr > 5 || c.breakAtr > 5 || c.stopBufferAtr > 5) throw new Error("ATR multipliers cannot exceed 5");
   if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
+  if (c.maxTargetRR !== null && (!finite(c.maxTargetRR) || c.maxTargetRR < c.minNetRR || c.maxTargetRR > 20)) throw new Error("maxTargetRR must be null or between minNetRR and 20");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   if (c.maxEntryDriftAtr <= 0) throw new Error("maxEntryDriftAtr must be greater than zero");
   if (typeof c.entryDriftGuardEnabled !== "boolean") throw new Error("entryDriftGuardEnabled must be boolean");
@@ -442,6 +445,13 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     touches = Number(reference.touches || 2);
   }
   if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return reject("invalid_or_missing_target_stop");
+  // Optional research guard: cap targets whose projected R multiple is implausibly distant.
+  // Disabled by default; the cap is applied before fee/slippage/funding-aware RR validation.
+  if (c.maxTargetRR !== null) {
+    const riskDistance = Math.abs(entry - sl);
+    const cappedDistance = riskDistance * c.maxTargetRR;
+    tp = direction === "LONG" ? Math.min(tp, entry + cappedDistance) : Math.max(tp, entry - cappedDistance);
+  }
   const holdHours = c.projectionBars * tfMs(c.timeframe) / 3600000;
   const rr = calculateNetRR(direction, entry, sl, tp, c, holdHours);
   if (!finite(rr) || rr < c.minNetRR) return reject("net_rr_below_minimum");
