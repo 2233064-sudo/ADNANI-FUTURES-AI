@@ -54,3 +54,8 @@ test("limits the resolved universe to requested capacity", () => {
   const rows = Array.from({ length: 70 }, (_, i) => contract(`ASSET${String(i).padStart(2, "0")}USDTM`, i + 1));
   assert.equal(selectUniverse(rows, [], 50).length, 50);
 });
+
+test("supports KuCoin active-list records with omitted status and derived turnover", () => {
+  const row = contract("BTCUSDTM", 0, { status: undefined, turnoverOf24h: undefined, volumeOf24h: 250, markPrice: 40000 });
+  assert.deepEqual(selectUniverse([row], [], 50), ["BTCUSDTM"]);
+});
