@@ -18,7 +18,7 @@ export async function patternConfig(db) {
 export async function updatePatternConfig(db, key, raw, actor) {
   if (!CONFIG_KEYS.has(key)) throw new Error(`unknown pattern setting '${key}'`);
   let value = raw;
-  if (key !== "timeframe") {
+  if (!["timeframe", "backtestTimeframe"].includes(key)) {
     value = Number(raw);
     if (!Number.isFinite(value)) throw new Error(`invalid numeric value for ${key}`);
     if (["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick"].includes(key) && !Number.isInteger(value)) throw new Error(`${key} must be an integer`);
