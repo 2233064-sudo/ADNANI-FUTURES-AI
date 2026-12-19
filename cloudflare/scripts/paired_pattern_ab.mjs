@@ -223,6 +223,7 @@ for (const symbol of SYMBOLS) {
       const config = validateLinePatternConfig({ ...baseConfig, targetProjectionMode: mode });
       const result = patternWalkForward(symbol, candles, funding, config, {
         folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+        higherTimeframeCandles: regimeCandles, higherTimeframe: "4h",
       });
       report.by_symbol[symbol] ||= {};
       report.by_symbol[symbol][mode] = compact(result);
