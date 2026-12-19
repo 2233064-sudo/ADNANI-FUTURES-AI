@@ -28,20 +28,19 @@ jobs:
         run: node build.mjs
       - name: Run strategy and worker tests
         run: npm test
-      - name: Run isolated 3-symbol checkpointed A/B research
+      - name: Run isolated 65-symbol checkpointed strategy research
         env:
-          AB_SYMBOLS: "XBTUSDTM,ETHUSDTM,SOLUSDTM"
-          AB_UNIVERSE_LIMIT: "3"
-          AB_CANDIDATE_POOL: "3"
+          AB_UNIVERSE_LIMIT: "65"
+          AB_CANDIDATE_POOL: "90"
           AB_BARS: "5500"
           AB_FOLDS: "4"
-          AB_DECISION_STEP: "2"
+          AB_DECISION_STEP: "10"
         run: node scripts/paired_pattern_ab.mjs
       - name: Upload checkpoint or final research report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: adnani-checkpointed-research-3-symbols
+          name: adnani-checkpointed-research-65-symbols
           path: cloudflare/artifacts/paired-pattern-ab.json
           if-no-files-found: warn
           retention-days: 30
