@@ -109,7 +109,7 @@ export async function coinView(env, symInput) {
     if (cached?.timeframe === config.timeframe && Array.isArray(cached.candles) && cached.candles.length) {
       const last = cached.candles[cached.candles.length - 1];
       const analysis = cached.analysis?.result;
-      const fresh = analysis && cached.analysis.barTime === last.ts;
+      const fresh = analysis && cached.analysis.barTime === last.ts && cached.analysis.config === JSON.stringify(config);
       L.push(`📚 تاریخچه: ${faNum(cached.candles.length)}/${faNum(config.historyBars)} کندل · آخرین کندل: ${esc(tsTehran(last.ts))} تهران`);
       if (!fresh) L.push("⏳ داده آماده است؛ محاسبهٔ تحلیل الگو در صف اجرا قرار دارد.");
       else if (analysis.signal) {
