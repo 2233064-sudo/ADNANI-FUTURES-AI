@@ -37,6 +37,8 @@ test('dynamic universe selects only open USDT-settled perpetuals by turnover', (
   ];
   assert.deepEqual(selectTopUsdtmContracts(contracts, 2).map(x => x.symbol), ['ETHUSDTM', 'XBTUSDTM']);
   assert.throws(() => selectTopUsdtmContracts({}, 5), /invalid active contracts/);
+});
+
 test("historical candidate selection excludes contracts listed after the backtest start and unknown dates", () => {
   const start = 1_700_000_000_000;
   const rows = [
@@ -47,9 +49,6 @@ test("historical candidate selection excludes contracts listed after the backtes
   assert.deepEqual(selectTopUsdtmContracts(rows, 10, start).map(x => x.symbol), ["OLDERUSDTM"]);
   assert.throws(() => selectTopUsdtmContracts(rows, 10, NaN), /earliestStartMs/);
 });
-
-});
-
 
 test("4h candle coverage requires every expected timestamp including both boundaries", () => {
   const step = tfMs("4h");
