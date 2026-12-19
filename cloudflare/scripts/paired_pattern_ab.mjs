@@ -43,6 +43,11 @@ function compact(report) {
   };
 }
 
+const TUNING_CANDIDATES = {
+  balanced: { minSimilarity: 0.60, dominancePct: 0.55, minMatches: 8, minNetRR: 2.0, minScore: 60 },
+  relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
+  exploratory: { minSimilarity: 0.50, dominancePct: 0.45, minMatches: 5, minNetRR: 1.25, minScore: 50 },
+};
 const baseConfig = validateLinePatternConfig({
   ...DEFAULT_LINE_PATTERN_CONFIG,
   timeframe: TIMEFRAME,
@@ -69,6 +74,7 @@ const report = {
   datasets: {}, by_symbol: {}, errors: {},
 };
 
+const tuned = Object.fromEntries(Object.keys(TUNING_CANDIDATES).map((key) => [key, []]));
 const all = { legacy_best_match: [], robust_quantile: [] };
 for (const symbol of SYMBOLS) {
   process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
@@ -97,6 +103,15 @@ for (const symbol of SYMBOLS) {
       all[mode].push(...result.trades);
       process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\n`);
     }
+    for (const [candidate, overrides] of Object.entries(TUNING_CANDIDATES)) {
+      const config = validateLinePatternConfig({ ...baseConfig, ...overrides, targetProjectionMode: "robust_quantile" });
+      const result = patternWalkForward(symbol, candles, funding, config, {
+        folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+      });
+      report.by_symbol[symbol][`tuned_${candidate}`] = compact(result);
+      tuned[candidate].push(...result.trades);
+      process.stdout.write(`${symbol} tuned_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
+    }
   } catch (error) {
     report.errors[symbol] = String(error?.message || error);
   }
@@ -117,6 +132,15 @@ for (const mode of ["legacy_best_match", "robust_quantile"]) {
   };
 }
 
+report.tuning = { candidates: {}, selected_candidate: null, selection_basis: "folds 1-3 only; fold 4 is held out" };
+for (const [candidate, trades] of Object.entries(tuned)) {
+  const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
+  const tm = metrics(training, 10000, 1), hm = metrics(holdout, 10000, 1);
+  const eligible = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
+  report.tuning.candidates[candidate] = { parameters: TUNING_CANDIDATES[candidate], training: { metrics: tm, outcomes: statusCounts(training) }, untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) }, eligible_on_training_only: eligible };
+}
+const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
+if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
 const complete = Object.keys(report.datasets).length === SYMBOLS.length;
 report.verdict = {
   dataset_complete: complete,
@@ -141,6 +165,12 @@ if (process.env.GITHUB_STEP_SUMMARY) {
     const m = report.combined[mode].metrics, o = report.combined[mode].outcomes;
     lines.push(`| ${mode} | ${o.trades} | ${o.wins} | ${o.losses} | ${o.breakeven} | ${m.win_rate == null ? "n/a" : (m.win_rate * 100).toFixed(1) + "%"} | ${m.profit_factor ?? "n/a"} | ${m.net_r} | ${m.max_drawdown_r} | ${m.expectancy_r} |`);
   }
+  lines.push("", "## Parameter sensitivity: folds 1-3 train, fold 4 untouched holdout");
+  for (const [candidate, value] of Object.entries(report.tuning.candidates)) {
+    const m = value.training.metrics, h = value.untouched_holdout_fold_4.metrics;
+    lines.push(`- ${candidate}: train ${m.total_trades} trades, PF ${m.profit_factor ?? "n/a"}, Net ${m.net_r}R; holdout ${h.total_trades} trades, PF ${h.profit_factor ?? "n/a"}, Net ${h.net_r}R; eligible=${value.eligible_on_training_only}`);
+  }
+  lines.push(`- Selected on training only: **${report.tuning.selected_candidate || "none"}**`);
   lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
   for (const [symbol, data] of Object.entries(report.datasets)) lines.push(`- ${symbol}: ${data.candles} candles, ${data.funding_rows} funding rows, SHA-256 ${data.sha256}`);
   if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
