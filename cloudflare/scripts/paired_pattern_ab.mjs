@@ -351,7 +351,7 @@ process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
-    `- Dataset coverage: **${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)**; full coverage: **${datasetComplete}**`,
+    `- Dataset coverage: **${coveredSymbols}/${expectedSymbols} (${(coverage * 100).toFixed(1)}%)**; full coverage: **${datasetComplete}**`,
     `- Timeframe: **${TIMEFRAME}**, candles per symbol: **${BARS}**, folds: **${FOLDS}**`,
     "",
     "| Mode | Trades | Wins | Losses | Breakeven | Win rate | PF | Net R | Max DD R | Expectancy R |",
