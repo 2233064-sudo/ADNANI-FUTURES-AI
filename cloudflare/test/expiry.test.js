@@ -9,7 +9,7 @@ const candle = (ts, patch = {}) => ({ ts, open: 100, high: 101, low: 99, close: 
 test("live simulation remains open beyond the legacy expiry bar count", () => {
   const base = Math.floor(1_800_000_000_000 / H) * H;
   const candles = Array.from({ length: 60 }, (_, i) => candle(base + (i + 1) * H));
-  const result = simulate("LONG", 100, 90, 110, 120, base + H, candles, 24, {
+  const result = simulate("LONG", 100, 90, 110, 120, base, candles, 24, {
     fee: 0, slipBps: 0, disableExpiry: true,
   });
   assert.equal(result.status, "OPEN");
