@@ -44,9 +44,27 @@ function statusCounts(trades) {
 }
 
 function compact(report) {
+  const reverseTrades = report.trades.filter((t) => t.counterfactual_reverse).map((t) => ({
+    ...t, direction: t.counterfactual_reverse.direction,
+    stop_loss: t.counterfactual_reverse.stop_loss,
+    take_profit: t.counterfactual_reverse.take_profit,
+    tp1: t.counterfactual_reverse.tp1,
+    result_r: t.counterfactual_reverse.result_r,
+    status: t.counterfactual_reverse.status,
+    bars_held: t.counterfactual_reverse.bars_held,
+    fees: t.counterfactual_reverse.fees,
+    funding_paid: t.counterfactual_reverse.funding_paid,
+    exit_ts: t.counterfactual_reverse.exit_ts,
+  }));
   return {
     metrics: report.metrics,
     outcomes: statusCounts(report.trades),
+    counterfactual_reverse: {
+      metrics: metrics(reverseTrades, 10000, 1),
+      outcomes: statusCounts(reverseTrades),
+      paired_trades: reverseTrades.length,
+      note: "Same signal timestamps and OHLCV; opposite direction; mirrored entry-relative SL/TP; fees, slippage and signed historical funding replayed. Diagnostic only, not a separately generated signal stream.",
+    },
     rejection_diagnostics: report.rejection_diagnostics,
     trades: report.trades.map((t) => ({
       symbol: t.symbol, fold: t.fold, direction: t.direction, setup: t.setup,
@@ -54,6 +72,7 @@ function compact(report) {
       signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, tp1: t.tp1, take_profit: t.take_profit, first_target_r: t.first_target_r,
       net_rr: t.net_rr, similarity: t.similarity, dominance: t.dominance, score: t.score,
       result_r: t.result_r, status: t.status, bars_held: t.bars_held,
+      counterfactual_reverse: t.counterfactual_reverse,
       entry_drift_atr: t.entry_drift_atr, quality_features: t.quality_features,
     })),
     folds: report.folds.map((fold) => ({
@@ -245,9 +264,20 @@ for (const symbol of SYMBOLS) {
 
 for (const mode of ["legacy_best_match", "robust_quantile"]) {
   report.combined ||= {};
+  const reverseTrades = all[mode].filter((t) => t.counterfactual_reverse).map((t) => ({
+    ...t, direction: t.counterfactual_reverse.direction,
+    result_r: t.counterfactual_reverse.result_r, status: t.counterfactual_reverse.status,
+    bars_held: t.counterfactual_reverse.bars_held,
+  }));
   report.combined[mode] = {
     metrics: metrics(all[mode], 10000, 1),
     outcomes: statusCounts(all[mode]),
+    counterfactual_reverse: {
+      metrics: metrics(reverseTrades, 10000, 1),
+      outcomes: statusCounts(reverseTrades),
+      paired_trades: reverseTrades.length,
+      note: "Counterfactual replay of only original accepted entries; not an independently generated reverse strategy.",
+    },
     trades_by_symbol: Object.fromEntries((SYMBOL_OVERRIDE ? SYMBOLS : acceptedSymbols).map((symbol) => [
       symbol, (report.by_symbol[symbol]?.[mode]?.outcomes?.trades ?? 0),
     ])),
