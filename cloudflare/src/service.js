@@ -159,7 +159,7 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
       await log(db, "WARN", "track", `${a.id}: gap in candles after ${cursor}; outcome postponed`);
       continue;
     }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, future.length, {
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time, future, future.length, {
       fee: s.taker_fee, slipBps: s.slippage_bps, funding, disableExpiry: true, state: saved,
     });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
@@ -456,7 +456,7 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   for (const c of bars) { const fav = dir > 0 ? c.high : c.low, adv = dir > 0 ? c.low : c.high; mfe = Math.max(mfe, rOf(fav)); mae = Math.min(mae, rOf(adv)); }
   // provisional outcome (same exit model as tracking/backtest) on candles incl. the forming one
   let prov = null;
-  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, bars.length, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false, disableExpiry: true }); } catch { prov = null; } }
+  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time, bars, bars.length, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false, disableExpiry: true }); } catch { prov = null; } }
   const tp1Done = a.status === "TP1_OPEN" || (prov && /TP1/.test(prov.status));
   const stopNow = tp1Done ? a.entry : a.stop_loss;
   // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
