@@ -60,15 +60,17 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   return chosen.slice(0, limit);
 }
 
-async function effectiveScanSettings(db, kc, settings) {
+export async function effectiveScanSettings(db, kc, settings) {
   try {
     const contracts = await kc.activeContracts();
     const symbols = selectUniverse(contracts, settings.symbols, 50);
     if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
     if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
+    await kvSet(db, "universe:active", { symbols, updated_at: Date.now(), source: "kucoin-active-contracts" });
     return { ...settings, symbols };
   } catch (e) {
     await log(db, "WARN", "universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
+    await kvSet(db, "universe:active", { symbols: settings.symbols, updated_at: Date.now(), source: "configured-fallback", error: String(e.message || e).slice(0, 240) });
     return settings;
   }
 }
@@ -407,7 +409,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
         const job = await import("./pattern_backtest_job.js");
         const status = await job.patternBacktestStatus(db);
         if (status.active) {
-          out.pattern_backtest = await job.processPatternBacktest(db, kc, now);
+          out.pattern_backtest = await job.processPatternBacktest(db, kc, now, scanSettings.symbols);
           if (out.pattern_backtest.completed) await notify("pattern_backtest", { text: job.formatPatternBacktest(out.pattern_backtest.job) });
         }
       } catch (e) { await log(db, "WARN", "pattern-backtest", e.message); }
