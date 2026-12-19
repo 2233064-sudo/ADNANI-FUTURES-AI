@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
@@ -111,6 +112,12 @@ test("target projection percentile is bounded and defaults to a conservative low
   assert.throws(() => validateLinePatternConfig({ targetProjectionMode: "optimistic" }), /targetProjectionMode/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.01 }), /percentage/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.99 }), /percentage/);
+});
+
+test("all setup target fallbacks use the current robust projection helper", () => {
+  const source = readFileSync(new URL("../src/line_pattern_strategy.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\\bprojectedTarget\\s*\\(/);
+  assert.match(source, /projectedTargetFromMatches\\(patterns\\.matches/);
 });
 
 test("strategy ignores forming candles and requires configured closed history", () => {
