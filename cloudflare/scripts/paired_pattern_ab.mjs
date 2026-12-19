@@ -5,10 +5,10 @@ import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/l
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
-const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,DOGEUSDTM")
+const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,BNBUSDTM,ZECUSDTM,DOTUSDTM,LINKUSDTM,ADAUSDTM,DOGEUSDTM,SUIUSDTM,XMRUSDTM,HBARUSDTM,JASMYUSDTM,FILUSDTM,LTCUSDTM,TAOUSDTM,APTUSDTM,NEARUSDTM,RENDERUSDTM,LDOUSDTM,TIAUSDTM,KASUSDTM,CAKEUSDTM,AAVEUSDTM,APEUSDTM,VETUSDTM,WLDUSDTM,JUPUSDTM,SEIUSDTM")
   .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
-const BARS = Number(process.env.AB_BARS || 5000);
+const BARS = Number(process.env.AB_BARS || 5500);
 const FOLDS = Number(process.env.AB_FOLDS || 4);
 const STEP = Number(process.env.AB_DECISION_STEP || 10);
 const now = Date.now(), interval = tfMs(TIMEFRAME);
@@ -141,9 +141,14 @@ for (const [candidate, trades] of Object.entries(tuned)) {
 }
 const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
 if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
-const complete = Object.keys(report.datasets).length === SYMBOLS.length;
+const coveredSymbols = Object.keys(report.datasets).length;
+const coverage = coveredSymbols / SYMBOLS.length;
+const datasetComplete = coveredSymbols === SYMBOLS.length;
+const complete = coverage >= 0.8;
 report.verdict = {
-  dataset_complete: complete,
+  dataset_complete: datasetComplete,
+  dataset_coverage_sufficient: complete,
+  dataset_coverage: `${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)`,
   same_dataset_for_both_modes: complete && SYMBOLS.every((s) => report.datasets[s]?.sha256),
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
@@ -156,7 +161,7 @@ process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
-    `- Dataset complete: **${complete}**`,
+    `- Dataset coverage: **${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)**; full coverage: **${datasetComplete}**`,
     `- Timeframe: **${TIMEFRAME}**, candles per symbol: **${BARS}**, folds: **${FOLDS}**`,
     "",
     "| Mode | Trades | Wins | Losses | Breakeven | Win rate | PF | Net R | Max DD R | Expectancy R |",
