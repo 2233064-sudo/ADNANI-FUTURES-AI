@@ -2,7 +2,7 @@ name: deploy-research-experiment
 on:
   push:
     branches: [research/robust-pattern-target-validation]
-    paths: ["cloudflare/**"]
+    paths: ["cloudflare/**", ".github/workflows/deploy-research-experiment.yml"]
 permissions:
   contents: read
 jobs:
