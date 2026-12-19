@@ -59,6 +59,11 @@ const TUNING_CANDIDATES = {
   quality_strict: { qualityFilterMode: "strict" },
   drift_guard: { entryDriftGuardEnabled: true },
   quality_balanced_drift: { qualityFilterMode: "balanced", entryDriftGuardEnabled: true },
+  target_cap_3r: { maxTargetRR: 3.0 },
+  target_cap_3_5r: { maxTargetRR: 3.5 },
+  target_cap_4r: { maxTargetRR: 4.0 },
+  target_cap_4_5r: { maxTargetRR: 4.5 },
+  target_cap_5r: { maxTargetRR: 5.0 },
 };
 const QUALITY_FILTERS = {
   trend_momentum: {
