@@ -23,6 +23,7 @@ test("live tracker resumes from persisted state and closes only at TP2 after TP1
       let args = [];
       return {
         sql,
+        get args() { return args; },
         bind(...values) { args = values; return this; },
         async all() {
           if (sql.includes("FROM af_signals") && sql.includes("status IN")) return { results: [signal] };
