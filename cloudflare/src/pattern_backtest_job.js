@@ -283,6 +283,7 @@ export function formatPatternBacktest(job) {
     "🧪 <b>بک‌تست Walk-forward استراتژی الگو</b>",
     `وضعیت: ${job.completed ? "✅ تکمیل" : job.active ? "⏳ در حال اجرا" : "⚪ شروع نشده"}`,
     `پیشرفت ارزها: ${job.index || 0}/${(job.symbols || []).length}`,
+    job.downloadProgress ? `دریافت داده: ${job.downloadProgress.symbol} | ${job.downloadProgress.candles}/${job.downloadProgress.required} کندل | ${job.downloadProgress.pages} صفحه دریافت‌شده` : "",
     job.current_symbol ? `ارز در حال پردازش: ${job.current_symbol} | تصمیم‌ها: ${job.progressState?.decisionsProcessed || 0}/${job.progressState?.totalDecisions || 0} | فولدهای تکمیل‌شده: ${job.progressState?.foldIndex || 0}/${job.folds || 0}` : "",
     `نوع اجرا: ${job.timeframe === "5m" ? "مقایسه مستقل ۵ دقیقه‌ای، بدون تغییر اسکن زنده" : "بک‌تست تایم‌فریم فعال"}\nتایم‌فریم: ${job.timeframe || "-"} | کندل: ${job.bars || "-"} | فولد: ${job.folds || "-"}`,
   ].filter(Boolean);
