@@ -84,6 +84,7 @@ function compact(report) {
 }
 
 const TUNING_CANDIDATES = {
+  reverse_historical: { directionMode: "reverse_historical" },
   balanced: { minSimilarity: 0.60, dominancePct: 0.55, minMatches: 8, minNetRR: 2.0, minScore: 60 },
   relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
   exploratory: { minSimilarity: 0.50, dominancePct: 0.45, minMatches: 5, minNetRR: 1.25, minScore: 50 },
@@ -149,7 +150,7 @@ const report = {
     decision_step_bars: STEP, warmup_bars: baseConfig.historyBars,
     window_start_ts: start, window_end_ts_inclusive: end, window_end_exclusive: end + interval,
     baseline_mode: "legacy_best_match", candidate_mode: "robust_quantile",
-    candidate_dimensions: ["targetProjectionMode", "targetProjectionPercentile", "maxTargetRR", "entry filters", "higher-timeframe gate", "staged target"],
+    candidate_dimensions: ["directionMode", "targetProjectionMode", "targetProjectionPercentile", "maxTargetRR", "entry filters", "higher-timeframe gate", "staged target"],
     fees_per_side: baseConfig.takerFee, slippage_bps_per_side: baseConfig.slippageBps,
     funding: "historical KuCoin funding rows; same rows supplied to both runs",
     no_lookahead: true, orders_sent: false,
