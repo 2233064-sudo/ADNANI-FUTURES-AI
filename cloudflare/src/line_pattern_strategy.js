@@ -378,7 +378,7 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     } else {
       sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
       const opposing = rising?.valueAt(n - 1);
-      tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     }
     touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
   } else {
@@ -396,10 +396,10 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     if (!reference) return reject("break_retest_confirmation_missing");
     if (direction === "LONG") {
       sl = Math.min(prev.low, last.low) - c.stopBufferAtr * a;
-      tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     } else {
       sl = Math.max(prev.high, last.high) + c.stopBufferAtr * a;
-      tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = support?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     }
     touches = Number(reference.touches || 2);
   }
