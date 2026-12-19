@@ -4,7 +4,7 @@ import { coerce, REGISTRY } from "./filters.js";
 import { TIMEFRAMES } from "./kucoin.js";
 
 export const GLOBAL_SCHEMA = {
-  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
+  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM", "AVAXUSDTM", "LTCUSDTM", "BCHUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
   timeframes: { type: "list", default: ["1h", "4h"], help: "Scan timeframes", group: "scanner" },
   paused: { type: "bool", default: false, help: "Pause market scanning", group: "scanner" },
   history_bars: { type: "int", default: 400, min: 150, max: 600, help: "Closed candles loaded per evaluation", group: "scanner" },
