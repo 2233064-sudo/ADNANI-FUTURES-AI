@@ -49,19 +49,24 @@ export function activeUniverseSymbols(fallback, universe) {
     : [];
   return active.length ? active : fallback;
 }
-export async function marketSymbols(env) {
-  const snap = (await store.snapshot(env.DB)).settings;
+export async function marketSymbols(env, fallback = null) {
+  const symbols = fallback || (await store.snapshot(env.DB)).settings.symbols;
   const universe = await store.kvGet(env.DB, "universe:active", null);
-  return activeUniverseSymbols(snap.symbols, universe);
+  return activeUniverseSymbols(symbols, universe);
 }
 
 export async function marketView(env, opts = {}) {
   const symbols = await marketSymbols(env);
+  const mode = await patternMode(env.DB);
+  const strategy = mode.active ? await patternConfig(env.DB) : null;
   const cs = await contracts(env, symbols, opts);
   const rows = symbols.map((s) => [s, C(cs.m[s])]).filter(([, c]) => c && Number.isFinite(c.last));
   rows.sort((a, b) => b[1].turnover - a[1].turnover);
   const shown = rows.slice(0, 12);
-  const L = ["🌐 <b>نمای بازار زنده</b> | Market overview", `<i>KuCoin USDT-M · ${esc(tsTehran(cs.t))} تهران · یونیورس فعال ${faNum(symbols.length)} ارز</i>`, "━━━━━━━━━━━━━━"];
+  const modeLabel = strategy
+    ? `استراتژی خطوط + کپی الگو · زنده ${strategy.timeframe.toUpperCase()} · بک‌تست ${strategy.backtestTimeframe.toUpperCase()}`
+    : `فیلترهای چندتایم‌فریمی · ${(await store.snapshot(env.DB)).settings.timeframes.join("/")}`;
+  const L = ["🌐 <b>نمای بازار زنده</b> | Market overview", `<i>KuCoin USDT-M · ${esc(tsTehran(cs.t))} تهران · یونیورس فعال ${faNum(symbols.length)} ارز</i>`, `🧠 ${esc(modeLabel)}`, "━━━━━━━━━━━━━━"];
   for (const [s, c] of shown) {
     const ch = c.chg * 100, dot = ch >= 0.05 ? "🟢" : ch <= -0.05 ? "🔴" : "⚪";
     const oiUsd = c.oi * c.mult * c.mark;
@@ -89,7 +94,7 @@ export function coinPicker(symbols, prefix) {
 const bar = (score) => { const n = Math.max(0, Math.min(10, Math.round(score / 10))); return "▰".repeat(n) + "▱".repeat(10 - n); };
 export async function coinView(env, symInput) {
   const db = env.DB, snap = (await store.snapshot(db)).settings;
-  const symbols = await marketSymbols(env);
+  const symbols = await marketSymbols(env, snap.symbols);
   const sym = parseSymbolInput(symInput);
   if (!symbols.includes(sym)) return { html: `این ارز در یونیورس فعال ربات نیست: <b>${SYM(sym)}</b>\nنمادهای فعال: ${esc(symbols.slice(0, 50).map(coinName).join("، "))}` };
   const L = [`🔬 <b>تحلیل ${SYM(sym)}</b> | Coin analysis`, "━━━━━━━━━━━━━━"];
