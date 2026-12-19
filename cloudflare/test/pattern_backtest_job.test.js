@@ -11,8 +11,8 @@ test("backtest data download is deferred without consuming attempts when request
   try {
     await startPatternBacktest(db, ["XBTUSDTM"], "test-admin");
     const result = await processPatternBacktest(db, {
-      calls: 11,
-      async klines() { downloads++; throw new Error("must not download in this invocation"); },
+      calls: 31,
+      async klinesChunk() { downloads++; throw new Error("must not download in this invocation"); },
     }, Date.now());
 
     assert.equal(result.deferred, true);
@@ -26,6 +26,54 @@ test("backtest data download is deferred without consuming attempts when request
     assert.equal(saved.index, 0);
     assert.deepEqual(saved.attempts || {}, {});
     assert.deepEqual(saved.errors || {}, {});
+  } finally {
+    db.raw.close();
+  }
+});
+
+
+test("pattern backtest persists candle pages and resumes from the saved cursor", { skip: !sqliteAvailable }, async () => {
+  const db = makeD1();
+  const { kvGet } = await import("../src/store.js");
+  try {
+    await startPatternBacktest(db, ["XBTUSDTM"], "test-admin");
+    const makeClient = () => ({
+      calls: 20,
+      async klinesChunk(symbol, timeframe, startMs, endMs, { maxPages }) {
+        const step = timeframe === "5m" ? 300000 : 60000;
+        const count = Math.min(maxPages * 200, Math.floor((endMs - startMs) / step) + 1);
+        const candles = Array.from({ length: count }, (_, i) => {
+          const ts = startMs + i * step;
+          const base = 100 + Math.sin(i / 17) * 2 + i * 0.0001;
+          return { ts, open: base, high: base + 0.2, low: base - 0.2, close: base + Math.sin(i / 5) * 0.05, volume: 100, turnover: 10000 };
+        });
+        const nextStart = startMs + count * step;
+        return { candles, nextStart, pages: Math.ceil(count / 200), done: nextStart > endMs };
+      },
+      async fundingHistory() { this.calls++; return []; },
+    });
+
+    const first = await processPatternBacktest(db, makeClient(), Date.now());
+    assert.equal(first.downloading, "XBTUSDTM");
+    assert.equal(first.candles, 2000);
+    const firstPartial = await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null);
+    assert.equal(firstPartial.candles.length, 2000);
+    const firstCursor = firstPartial.nextStart;
+
+    const second = await processPatternBacktest(db, makeClient(), Date.now() + 60000);
+    assert.equal(second.downloading, "XBTUSDTM");
+    assert.equal(second.candles, 4000);
+    const secondPartial = await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null);
+    assert.ok(secondPartial.nextStart > firstCursor);
+    assert.equal(secondPartial.candles.length, 4000);
+
+    const third = await processPatternBacktest(db, makeClient(), Date.now() + 120000);
+    assert.equal(third.processing, "XBTUSDTM");
+    assert.equal(third.index, 0);
+    const dataset = await kvGet(db, "pattern:backtest:data:1m:XBTUSDTM", null);
+    assert.equal(dataset.candles.length, 5000);
+    assert.deepEqual(dataset.funding, []);
+    assert.equal(await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null), null);
   } finally {
     db.raw.close();
   }
