@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { entryQualityFeatures, entryQualityRejections } from "../src/line_pattern_backtest.js";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
+  projectedTargetFromMatches,
 } from "../src/line_pattern_strategy.js";
 
 function candles(n = 3000) {
@@ -81,6 +84,46 @@ test("optimized rolling correlation matches the reference z-score/Pearson calcul
   const candidate = zscore(cs.slice(m.start, m.start + c.patternBars).map((x) => x.close));
   assert.ok(Math.abs(m.similarity - pearson(query, candidate)) < 1e-9);
   assert.equal(m.path.length, c.projectionBars + 1);
+});
+
+
+test("robust target projection uses a conservative quantile across all dominant matches", () => {
+  const matches = [
+    { direction: "LONG", similarity: 0.80, path: [1, 1.02, 1.05] },
+    { direction: "LONG", similarity: 0.85, path: [1, 1.03, 1.10] },
+    { direction: "LONG", similarity: 0.99, path: [1, 1.04, 1.50] }, // isolated extreme must not set the target
+    { direction: "SHORT", path: [1, 0.90, 0.80] },
+    { direction: "SHORT", path: [1, 0.88, 0.84] },
+  ];
+  const target = projectedTargetFromMatches(matches, 100, "LONG", 0.35);
+  assert.ok(target > 105 && target < 110);
+  assert.ok(target < 150);
+  const short = projectedTargetFromMatches(matches, 100, "SHORT", 0.35);
+  assert.ok(short > 80 && short < 90);
+  const legacy = projectedTargetFromMatches(matches, 100, "LONG", 0.35, "legacy_best_match");
+  assert.equal(legacy, 150);
+  assert.equal(projectedTargetFromMatches([], 100, "LONG", 0.35), null);
+  assert.equal(projectedTargetFromMatches(matches, 100, "LONG", 0.01), null);
+});
+
+test("target projection percentile is bounded and defaults to a conservative lower quantile", () => {
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.targetProjectionPercentile, 0.35);
+  assert.equal(validateLinePatternConfig({ targetProjectionPercentile: 0.5 }).targetProjectionPercentile, 0.5);
+  assert.equal(validateLinePatternConfig({ targetProjectionMode: "legacy_best_match" }).targetProjectionMode, "legacy_best_match");
+  assert.throws(() => validateLinePatternConfig({ targetProjectionMode: "optimistic" }), /targetProjectionMode/);
+  assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.01 }), /percentage/);
+  assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.99 }), /percentage/);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.maxTargetRR, null);
+  assert.equal(validateLinePatternConfig({ maxTargetRR: 3 }).maxTargetRR, 3);
+  assert.equal(validateLinePatternConfig({ maxTargetRR: 4.5 }).maxTargetRR, 4.5);
+  assert.throws(() => validateLinePatternConfig({ maxTargetRR: 2 }), /maxTargetRR/);
+  assert.throws(() => validateLinePatternConfig({ maxTargetRR: 21 }), /maxTargetRR/);
+});
+
+test("all setup target fallbacks use the current robust projection helper", () => {
+  const source = readFileSync(new URL("../src/line_pattern_strategy.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /\bprojectedTarget\s*\(/);
+  assert.match(source, /projectedTargetFromMatches\(patterns\.matches/);
 });
 
 test("strategy ignores forming candles and requires configured closed history", () => {
@@ -176,4 +219,23 @@ test("configuration caps prevent Worker CPU and exchange-request exhaustion", ()
   assert.throws(() => validateLinePatternConfig({ lineLookback: 1001 }), /lineLookback cannot exceed 1000/);
   assert.throws(() => validateLinePatternConfig({ minTouches: 1 }), /minTouches must be between 2 and 20/);
   assert.throws(() => validateLinePatternConfig({ stopBufferAtr: 5.1 }), /ATR multipliers cannot exceed 5/);
+});
+
+test("entry quality features are computed from closed history and filter rejects weak contexts", () => {
+  const cs = candles(3000);
+  const features = entryQualityFeatures(cs, "LONG");
+  assert.ok(features);
+  assert.ok(Number.isFinite(features.bodyFraction));
+  assert.ok(Number.isFinite(features.directionalCloseLocation));
+  assert.ok(Number.isFinite(features.extensionAtr));
+  assert.ok(Number.isFinite(features.momentum3Atr));
+  assert.ok(features.volumeRatio > 0);
+  const rejected = entryQualityRejections(features, {
+    requireTrendAlignment: true, minBodyFraction: 1.01,
+    minDirectionalCloseLocation: 1.01, maxExtensionAtr: 0.001,
+    minVolumeRatio: 100, minMomentumAtr: 100,
+  });
+  assert.ok(rejected.length >= 4);
+  assert.deepEqual(entryQualityRejections(features, null), []);
+  assert.deepEqual(entryQualityRejections(null, { requireTrendAlignment: true }), ["quality_features_unavailable"]);
 });

@@ -6,8 +6,11 @@ main = "dist/index.js"
 compatibility_date = "2026-12-12"
 workers_dev = true
 
+
+# Research staging must not run the general scheduled production handler.
+# Paired A/B jobs are started explicitly through the research API only.
 [triggers]
-crons = ["*/1 * * * *"]
+crons = []
 
 [vars]
 ADMIN_TELEGRAM_IDS = "1729032800"

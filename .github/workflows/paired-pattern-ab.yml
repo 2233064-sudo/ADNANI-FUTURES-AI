@@ -1,0 +1,40 @@
+name: paired-pattern-ab
+on:
+  push:
+    branches: [research/robust-pattern-target-validation]
+    paths:
+      - "cloudflare/scripts/paired_pattern_ab.mjs"
+      - "cloudflare/src/line_pattern_strategy.js"
+      - "cloudflare/src/line_pattern_backtest.js"
+      - "cloudflare/src/sim.js"
+      - "cloudflare/src/metrics.js"
+      - ".github/workflows/paired-pattern-ab.yml"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: paired-pattern-ab
+  cancel-in-progress: true
+jobs:
+  paired-ab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run paired out-of-sample A/B on identical KuCoin data
+        env:
+          AB_END_MS: "1797681600000"
+        run: node scripts/paired_pattern_ab.mjs
+      - name: Upload full per-symbol and per-fold report
+        uses: actions/upload-artifact@v4
+        with:
+          name: adnani-paired-pattern-ab
+          path: cloudflare/artifacts/paired-pattern-ab.json
+          if-no-files-found: error
+          retention-days: 30
