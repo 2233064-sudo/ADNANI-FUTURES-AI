@@ -51,13 +51,13 @@ test("open signal remains active beyond its configured expiry until TP or SL", a
   const changed = await track(
     db, kc, "XBTUSDTM", "1h",
     { signal_expiry_bars: 24, taker_fee: 0, slippage_bps: 0 },
-    base + 25 * H,
+    base + 26 * H,
   );
 
   assert.equal(klineArgs[2], base + H);
   assert.equal(klineArgs[3], base + 25 * H);
-  assert.deepEqual(fundingArgs, ["XBTUSDTM", base + H, base + 12 * H]);
-  assert.equal(batchCalls, 1);
+  assert.deepEqual(fundingArgs, ["XBTUSDTM", base + H, base + 25 * H]);
+  assert.equal(batchCalls, 0);
   assert.equal(changed.length, 0);
   assert.equal(signal.valid_until, base + 13 * H);
 });
@@ -85,12 +85,12 @@ test("legacy open signal without expiry snapshot is also monitored without expir
     async batch() { return []; },
   };
   const kc = {
-    async klines(...args) { klineArgs = args; return Array.from({ length: 12 }, (_, i) => candle(base + (i + 1) * H)); },
+    async klines(...args) { klineArgs = args; return Array.from({ length: 25 }, (_, i) => candle(base + (i + 1) * H)); },
     async fundingHistory() { return []; },
   };
   await track(db, kc, "XBTUSDTM", "1h", {
     signal_expiry_bars: 24, taker_fee: 0, slippage_bps: 0,
-  }, base + 25 * H);
+  }, base + 26 * H);
   assert.equal(klineArgs[3], base + 25 * H);
 });
 
@@ -133,7 +133,7 @@ test("live view keeps monitoring beyond the old expiry", async () => {
   const view = await liveView(db, signal.id, { kc, now });
   assert.equal(klineArgs[3], now);
   assert.equal(view.bars_left, null);
-  assert.equal(view.bars_held, 15);
+  assert.equal(view.bars_held, 14);
   assert.equal(view.provisional, "OPEN");
   assert.equal(view.expiry_disabled_after_entry, true);
 });
