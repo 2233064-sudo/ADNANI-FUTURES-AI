@@ -78,7 +78,7 @@ test("legacy open signal without expiry snapshot is also monitored without expir
           if (sql.includes("FROM af_signals") && sql.includes("status IN")) return { results: [signal] };
           return { results: [] };
         },
-        async first() { return signal; },
+        async first() { if (sql.includes("SELECT value FROM af_kv")) return null; return signal; },
         async run() { return { meta: { changes: 1 } }; },
       };
     },
