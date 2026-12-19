@@ -33,7 +33,11 @@ function manualScan(env, chat, ctx) {
         if (r.error) { lines.push(`⚠️ ${r.symbol} ${r.timeframe}: خطای داده`); continue; }
         if (r.pattern) {
           const p = r.pattern;
-          lines.push(`🎯 ${p.active ? "استراتژی الگو فعال" : "غیرفعال"} | اسکن ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "سیگنال " + p.issued : "بدون سیگنال واجد شرایط"}`);
+          if (p.pending || p.locked) {
+            lines.push("⏳ استراتژی الگو فعال است؛ اجرای زمان‌بندی‌شده هم‌اکنون مشغول اسکن است. این درخواست به اسکنر 1H/4H تغییر مسیر نداد.");
+          } else {
+            lines.push(`🎯 ${p.active ? "استراتژی الگو فعال" : "غیرفعال"} | اسکن ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "سیگنال " + p.issued : "بدون سیگنال واجد شرایط"}`);
+          }
           continue;
         }
         lines.push(`${r.signal ? DECISION_FA[r.signal.direction] + " ✅ " + r.signal.id : "⚪ NO TRADE"} | ${r.symbol} ${r.timeframe} | score ${fixed(r.decision?.setup_score || 0, 1)}`);
