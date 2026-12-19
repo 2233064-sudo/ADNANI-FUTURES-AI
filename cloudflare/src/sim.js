@@ -1,5 +1,5 @@
 import { round } from "./pyfmt.js";
-// Port of adnani/backtest/sim.py - identical exit model for backtest and forward tracking.
+// Port of adnani/backtest/sim.py. Backtests retain bounded expiry; live tracking opts into resumable no-expiry mode.
 const r4 = (x) => round(x, 4);
 export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, { fee = 0.0006, slipBps = 0, funding = [], finalize = true, disableExpiry = false, state = null } = {}) {
   const sg = dir === "LONG" ? 1 : -1, slip = slipBps / 10000;
