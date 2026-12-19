@@ -1,7 +1,8 @@
 // Research-only universe snapshot: top active USDT-M contracts by 24h turnover.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { KuCoin, tfMs, findGaps, selectTopUsdtmContracts } from "../src/kucoin.js";
+import { KuCoin, tfMs, findGaps, assertCandleCoverage, selectTopUsdtmContracts } from "../src/kucoin.js";
+import { selectPromotionCandidate } from "../src/research_gates.js";
 import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/line_pattern_strategy.js";
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
@@ -138,12 +139,21 @@ for (const symbol of SYMBOLS) {
     if (!funding.length) throw new Error("funding history is empty; refusing to treat missing funding as zero");
     const regimeGaps = findGaps(regimeCandles, "4h");
     if (regimeGaps.length) throw new Error("4h regime candle gaps detected: " + regimeGaps.length);
-    if (regimeCandles.length < 60) throw new Error("insufficient 4h regime history: " + regimeCandles.length + "/60");
+    const fourHours = tfMs("4h");
+    const expectedRegimeStart = Math.floor(start / fourHours) * fourHours;
+    // At the final 1h decision timestamp, only a 4h candle whose close is <= end is usable.
+    const expectedRegimeEnd = Math.floor(end / fourHours) * fourHours - fourHours;
+    const regimeCoverage = assertCandleCoverage(
+      regimeCandles, "4h", expectedRegimeStart, expectedRegimeEnd,
+    );
+    if (regimeCoverage.candles < 60) throw new Error("insufficient 4h regime history: " + regimeCoverage.candles + "/60");
     const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding, regimeCandles })).digest("hex");
     report.datasets[symbol] = {
       candles: candles.length, funding_rows: funding.length, first_ts: candles[0].ts,
       last_ts: candles.at(-1).ts, sha256, gaps: gaps.length,
-      regime_4h_candles: regimeCandles.length, regime_4h_gaps: regimeGaps.length,
+      regime_4h_candles: regimeCandles.length, regime_4h_expected_candles: regimeCoverage.candles,
+      regime_4h_first_expected_ts: regimeCoverage.first_ts, regime_4h_last_expected_ts: regimeCoverage.last_ts,
+      regime_4h_gaps: regimeGaps.length,
     };
 
     for (const mode of ["legacy_best_match", "robust_quantile"]) {
@@ -298,7 +308,7 @@ const coveredSymbols = Object.keys(report.datasets).length;
 const universeSelectionComplete = SYMBOL_OVERRIDE ? true : selectedContracts.length === UNIVERSE_LIMIT;
 const coverage = coveredSymbols / SYMBOLS.length;
 const datasetComplete = coveredSymbols === SYMBOLS.length;
-const complete = datasetComplete;
+const complete = datasetComplete && universeSelectionComplete && Object.keys(report.errors).length === 0;
 report.verdict = {
   dataset_complete: datasetComplete,
   requested_universe_size: SYMBOLS.length,
@@ -309,9 +319,9 @@ report.verdict = {
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
     report.combined.robust_quantile.metrics.total_trades >= MIN_SAMPLE_TRADES,
-  promotion_candidate:
-    Object.entries(report.quality_filter_tests).find(([, v]) => v.promotion_eligible)?.[0] ||
-    Object.entries(report.tuning.candidates).find(([, v]) => v.promotion_eligible)?.[0] || null,
+  promotion_candidate: selectPromotionCandidate(
+    report.quality_filter_tests, report.tuning.candidates, complete,
+  ),
   note: "Promotion requires full identical dataset coverage, 30+ training trades, at least 10 trades and positive PF/net R in every training fold, plus at least 15 positive untouched holdout trades. No automatic promotion.",
 };
 mkdirSync("artifacts", { recursive: true });

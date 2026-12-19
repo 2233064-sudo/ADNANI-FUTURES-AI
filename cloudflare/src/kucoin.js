@@ -174,6 +174,33 @@ export class KuCoin {
   }
 }
 
+/**
+ * Assert that every expected candle timestamp exists in an inclusive, aligned range.
+ * Extra candles outside the requested range are ignored; missing, duplicate, or unordered
+ * timestamps inside the range fail closed.
+ */
+export function assertCandleCoverage(candles, timeframe, expectedStart, expectedEnd) {
+  const step = tfMs(timeframe);
+  if (!Array.isArray(candles) || !Number.isSafeInteger(expectedStart) ||
+      !Number.isSafeInteger(expectedEnd) || expectedStart % step !== 0 ||
+      expectedEnd % step !== 0 || expectedEnd < expectedStart) {
+    throw new ExchangeError("invalid expected candle coverage range");
+  }
+  const expectedCount = Math.floor((expectedEnd - expectedStart) / step) + 1;
+  const relevant = candles.filter((c) => Number.isSafeInteger(c?.ts) &&
+    c.ts >= expectedStart && c.ts <= expectedEnd);
+  if (relevant.length !== expectedCount) {
+    throw new ExchangeError(`incomplete ${timeframe} candle coverage: ${relevant.length}/${expectedCount}`);
+  }
+  for (let i = 0; i < expectedCount; i++) {
+    const expectedTs = expectedStart + i * step;
+    if (relevant[i].ts !== expectedTs) {
+      throw new ExchangeError(`missing, duplicate, or unordered ${timeframe} candle at ${expectedTs}`);
+    }
+  }
+  return { candles: expectedCount, first_ts: expectedStart, last_ts: expectedEnd };
+}
+
 /** Gaps between consecutive candles (missing bars) - reported, never filled with fake data. */
 export function findGaps(cs, tf) {
   const step = tfMs(tf), gaps = [];
