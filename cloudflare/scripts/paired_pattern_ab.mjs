@@ -230,9 +230,12 @@ for (const [candidate, trades] of Object.entries(qualityFiltered)) {
     const rows = training.filter((t) => t.fold === index + 1);
     return { fold: index + 1, outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1) };
   });
-  const trainingFoldsConsistent = trainingFolds.every((f) =>
-    f.metrics.total_trades >= 10 && f.metrics.profit_factor !== null &&
-    f.metrics.profit_factor > 1 && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0);
+  const trainingFoldsConsistent = trainingFolds.every((f) => {
+    const pfPass = f.metrics.profit_factor === null
+      ? f.metrics.losing_trades === 0 && f.metrics.winning_trades > 0
+      : f.metrics.profit_factor > 1;
+    return f.metrics.total_trades >= 10 && pfPass && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0;
+  });
   const trainPass = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
   const holdoutPass = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
   report.quality_filter_tests[candidate] = {
@@ -255,9 +258,12 @@ for (const [candidate, trades] of Object.entries(tuned)) {
     const rows = training.filter((t) => t.fold === index + 1);
     return { fold: index + 1, outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1) };
   });
-  const trainingFoldsConsistent = trainingFolds.every((f) =>
-    f.metrics.total_trades >= 10 && f.metrics.profit_factor !== null &&
-    f.metrics.profit_factor > 1 && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0);
+  const trainingFoldsConsistent = trainingFolds.every((f) => {
+    const pfPass = f.metrics.profit_factor === null
+      ? f.metrics.losing_trades === 0 && f.metrics.winning_trades > 0
+      : f.metrics.profit_factor > 1;
+    return f.metrics.total_trades >= 10 && pfPass && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0;
+  });
   const eligible = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
   const holdoutConfirms = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
   report.tuning.candidates[candidate] = {
@@ -308,7 +314,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   lines.push("", "## Parameter sensitivity: folds 1-3 train, fold 4 untouched holdout");
   for (const [candidate, value] of Object.entries(report.tuning.candidates)) {
     const m = value.training.metrics, h = value.untouched_holdout_fold_4.metrics;
-    lines.push(`- ${candidate}: train ${m.total_trades} trades, PF ${m.profit_factor ?? "n/a"}, Net ${m.net_r}R; holdout ${h.total_trades} trades, PF ${h.profit_factor ?? "n/a"}, Net ${h.net_r}R; eligible=${value.eligible_on_training_only}`);
+    lines.push(`- ${candidate}: train ${m.total_trades} trades, PF ${m.profit_factor ?? "n/a"}, Net ${m.net_r}R; fold-consistent=${value.training_folds_consistent}; holdout ${h.total_trades} trades, PF ${h.profit_factor ?? "n/a"}, Net ${h.net_r}R; promotion=${value.promotion_eligible}`);
   }
   lines.push(`- Selected on training only: **${report.tuning.selected_candidate || "none"}**`);
   lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
