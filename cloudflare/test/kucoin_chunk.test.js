@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KuCoin, KLINE_PAGE, tfMs, assertCandleCoverage, selectTopUsdtmContracts } from "../src/kucoin.js";
+import { KuCoin, KLINE_PAGE, tfMs, assertCandleCoverage, assertFundingCoverage, selectTopUsdtmContracts } from "../src/kucoin.js";
 
 test("klinesChunk returns a resumable cursor after its page budget", async () => {
   const start = 1_700_000_000_000;
@@ -63,4 +63,76 @@ test("4h candle coverage requires every expected timestamp including both bounda
   assert.throws(() => assertCandleCoverage(candles.slice(0, 4), "4h", start, start + 4 * step), /incomplete 4h candle coverage/);
   assert.throws(() => assertCandleCoverage([candles[0], candles[1], candles[3], candles[4]], "4h", start, start + 4 * step), /incomplete 4h candle coverage/);
   assert.throws(() => assertCandleCoverage(candles, "4h", start + 1, start + 4 * step), /invalid expected candle coverage range/);
+});
+
+test("funding coverage validates every settlement on the documented cadence", () => {
+  const hour = 60 * 60 * 1000;
+  const transition = 1_700_000_000_000;
+  const contract = {
+    currentFundingRateGranularity: 8 * hour,
+    fundingRateGranularity: 8 * hour,
+    effectiveFundingRateCycleStartTime: transition,
+  };
+  const rows = [
+    [transition + 8 * hour, 0.0001],
+    [transition + 16 * hour, -0.0002],
+    [transition + 24 * hour, 0.0003],
+  ];
+  assert.equal(assertFundingCoverage(rows, contract, transition, transition + 24 * hour).expected_rows, 3);
+  assert.throws(
+    () => assertFundingCoverage([rows[0], rows[2]], contract, transition, transition + 24 * hour),
+    /missing funding settlement/,
+  );
+});
+
+test("funding coverage accepts a documented cadence transition without assuming 8h", () => {
+  const hour = 60 * 60 * 1000;
+  const transition = 1_700_000_000_000;
+  const contract = {
+    currentFundingRateGranularity: 8 * hour,
+    fundingRateGranularity: 4 * hour,
+    effectiveFundingRateCycleStartTime: transition + 16 * hour,
+  };
+  const rows = [
+    [transition + 8 * hour, 0.0001],
+    [transition + 16 * hour, 0.0002],
+    [transition + 20 * hour, 0.0003],
+    [transition + 24 * hour, 0.0004],
+    [transition + 28 * hour, 0.0005],
+  ];
+  const coverage = assertFundingCoverage(rows, contract, transition, transition + 28 * hour);
+  assert.equal(coverage.expected_rows, 5);
+  assert.equal(coverage.current_interval_ms, 8 * hour);
+  assert.equal(coverage.configured_interval_ms, 4 * hour);
+});
+
+test("funding coverage validates historical data before a future cadence transition", () => {
+  const hour = 60 * 60 * 1000;
+  const transition = 1_700_000_000_000;
+  const contract = {
+    currentFundingRateGranularity: 8 * hour,
+    fundingRateGranularity: 4 * hour,
+    effectiveFundingRateCycleStartTime: transition + 48 * hour,
+  };
+  const rows = [
+    [transition + 8 * hour, 0.0001],
+    [transition + 16 * hour, 0.0002],
+    [transition + 24 * hour, 0.0003],
+  ];
+  assert.equal(assertFundingCoverage(rows, contract, transition, transition + 24 * hour).expected_rows, 3);
+});
+
+test("funding coverage fails closed when cadence metadata is unavailable or rows are off schedule", () => {
+  const hour = 60 * 60 * 1000;
+  const transition = 1_700_000_000_000;
+  assert.throws(() => assertFundingCoverage([], {}, transition, transition + hour), /cadence metadata/);
+  const contract = {
+    currentFundingRateGranularity: 8 * hour,
+    fundingRateGranularity: 8 * hour,
+    effectiveFundingRateCycleStartTime: transition,
+  };
+  assert.throws(
+    () => assertFundingCoverage([[transition + 7 * hour, 0.0001]], contract, transition, transition + 8 * hour),
+    /unexpected funding settlement/,
+  );
 });

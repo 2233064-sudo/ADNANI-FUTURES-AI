@@ -59,6 +59,70 @@ export function normalizeFundingHistory(rows, startMs, endMs) {
   return [...out.entries()].sort((a, b) => a[0] - b[0]);
 }
 
+/**
+ * Validate public funding rows against the contract's documented cadence schedule.
+ * currentFundingRateGranularity applies through the effective cycle boundary;
+ * fundingRateGranularity applies after it. The boundary is the final old-cycle
+ * settlement and the anchor for the new cadence. No default interval is assumed.
+ */
+export function assertFundingCoverage(rows, contract, startMs, endMs) {
+  if (!Array.isArray(rows) || !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(endMs) || endMs < startMs) {
+    throw new ExchangeError("invalid expected funding coverage range");
+  }
+  const oldInterval = Number(contract?.currentFundingRateGranularity);
+  const newInterval = Number(contract?.fundingRateGranularity);
+  const transition = Number(contract?.effectiveFundingRateCycleStartTime);
+  if (!Number.isSafeInteger(oldInterval) || oldInterval <= 0 ||
+      !Number.isSafeInteger(newInterval) || newInterval <= 0 ||
+      !Number.isSafeInteger(transition) || transition <= 0) {
+    throw new ExchangeError("missing or invalid contract funding cadence metadata");
+  }
+
+  const expected = new Set();
+  // Old cadence ends at the effective boundary (inclusive). Start near the
+  // requested window so a future transition does not cause an unbounded loop.
+  let oldTs = transition;
+  if (oldTs > endMs) oldTs -= Math.ceil((oldTs - endMs) / oldInterval) * oldInterval;
+  for (; oldTs > startMs; oldTs -= oldInterval) {
+    if (oldTs <= endMs) expected.add(oldTs);
+    if (expected.size > 100000) throw new ExchangeError("funding schedule exceeds validation limit");
+  }
+  // New cadence begins one complete interval after the boundary.
+  const firstNewIndex = Math.max(1, Math.floor((startMs - transition) / newInterval) + 1);
+  for (let ts = transition + firstNewIndex * newInterval; ts <= endMs; ts += newInterval) {
+    if (ts > startMs) expected.add(ts);
+    if (expected.size > 100000) throw new ExchangeError("funding schedule exceeds validation limit");
+  }
+
+  const actual = new Set();
+  let previous = -Infinity;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 2) throw new ExchangeError("invalid normalized funding row");
+    const ts = Number(row[0]), rate = Number(row[1]);
+    if (!Number.isSafeInteger(ts) || !Number.isFinite(rate) || ts <= previous) {
+      throw new ExchangeError("unordered or invalid normalized funding rows");
+    }
+    previous = ts;
+    if (ts <= startMs || ts > endMs) continue;
+    if (!expected.has(ts)) throw new ExchangeError(`unexpected funding settlement timestamp ${ts}`);
+    actual.add(ts);
+  }
+
+  for (const ts of expected) {
+    if (!actual.has(ts)) throw new ExchangeError(`missing funding settlement at ${ts}`);
+  }
+  return {
+    funding_rows: actual.size,
+    expected_rows: expected.size,
+    current_interval_ms: oldInterval,
+    configured_interval_ms: newInterval,
+    effective_cycle_start_ms: transition,
+    first_settlement_ts: expected.size ? Math.min(...expected) : null,
+    last_settlement_ts: expected.size ? Math.max(...expected) : null,
+  };
+}
+
 export class KuCoin {
   constructor(fetchImpl = null, base = BASE_URL) {
     this.fetch = fetchImpl || ((u, o) => fetch(u, o));

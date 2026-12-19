@@ -1,7 +1,7 @@
 // Research-only universe snapshot: top active USDT-M contracts by 24h turnover.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { KuCoin, tfMs, findGaps, assertCandleCoverage, selectTopUsdtmContracts } from "../src/kucoin.js";
+import { KuCoin, tfMs, findGaps, assertCandleCoverage, assertFundingCoverage, selectTopUsdtmContracts } from "../src/kucoin.js";
 import { selectPromotionCandidate } from "../src/research_gates.js";
 import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/line_pattern_strategy.js";
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
@@ -122,7 +122,7 @@ const report = {
     baseline_mode: "legacy_best_match", candidate_mode: "robust_quantile",
     only_changed_parameter: "targetProjectionMode",
     fees_per_side: baseConfig.takerFee, slippage_bps_per_side: baseConfig.slippageBps,
-    funding: "historical KuCoin funding rows; same rows supplied to both runs",
+    funding: "historical KuCoin funding rows validated against contract cadence metadata; same rows supplied to both runs",
     no_lookahead: true, orders_sent: false,
     min_sample_trades: MIN_SAMPLE_TRADES,
   },
@@ -142,14 +142,16 @@ for (const symbol of SYMBOLS) {
     quality: Object.fromEntries(Object.entries(qualityFiltered).map(([key, rows]) => [key, rows.length])),
   };
   try {
-    const [candles, funding, regimeCandles] = await Promise.all([
+    const [candles, funding, regimeCandles, contract] = await Promise.all([
       kucoin.klines(symbol, TIMEFRAME, start, end, { closedOnly: true, nowMs: now, maxPages: 50 }),
       kucoin.fundingHistory(symbol, start, end + interval),
       kucoin.klines(symbol, "4h", Math.floor(start / tfMs("4h")) * tfMs("4h"), end, { closedOnly: true, nowMs: now, maxPages: 50 }),
+      kucoin.contract(symbol),
     ]);
     if (candles.length !== BARS) throw new Error(`incomplete candle history: ${candles.length}/${BARS}`);
     const gaps = findGaps(candles, TIMEFRAME);
     if (gaps.length) throw new Error(`candle gaps detected: ${gaps.length}`);
+    const fundingCoverage = assertFundingCoverage(funding, contract, start, end);
     if (!funding.length) throw new Error("funding history is empty; refusing to treat missing funding as zero");
     const regimeGaps = findGaps(regimeCandles, "4h");
     if (regimeGaps.length) throw new Error("4h regime candle gaps detected: " + regimeGaps.length);
@@ -161,9 +163,14 @@ for (const symbol of SYMBOLS) {
       regimeCandles, "4h", expectedRegimeStart, expectedRegimeEnd,
     );
     if (regimeCoverage.candles < 60) throw new Error("insufficient 4h regime history: " + regimeCoverage.candles + "/60");
-    const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding, regimeCandles })).digest("hex");
+    const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding, fundingCoverage, regimeCandles })).digest("hex");
     report.datasets[symbol] = {
-      candles: candles.length, funding_rows: funding.length, first_ts: candles[0].ts,
+      candles: candles.length, funding_rows: funding.length, funding_expected_rows: fundingCoverage.expected_rows,
+      funding_current_interval_ms: fundingCoverage.current_interval_ms,
+      funding_configured_interval_ms: fundingCoverage.configured_interval_ms,
+      funding_effective_cycle_start_ms: fundingCoverage.effective_cycle_start_ms,
+      first_funding_ts: fundingCoverage.first_settlement_ts, last_funding_ts: fundingCoverage.last_settlement_ts,
+      first_ts: candles[0].ts,
       last_ts: candles.at(-1).ts, sha256, gaps: gaps.length,
       regime_4h_candles: regimeCandles.length, regime_4h_expected_candles: regimeCoverage.candles,
       regime_4h_first_expected_ts: regimeCoverage.first_ts, regime_4h_last_expected_ts: regimeCoverage.last_ts,
