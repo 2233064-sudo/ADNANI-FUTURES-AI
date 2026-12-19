@@ -34,14 +34,14 @@ jobs:
         run: node build.mjs
       - name: Run strategy and worker tests
         run: npm test
-      - name: Run isolated 65-symbol checkpointed strategy research
+      - name: Run isolated five-symbol checkpointed strategy research
         timeout-minutes: 20
         env:
           AB_PROFILE: "paired_core"
           AB_SYMBOLS: "BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT,DOGE-USDT"
           AB_UNIVERSE_LIMIT: "5"
           AB_CANDIDATE_POOL: "5"
-          AB_BARS: "3000"
+          AB_BARS: "3400"
           AB_FOLDS: "4"
           AB_DECISION_STEP: "10"
         run: node scripts/paired_pattern_ab.mjs
@@ -49,7 +49,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: adnani-checkpointed-research-65-symbols
+          name: adnani-directional-smoke-5-symbols
           path: cloudflare/artifacts/paired-pattern-ab.json
           if-no-files-found: warn
           retention-days: 30
