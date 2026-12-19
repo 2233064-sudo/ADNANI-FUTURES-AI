@@ -88,6 +88,8 @@ export async function marketView(env, opts = {}) {
   const fundHot = rows.filter(([, c]) => Math.abs(c.funding) >= 0.0005).map(([s]) => coinName(s));
   L.push("━━━━━━━━━━━━━━", `📊 ${faNum(up)} از ${faNum(rows.length)} ارزِ دارای داده در ۲۴ ساعت گذشته مثبت بوده‌اند.`);
   L.push(`📌 نمایش ${faNum(shown.length)} ارز برتر از ${faNum(symbols.length)} نماد فعال؛ برای انتخاب همهٔ نمادها از دکمه‌های تحلیل استفاده کنید.`);
+  if (cs.rateLimited) L.push(`⚠️ محدودیت موقت KuCoin: ${faNum(cs.rateLimited)} درخواست با HTTP 429 پاسخ گرفت؛ داده‌های قبلیِ موجود حفظ شده و نمادهای بدون داده پس از وقفه دوباره تلاش می‌شوند.`);
+  else if (cs.failed) L.push(`⚠️ دریافت اطلاعات ${faNum(cs.failed)} نماد ناموفق بود؛ داده‌های قبلی حفظ شده و تلاش مجدد زمان‌بندی می‌شود.`);
   if (fundHot.length) L.push(`⚠️ فاندینگ غیرعادی (≥ ۰٫۰۵٪): ${esc(fundHot.slice(0, 8).join("، "))}${fundHot.length > 8 ? " و ..." : ""}`);
   if (rows[0]?.[1].nextFunding) L.push(`⏱ فاندینگ بعدی: ${esc(tsTehran(rows[0][1].nextFunding))} تهران`);
   L.push("", "<i>قیمت، تغییر ۲۴ساعته، حجم و فاندینگ از KuCoin؛ تحلیل هر نماد شامل وضعیت استراتژی فعال است.</i>");
