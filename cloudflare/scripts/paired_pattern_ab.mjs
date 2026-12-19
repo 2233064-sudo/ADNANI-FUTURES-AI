@@ -85,7 +85,7 @@ function compact(report) {
   };
 }
 
-const TUNING_CANDIDATES = PROFILE === "paired_core" ? {} : {
+const TUNING_CANDIDATES = PROFILE === "paired_core" || PROFILE === "quality_probe" ? {} : {
   reverse_historical: { directionMode: "reverse_historical" },
   balanced: { minSimilarity: 0.60, dominancePct: 0.55, minMatches: 8, minNetRR: 2.0, minScore: 60 },
   relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
@@ -107,7 +107,12 @@ const TUNING_CANDIDATES = PROFILE === "paired_core" ? {} : {
   staged_tp1_1_5r: { firstTargetR: 1.5 },
   staged_tp1_2r: { firstTargetR: 2.0 },
 };
-const QUALITY_FILTERS = PROFILE === "paired_core" ? {} : {
+const QUALITY_FILTERS = PROFILE === "paired_core" ? {} : PROFILE === "quality_probe" ? {
+  close_location_probe: { minDirectionalCloseLocation: 0.65 },
+  opposing_wick_probe: { maxOpposingWickFraction: 0.30 },
+  close_and_wick_probe: { minDirectionalCloseLocation: 0.65, maxOpposingWickFraction: 0.30 },
+  momentum_fade_probe: { maxMomentumAtr: 0 },
+} : {
   trend_momentum: {
     requireTrendAlignment: true, minBodyFraction: 0.35,
     minDirectionalCloseLocation: 0.55, maxExtensionAtr: 2.0, minMomentumAtr: 0.10,
