@@ -21,15 +21,25 @@ const pack = (r) => [Number(r.lastTradePrice), Number(r.markPrice), Number(r.pri
 /** Returns { t, m: {symbol: packedRow} } for the requested symbols; unknown / closed contracts are omitted. */
 export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60000, now = Date.now() } = {}) {
   const cache = (await store.kvGet(env.DB, CACHE_KEY)) || {};
-  const stale = symbols.filter((s) => !cache[s] || now - cache[s].t > maxAgeMs);
-  let changed = false;
-  for (let i = 0; i < stale.length; i += 3) {
-    await Promise.all(stale.slice(i, i + 3).map(async (s) => {
+  const stale = symbols.filter((s) => (!cache[s] || now - cache[s].t > maxAgeMs) && !(cache[s]?.retryAfter > now));
+  let changed = false, failed = 0, rateLimited = 0;
+  for (let i = 0; i < stale.length; i += 2) {
+    await Promise.all(stale.slice(i, i + 2).map(async (s) => {
       try {
-        const r = await kc.get(`/api/v1/contracts/${encodeURIComponent(s)}`, {}, 1);
+        const r = await kc.get(`/api/v1/contracts/${encodeURIComponent(s)}`, {}, 0);
         cache[s] = r && r.status === "Open" && r.quoteCurrency === "USDT" ? { t: now, r: pack(r) } : { t: now, r: null };
         changed = true;
-      } catch (e) { if (!cache[s]) throw e; /* keep the older snapshot on a transient error */ }
+      } catch (e) {
+        failed++;
+        if (/HTTP 429/.test(String(e?.message || e))) rateLimited++;
+        // Keep a previously cached quote. If no quote exists, cool this symbol down
+        // briefly so repeated page opens do not hammer an already rate-limited endpoint.
+        cache[s] = {
+          ...(cache[s] || { t: now, r: null }),
+          retryAfter: now + (/HTTP 429/.test(String(e?.message || e)) ? 60000 : 15000)
+        };
+        changed = true;
+      }
     }));
   }
   if (changed) {
@@ -38,7 +48,7 @@ export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60
   }
   const m = {}; let t = now;
   for (const s of symbols) if (cache[s]?.r) { m[s] = cache[s].r; t = Math.min(t, cache[s].t); }
-  return { t, m };
+  return { t, m, failed, rateLimited };
 }
 const C = (row) => row && { last: row[0], mark: row[1], chg: row[2], turnover: row[3], funding: row[4], nextFunding: row[5], oi: row[6], mult: row[7], lot: row[8], high: row[9], low: row[10], maxLev: row[11] };
 
@@ -78,6 +88,8 @@ export async function marketView(env, opts = {}) {
   const fundHot = rows.filter(([, c]) => Math.abs(c.funding) >= 0.0005).map(([s]) => coinName(s));
   L.push("━━━━━━━━━━━━━━", `📊 ${faNum(up)} از ${faNum(rows.length)} ارزِ دارای داده در ۲۴ ساعت گذشته مثبت بوده‌اند.`);
   L.push(`📌 نمایش ${faNum(shown.length)} ارز برتر از ${faNum(symbols.length)} نماد فعال؛ برای انتخاب همهٔ نمادها از دکمه‌های تحلیل استفاده کنید.`);
+  if (cs.rateLimited) L.push(`⚠️ محدودیت موقت KuCoin: ${faNum(cs.rateLimited)} درخواست با HTTP 429 پاسخ گرفت؛ داده‌های قبلیِ موجود حفظ شده و نمادهای بدون داده پس از وقفه دوباره تلاش می‌شوند.`);
+  else if (cs.failed) L.push(`⚠️ دریافت اطلاعات ${faNum(cs.failed)} نماد ناموفق بود؛ داده‌های قبلی حفظ شده و تلاش مجدد زمان‌بندی می‌شود.`);
   if (fundHot.length) L.push(`⚠️ فاندینگ غیرعادی (≥ ۰٫۰۵٪): ${esc(fundHot.slice(0, 8).join("، "))}${fundHot.length > 8 ? " و ..." : ""}`);
   if (rows[0]?.[1].nextFunding) L.push(`⏱ فاندینگ بعدی: ${esc(tsTehran(rows[0][1].nextFunding))} تهران`);
   L.push("", "<i>قیمت، تغییر ۲۴ساعته، حجم و فاندینگ از KuCoin؛ تحلیل هر نماد شامل وضعیت استراتژی فعال است.</i>");
