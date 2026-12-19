@@ -423,6 +423,15 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   }
 }
 
+export function manualScanLockResult(patternActive, timeframe = "1m", symbols = 50) {
+  if (!patternActive) return null;
+  return [{
+    symbol: "ALL",
+    timeframe,
+    pattern: { active: true, pending: true, locked: true, scanned: 0, symbols, candidates: 0, issued: null, issue: "scan lease is busy; scheduled pattern scan is already running" },
+  }];
+}
+
 /**
  * Manual scan. A pair already evaluated on its latest closed candle is not re-fetched (same closed data -> same result);
  * its stored decision is reported. Stale pairs are evaluated now, at most `budget` per request (Free plan: 50
@@ -430,10 +439,21 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
  */
 export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual", budget = 6 } = {}) {
   const db = env.DB, snap = await snapshot(db);
-  const leaseToken = await acquireScanLease(db, { now });
-  if (!leaseToken) return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
-  try {
   const patternModeModule = await import("./pattern_mode.js");
+  const modeAtRequest = await patternModeModule.patternMode(db);
+  const leaseToken = await acquireScanLease(db, { now });
+  if (!leaseToken) {
+    // A busy cron lease must never make an active pattern-mode request look like
+    // a legacy 1h/4h scan. The scheduled invocation already owns the scan slot.
+    if (modeAtRequest.active) {
+      const config = await patternModeModule.patternConfig(db);
+      const universe = await kvGet(db, "universe:active", null);
+      const symbolCount = Array.isArray(universe?.symbols) && universe.symbols.length ? universe.symbols.length : 50;
+      return manualScanLockResult(true, config.timeframe, symbolCount);
+    }
+    return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
+  }
+  try {
   if ((await patternModeModule.patternMode(db)).active) {
     const patternService = await import("./pattern_service.js");
     const patternSettings = await effectiveScanSettings(db, kc, snap.settings);

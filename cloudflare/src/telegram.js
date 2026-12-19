@@ -679,6 +679,7 @@ export function scanSummary(res) {
     const cells = rs.map((r) => {
       if (r.pattern) {
         const p = r.pattern;
+        if (p.pending || p.locked) return "1M 🎯 استراتژی الگو فعال | اسکن زمان‌بندی‌شده در حال اجراست؛ درخواست جدید اجرا نشد";
         return `1M 🎯 ${p.active ? "استراتژی فعال" : "غیرفعال"} | ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "ارسال شد " + p.issued : "بدون سیگنال"}`;
       }
       const tf = String(r.timeframe).toUpperCase();
@@ -690,7 +691,10 @@ export function scanSummary(res) {
     lines.push(`• ${displaySymbol(sym)}:  ${cells.join("  |  ")}`);
   }
   const sigs = res.filter((r) => r.signal);
-  lines.push("━━━━━━━━━━━━━━", sigs.length ? `✅ سیگنال روی آخرین کندل: ${sigs.map((r) => `${displaySymbol(r.symbol)} ${r.timeframe.toUpperCase()}`).join("، ")} (کارت کامل در «📌 سیگنال‌های فعال»)` : "در آخرین کندل بسته‌شده هیچ ارزی شرایط ورود را نداشت (NO TRADE).");
+  const patternPending = res.some((r) => r.pattern?.pending || r.pattern?.locked);
+  lines.push("━━━━━━━━━━━━━━", patternPending
+    ? "⏳ اسکن استراتژی الگو هم‌اکنون توسط اجرای زمان‌بندی‌شده در حال انجام است؛ نتیجه NO TRADE نیست و هیچ مسیر 1H/4H جایگزین نشده است."
+    : sigs.length ? `✅ سیگنال روی آخرین کندل: ${sigs.map((r) => `${displaySymbol(r.symbol)} ${r.timeframe.toUpperCase()}`).join("، ")} (کارت کامل در «📌 سیگنال‌های فعال»)` : "در آخرین کندل بسته‌شده هیچ ارزی شرایط ورود را نداشت (NO TRADE).");
   lines.push("عدد کنار ⚪ امتیاز ستاپ است (۰ تا ۱۰۰).");
   if (pend) lines.push(`⏳ ${pend} جفت در صف ارزیابی خودکار است (هر دقیقه ۴ جفت) و نتیجه‌اش چند دقیقه دیگر آماده می‌شود.`);
   const pattern = res.find((r) => r.pattern)?.pattern;
