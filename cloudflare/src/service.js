@@ -8,7 +8,7 @@ import * as rk from "./risk.js";
 import { simulate } from "./sim.js";
 import { confidence } from "./confidence.js";
 import { round } from "./pyfmt.js";
-import { snapshot, log } from "./store.js";
+import { snapshot, log, kvGet, kvSet } from "./store.js";
 import { shadowVersion } from "./versions.js";
 import { shadowStatements, MTF_KEYS } from "./engines.js";
 
@@ -24,6 +24,54 @@ export async function makeSignalId(symbol, tf, barTime, direction) {
 }
 export const lastClosedBar = (tf, now = Date.now()) => Math.floor(now / tfMs(tf)) * tfMs(tf) - tfMs(tf);
 export const pairs = (s) => s.symbols.flatMap((sym) => s.timeframes.map((tf) => [sym, tf]));
+
+/**
+ * Keep configured symbols first, then fill the research universe with the 35 most liquid
+ * currently tradable KuCoin USDT-M perpetual contracts. Never add pre-market, expired,
+ * non-crypto, non-USDT, closed, or zero-turnover contracts.
+ */
+export function selectUniverse(contracts, preferred = [], limit = 50) {
+  if (!Array.isArray(contracts)) throw new Error("KuCoin active-contract response is not an array");
+  const eligible = new Map();
+  for (const c of contracts) {
+    const symbol = String(c?.symbol || "").toUpperCase();
+    const reportedTurnover = Number(c?.turnoverOf24h);
+    const volume = Number(c?.volumeOf24h), mark = Number(c?.markPrice);
+    const turnover = Number.isFinite(reportedTurnover) && reportedTurnover > 0
+      ? reportedTurnover
+      : (Number.isFinite(volume) && volume > 0 && Number.isFinite(mark) && mark > 0 ? volume * mark : 0);
+    if (!/^[A-Z0-9]{2,26}USDTM$/.test(symbol) || (c?.status != null && c.status !== "Open") ||
+        c?.quoteCurrency !== "USDT" || c?.settleCurrency !== "USDT" ||
+        c?.marketType !== "CRYPTO" || c?.marketStage !== "NORMAL" ||
+        c?.expireDate != null || !Number.isFinite(turnover) || turnover <= 0) continue;
+    eligible.set(symbol, { symbol, turnover });
+  }
+  const chosen = [];
+  const seen = new Set();
+  for (const raw of preferred) {
+    const symbol = String(raw || "").toUpperCase();
+    if (eligible.has(symbol) && !seen.has(symbol)) { chosen.push(symbol); seen.add(symbol); }
+  }
+  const ranked = [...eligible.values()].sort((a, b) => b.turnover - a.turnover || a.symbol.localeCompare(b.symbol));
+  for (const c of ranked) {
+    if (chosen.length >= limit) break;
+    if (!seen.has(c.symbol)) { chosen.push(c.symbol); seen.add(c.symbol); }
+  }
+  return chosen.slice(0, limit);
+}
+
+async function effectiveScanSettings(db, kc, settings) {
+  try {
+    const contracts = await kc.activeContracts();
+    const symbols = selectUniverse(contracts, settings.symbols, 50);
+    if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
+    if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
+    return { ...settings, symbols };
+  } catch (e) {
+    await log(db, "WARN", "universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
+    return settings;
+  }
+}
 
 // Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
 export function scannerRunPlan(patternActive, paused) {
@@ -134,40 +182,54 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
   const act = await activeSignals(db, sym, tf, { tracking: true });
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
-  const expiryBarsOf = (a) => {
-    const n = Number(a.expiry_bars);
-    return Number.isInteger(n) && n > 0 ? n : Math.max(1, Math.trunc(Number(s.signal_expiry_bars) || 24));
-  };
-  const oldest = Math.min(...act.map((a) => a.bar_time));
-  const maxExpiryEnd = Math.max(...act.map((a) => a.bar_time + step * expiryBarsOf(a)));
-  const expiryEnd = Math.min(end, maxExpiryEnd);
-  const candles = await kc.klines(sym, tf, oldest + step, expiryEnd, { nowMs: now });
+  // Persist the simulator's state so an open position can be advanced incrementally forever.
+  // Legacy signals without state are replayed from their entry bar once, then become incremental.
+  const states = await Promise.all(act.map((a) => kvGet(db, `tracker:${a.id}`, null)));
+  const cursors = act.map((a, i) => {
+    const stateTs = Number(states[i]?.lastTs);
+    if (states[i] && Number.isFinite(stateTs)) return Math.max(a.bar_time, Number(a.last_tracked_bar) || a.bar_time, stateTs);
+    return a.bar_time;
+  });
+  const oldest = Math.min(...cursors);
+  // Bounded page reads now advance from each signal's last processed candle, not its original entry.
+  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages: 50 });
+  const candleEnd = candles.length ? candles[candles.length - 1].ts : oldest;
   const changed = [];
   let funding = [];
-  if (expiryEnd > oldest + step) {
-    try { funding = await kc.fundingHistory(sym, oldest + step, expiryEnd); }
+  if (candleEnd > oldest) {
+    try { funding = await kc.fundingHistory(sym, oldest, candleEnd); }
     catch (e) {
       await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
       return changed;
     }
   }
-  for (const a of act) {
-    const expiryBars = expiryBarsOf(a);
-    const lastEligibleBar = a.bar_time + step * expiryBars;
-    const future = candles.filter((c) => c.ts > a.bar_time && c.ts <= lastEligibleBar);
+  for (let i = 0; i < act.length; i++) {
+    const a = act[i], cursor = cursors[i], state = states[i];
+    const future = candles.filter((c) => c.ts > cursor);
     if (!future.length) continue;
-    // continuity check: never evaluate an outcome across missing bars
-    if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
+    // Continuity check: never evaluate an outcome across missing bars.
+    if (future[0].ts !== cursor + step || findGaps(future, tf).length) {
+      await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`);
+      continue;
+    }
+    const expiryBars = Math.max(1, Math.trunc(Number(a.expiry_bars || s.signal_expiry_bars) || 24));
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, {
+      fee: s.taker_fee, slipBps: s.slippage_bps, funding, expire: false, state, returnState: true,
+    });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
-    const lastBar = future[future.length - 1].ts;
-    if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
+    const lastBar = r.exit_ts || r.tracker_state.lastTs;
+    if (st === a.status) {
+      await kvSet(db, `tracker:${a.id}`, r.tracker_state);
+      await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run();
+      continue;
+    }
     const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z") : null;
     await db.batch([
       db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=?").bind(st, closed, r.result_r !== null ? r.exit_price : null, r.result_r, lastBar, a.id),
       db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?,?,?,?,?,?,'tracker')").bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events }),
         `${a.id}:${st}`, r.result_r !== null ? r.exit_price : st === "TP1_OPEN" ? a.tp1 : null, EVENT_REASON[st] || st),
     ]);
+    if (r.tracker_state) await kvSet(db, `tracker:${a.id}`, r.tracker_state);
     // cancelled / invalidated signals are still measured, but never announced again
     if (!a.admin_state) changed.push(await getSignal(db, a.id));
   }
@@ -277,10 +339,12 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   try {
     const snap = await snapshot(db);
     const s = snap.settings;
+    const scanSettings = await effectiveScanSettings(db, kc, s);
+    const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
     if (snap.filters.open_interest.enabled) {
-      const sym = s.symbols[minute % s.symbols.length];
+      const sym = scanSettings.symbols[minute % scanSettings.symbols.length];
       try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
@@ -310,15 +374,15 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     if (runPlan.runLegacy) {
       try {
         const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
-        const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
+        const due = pairs(scanSettings).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
           // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
           .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
           .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
           .slice(0, maxPairs);
-        const loader = new DataLoader(kc, db, s, now);
+        const loader = new DataLoader(kc, db, scanSettings, now);
         const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
         for (const [sym, tf] of due) {
-          const r = await scanPair(env, loader, snap, sym, tf, "cron", shadow);
+          const r = await scanPair(env, loader, scanSnap, sym, tf, "cron", shadow);
           out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
           if (r.signal) await notify("signal", r.signal);
         }
@@ -331,7 +395,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     if (runPlan.runPattern) {
       try {
         const patternService = await import("./pattern_service.js");
-        out.pattern = await patternService.tickPattern(env, { kc, now, notify });
+        out.pattern = await patternService.tickPattern(env, { kc, now, notify, symbols: scanSettings.symbols });
       } catch (e) {
         out.pattern = { active: true, error: e.message };
         await log(db, "ERROR", "pattern-cron", `pattern engine failed; primary scanner result preserved: ${e.message}`);
@@ -370,14 +434,17 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const patternModeModule = await import("./pattern_mode.js");
   if ((await patternModeModule.patternMode(db)).active) {
     const patternService = await import("./pattern_service.js");
-    const result = await patternService.tickPattern(env, { kc, now, notify });
+    const patternSettings = await effectiveScanSettings(db, kc, snap.settings);
+    const result = await patternService.tickPattern(env, { kc, now, notify, symbols: patternSettings.symbols });
     return [{ symbol: "ALL", timeframe: (await patternModeModule.patternConfig(db)).timeframe, pattern: result, signal: result.issued ? { id: result.issued } : null }];
   }
-  const loader = new DataLoader(kc, db, snap.settings, now);
+  const scanSettings = await effectiveScanSettings(db, kc, snap.settings);
+  const scanSnap = { ...snap, settings: scanSettings };
+  const loader = new DataLoader(kc, db, scanSettings, now);
   const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
   const shadow = await shadowVersion(db).catch(() => null);
-  for (const [sym, tf] of pairs(snap.settings)) {
+  for (const [sym, tf] of pairs(scanSettings)) {
     const lc = lastClosedBar(tf, now), p = st[`${sym}|${tf}`];
     if (p && p.last_bar === lc && !p.last_error) {
       const log = await db.prepare("SELECT decision,score,details FROM af_scan_log WHERE symbol=? AND timeframe=? AND bar_time=? ORDER BY id DESC LIMIT 1").bind(sym, tf, lc).first();
@@ -388,7 +455,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     }
     if (budget <= 0 || now - (lc + tfMs(tf)) < 20000) { out.push({ symbol: sym, timeframe: tf, pending: true }); continue; }
     budget--;
-    const r = await scanPair(env, loader, snap, sym, tf, source, shadow);
+    const r = await scanPair(env, loader, scanSnap, sym, tf, source, shadow);
     out.push(r);
     if (r.signal) await notify("signal", r.signal);
   }
@@ -439,26 +506,25 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   const [tk, mk] = await Promise.all([kc.ticker(a.symbol), kc.markPrice(a.symbol).catch(() => null)]);
   const price = Number(tk.price), mark = mk ? Number(mk.value) : null;
   if (!Number.isFinite(price) || price <= 0) throw new Error("invalid ticker price");
-  const start = a.bar_time + step, end = Math.min(now, a.bar_time + step * expiryBars);
-  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 3 }) : [];
+  const start = a.bar_time + step, end = now;
+  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 50 }) : [];
   const risk = Math.abs(a.entry - a.stop_loss);
   const rOf = (px) => (dir * (px - a.entry)) / risk;
   let mfe = rOf(price), mae = rOf(price);
   for (const c of bars) { const fav = dir > 0 ? c.high : c.low, adv = dir > 0 ? c.low : c.high; mfe = Math.max(mfe, rOf(fav)); mae = Math.min(mae, rOf(adv)); }
   // provisional outcome (same exit model as tracking/backtest) on candles incl. the forming one
-  const expiryAt = Number(a.valid_until) > 0 ? Number(a.valid_until) : a.bar_time + (expiryBars + 1) * step;
   let prov = null;
-  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: now >= expiryAt }); } catch { prov = null; } }
+  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false, expire: false }); } catch { prov = null; } }
   const tp1Done = a.status === "TP1_OPEN" || (prov && /TP1/.test(prov.status));
   const stopNow = tp1Done ? a.entry : a.stop_loss;
   // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
   const floating = tp1Done ? 0.5 * Math.abs(a.tp1 - a.entry) / risk + 0.5 * rOf(price) : rOf(price);
-  const barsHeld = Math.min(expiryBars, Math.max(0, Math.floor((now - start) / step)));
+  const barsHeld = Math.max(0, Math.floor((now - start) / step));
   return {
     signal: a, closed: false, now, price, mark, bid: Number(tk.bestBidPrice) || null, ask: Number(tk.bestAskPrice) || null, priceTs: Number(tk.ts) ? Math.floor(Number(tk.ts) / 1e6) : now,
     r_now: rOf(price), floating_r: floating, mfe_r: mfe, mae_r: mae, tp1_done: tp1Done, stop_now: stopNow,
     dist: { sl: dir * (price - stopNow) / price, tp1: dir * (a.tp1 - price) / price, tp2: a.tp2 ? dir * (a.tp2 - price) / price : null },
-    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: Math.max(0, expiryBars - barsHeld),
+    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: null, expiry_disabled_after_entry: true,
     risk_amount: a.risk && a.risk.risk_amount ? a.risk.risk_amount : null,
     structure: deriveMarketStructure(bars, a.timeframe, now),
   };

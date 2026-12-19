@@ -8,7 +8,7 @@ function candle(ts) {
   return { ts, open: 100, high: 101, low: 99, close: 100, volume: 1, turnover: 100 };
 }
 
-test("active signal keeps its issued 12-bar expiry after global setting changes to 24", async () => {
+test("open signal remains active beyond its configured expiry until TP or SL", async () => {
   const base = Math.floor(1_800_000_000_000 / H) * H;
   const signal = {
     id: "ADN-EXPIRY-SNAPSHOT", symbol: "XBTUSDTM", timeframe: "1h",
@@ -17,8 +17,8 @@ test("active signal keeps its issued 12-bar expiry after global setting changes 
     valid_until: base + 13 * H, last_tracked_bar: base,
   };
   const updated = {
-    ...signal, status: "EXPIRED", result_r: 0, exit_price: 100,
-    last_tracked_bar: base + 12 * H,
+    ...signal, status: "ACTIVE", result_r: null, exit_price: null,
+    last_tracked_bar: base + 25 * H,
   };
   let klineArgs = null;
   let fundingArgs = null;
@@ -43,7 +43,7 @@ test("active signal keeps its issued 12-bar expiry after global setting changes 
   const kc = {
     async klines(...args) {
       klineArgs = args;
-      return Array.from({ length: 12 }, (_, i) => candle(base + (i + 1) * H));
+      return Array.from({ length: 25 }, (_, i) => candle(base + (i + 1) * H));
     },
     async fundingHistory(...args) { fundingArgs = args; return []; },
   };
@@ -51,20 +51,18 @@ test("active signal keeps its issued 12-bar expiry after global setting changes 
   const changed = await track(
     db, kc, "XBTUSDTM", "1h",
     { signal_expiry_bars: 24, taker_fee: 0, slippage_bps: 0 },
-    base + 25 * H,
+    base + 26 * H,
   );
 
   assert.equal(klineArgs[2], base + H);
-  assert.equal(klineArgs[3], base + 12 * H);
-  assert.deepEqual(fundingArgs, ["XBTUSDTM", base + H, base + 12 * H]);
-  assert.equal(batchCalls, 1);
-  assert.equal(changed.length, 1);
-  assert.equal(changed[0].status, "EXPIRED");
-  assert.equal(changed[0].last_tracked_bar, base + 12 * H);
+  assert.equal(klineArgs[3], base + 25 * H);
+  assert.deepEqual(fundingArgs, ["XBTUSDTM", base, base + 25 * H]);
+  assert.equal(batchCalls, 0);
+  assert.equal(changed.length, 0);
   assert.equal(signal.valid_until, base + 13 * H);
 });
 
-test("legacy active signal without expiry snapshot falls back to current setting", async () => {
+test("legacy open signal without expiry snapshot is also monitored without expiry", async () => {
   const base = Math.floor(1_800_000_000_000 / H) * H;
   const signal = {
     id: "ADN-EXPIRY-LEGACY", symbol: "XBTUSDTM", timeframe: "1h",
@@ -80,24 +78,24 @@ test("legacy active signal without expiry snapshot falls back to current setting
           if (sql.includes("FROM af_signals") && sql.includes("status IN")) return { results: [signal] };
           return { results: [] };
         },
-        async first() { return signal; },
+        async first() { if (sql.includes("SELECT value FROM af_kv")) return null; return signal; },
         async run() { return { meta: { changes: 1 } }; },
       };
     },
     async batch() { return []; },
   };
   const kc = {
-    async klines(...args) { klineArgs = args; return Array.from({ length: 12 }, (_, i) => candle(base + (i + 1) * H)); },
+    async klines(...args) { klineArgs = args; return Array.from({ length: 25 }, (_, i) => candle(base + (i + 1) * H)); },
     async fundingHistory() { return []; },
   };
   await track(db, kc, "XBTUSDTM", "1h", {
     signal_expiry_bars: 24, taker_fee: 0, slippage_bps: 0,
-  }, base + 25 * H);
-  assert.equal(klineArgs[3], base + 24 * H);
+  }, base + 26 * H);
+  assert.equal(klineArgs[3], base + 25 * H);
 });
 
 
-test("live view preserves the issued expiry after the global setting changes", async () => {
+test("live view keeps monitoring beyond the old expiry", async () => {
   const base = Math.floor(1_800_000_000_000 / H) * H;
   const now = base + 15 * H;
   const signal = {
@@ -133,8 +131,9 @@ test("live view preserves the issued expiry after the global setting changes", a
     },
   };
   const view = await liveView(db, signal.id, { kc, now });
-  assert.equal(klineArgs[3], base + 12 * H);
-  assert.equal(view.bars_left, 0);
-  assert.equal(view.bars_held, 12);
-  assert.equal(view.provisional, "EXPIRED");
+  assert.equal(klineArgs[3], now);
+  assert.equal(view.bars_left, null);
+  assert.equal(view.bars_held, 14);
+  assert.equal(view.provisional, "OPEN");
+  assert.equal(view.expiry_disabled_after_entry, true);
 });

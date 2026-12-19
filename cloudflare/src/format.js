@@ -234,7 +234,7 @@ export function liveCard(v) {
   L.push(gaugeDial(Number(a.setup_score) || 0, 0, 100, "امتیاز ستاپ ثبت‌شده", fixed(Number(a.setup_score) || 0, 1) + "/100"));
   L.push("━━━━━━━━━━━━━━");
   L.push(`📈 بیشترین سود از ورود: ${sgn(v.mfe_r)}R | 📉 بیشترین افت: ${sgn(v.mae_r)}R`);
-  L.push(`⏱ مدت باز بودن: ${dur(v.now - (a.bar_time + (TF_MS[a.timeframe] || 0)))} | تا انقضا: ${v.bars_left} کندل`);
+  L.push(`⏱ مدت باز بودن: ${dur(v.now - (a.bar_time + (TF_MS[a.timeframe] || 0)))} | وضعیت زمان: بدون انقضای زمانی پس از ورود`);
   if (v.provisional && PROV_FA[v.provisional] && v.provisional !== a.status) L.push(`${PROV_FA[v.provisional]}\n<i>ثبت رسمی نتیجه پس از بسته‌شدن کندل انجام می‌شود.</i>`);
   L.push(`🕐 زمان رصد: ${tsTehran(v.now)}:${String(new Date(v.now).getUTCSeconds()).padStart(2, "0")} تهران`);
   L.push(`🆔 <code>${esc(a.id)}</code>`);

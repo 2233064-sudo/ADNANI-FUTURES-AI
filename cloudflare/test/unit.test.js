@@ -21,15 +21,15 @@ test("telegram command parsing: slash, @bot suffix, existing panel buttons, Pers
   assert.deepEqual(parse("🔎 اسکن اکنون"), ["scan", []]);
   assert.equal(parse("سلام")[0], "");
 });
-test("settings validation enforces the 1% risk cap and Free-plan pair limits", () => {
+test("settings validation enforces the 1% risk cap and 50-symbol universe limits", () => {
   assert.throws(() => validateSetting("risk_pct", 1.5));
   assert.equal(validateSetting("risk_pct", "0.5"), 0.5);
   assert.throws(() => validateSetting("nope", 1));
-  assert.throws(() => validateSetting("symbols", "A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P".split(",").map((s) => s + "USDTM"))); // > 15
+  assert.throws(() => validateSetting("symbols", Array.from({ length: 51 }, (_, i) => `C${i}USDTM`))); // > 50
   assert.throws(() => validateSetting("symbols", ["x$y"]));
   assert.deepEqual(validateSetting("symbols", ["BTC", "eth-usdt", "SOL/USDT", "XRPUSDTM"]), ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM"]);
-  assert.equal(validateSetting("timeframes", ["1h", "4h"], { symbols: Array.from({ length: 15 }, (_, i) => `C${i}USDTM`), timeframes: ["1h"] }).length, 2); // 15 x 2 = 30 pairs allowed
-  assert.throws(() => validateSetting("timeframes", ["1h", "4h", "1d"], { symbols: Array.from({ length: 15 }, (_, i) => `C${i}USDTM`), timeframes: ["1h"] })); // 45 > 30
+  assert.equal(validateSetting("timeframes", ["1h", "4h"], { symbols: Array.from({ length: 50 }, (_, i) => `C${i}USDTM`), timeframes: ["1h"] }).length, 2); // 50 x 2 = 100 pairs allowed
+  assert.throws(() => validateSetting("timeframes", ["1h", "4h", "1d"], { symbols: Array.from({ length: 50 }, (_, i) => `C${i}USDTM`), timeframes: ["1h"] })); // 150 > 100
   assert.ok(GLOBAL_SCHEMA.history_bars.max <= 600);
 });
 test("constant-time compare", () => { assert.ok(safeEqual("abc", "abc")); assert.ok(!safeEqual("abc", "abd")); assert.ok(!safeEqual("abc", null)); });

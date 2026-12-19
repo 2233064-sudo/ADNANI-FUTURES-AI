@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { selectUniverse } from "../src/service.js";
+
+const contract = (symbol, turnover, overrides = {}) => ({
+  symbol,
+  status: "Open",
+  quoteCurrency: "USDT",
+  settleCurrency: "USDT",
+  marketType: "CRYPTO",
+  marketStage: "NORMAL",
+  expireDate: null,
+  turnoverOf24h: turnover,
+  ...overrides,
+});
+
+test("selects 50 active USDT-M contracts, preserving configured symbols first", () => {
+  const preferred = ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM"];
+  const contracts = [
+    ...preferred.map((s, i) => contract(s, 100 - i)),
+    ...Array.from({ length: 60 }, (_, i) => contract(`COIN${String(i).padStart(2, "0")}USDTM`, i + 1)),
+  ];
+  const selected = selectUniverse(contracts, preferred, 50);
+  assert.equal(selected.length, 50);
+  assert.deepEqual(selected.slice(0, 3), preferred);
+  assert.equal(new Set(selected).size, 50);
+  assert.ok(selected.includes("COIN59USDTM"));
+  assert.ok(!selected.includes("COIN00USDTM"));
+});
+
+test("rejects closed, pre-market, expired, non-crypto, non-USDT and zero-turnover contracts", () => {
+  const rows = [
+    contract("GOODUSDTM", 100),
+    contract("CLOSEDUSDTM", 900, { status: "Closed" }),
+    contract("PREUSDTM", 800, { marketStage: "PRE_MARKET" }),
+    contract("EXPIREDUSDTM", 700, { expireDate: 123 }),
+    contract("STOCKUSDTM", 600, { marketType: "STOCK" }),
+    contract("USDCUSDTM", 500, { quoteCurrency: "USDC" }),
+    contract("EMPTYUSDTM", 0),
+    contract("BADUSDTM", "not-a-number"),
+  ];
+  assert.deepEqual(selectUniverse(rows, [], 50), ["GOODUSDTM"]);
+});
+
+test("configured symbols are deduplicated and invalid configured entries are not forced in", () => {
+  const rows = [contract("XBTUSDTM", 10), contract("ETHUSDTM", 20), contract("SOLUSDTM", 30)];
+  assert.deepEqual(
+    selectUniverse(rows, ["xbtusdtm", "XBTUSDTM", "MISSINGUSDTM"], 3),
+    ["XBTUSDTM", "SOLUSDTM", "ETHUSDTM"],
+  );
+});
+
+test("limits the resolved universe to requested capacity", () => {
+  const rows = Array.from({ length: 70 }, (_, i) => contract(`ASSET${String(i).padStart(2, "0")}USDTM`, i + 1));
+  assert.equal(selectUniverse(rows, [], 50).length, 50);
+});
+
+test("supports KuCoin active-list records with omitted status and derived turnover", () => {
+  const row = contract("BTCUSDTM", 0, { status: undefined, turnoverOf24h: undefined, volumeOf24h: 250, markPrice: 40000 });
+  assert.deepEqual(selectUniverse([row], [], 50), ["BTCUSDTM"]);
+});

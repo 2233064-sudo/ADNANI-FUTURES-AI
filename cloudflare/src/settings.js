@@ -4,7 +4,7 @@ import { coerce, REGISTRY } from "./filters.js";
 import { TIMEFRAMES } from "./kucoin.js";
 
 export const GLOBAL_SCHEMA = {
-  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
+  symbols: { type: "list", default: ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "BNBUSDTM", "ZECUSDTM", "HYPEUSDTM", "DOTUSDTM", "LINKUSDTM", "ADAUSDTM", "DOGEUSDTM", "SUIUSDTM", "AVAXUSDTM", "LTCUSDTM", "BCHUSDTM"], help: "KuCoin USDT-M symbols", group: "scanner" },
   timeframes: { type: "list", default: ["1h", "4h"], help: "Scan timeframes", group: "scanner" },
   paused: { type: "bool", default: false, help: "Pause market scanning", group: "scanner" },
   history_bars: { type: "int", default: 400, min: 150, max: 600, help: "Closed candles loaded per evaluation", group: "scanner" },
@@ -41,8 +41,8 @@ export const GLOBAL_SCHEMA = {
   shadow_engines: { type: "list", default: ["baseline", "A_math", "B_smc", "C_quant", "D_orderflow", "E_mtf", "center"], help: "Engines evaluated in shadow mode on every closed candle (hypothetical only, never issued)", group: "engines" },
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
-// Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
-export const MAX_SYMBOLS = 15, MAX_PAIRS = 30;
+// Free plan: 4 pairs per cron minute -> 50 symbols x 2 default timeframes rotate in 25 minutes.
+export const MAX_SYMBOLS = 50, MAX_PAIRS = 100;
 
 export function validateSetting(key, value, current = null) {
   if (!(key in GLOBAL_SCHEMA)) throw new Error(`unknown setting '${key}'`);
@@ -51,7 +51,7 @@ export function validateSetting(key, value, current = null) {
     v = [...new Set(v.map((x) => parseSymbolInput(x)))];
     for (const x of v) if (!/^[A-Z0-9]{2,26}USDTM$/.test(x)) throw new Error(`invalid USDT-M symbol: ${x}`);
     if (!v.length) throw new Error("at least one symbol is required");
-    if (v.length > MAX_SYMBOLS) throw new Error(`at most ${MAX_SYMBOLS} symbols (Cloudflare Free plan limits)`);
+    if (v.length > MAX_SYMBOLS) throw new Error(`at most ${MAX_SYMBOLS} configured symbols`);
   }
   if (key === "timeframes") {
     v = [...new Set(v)];
