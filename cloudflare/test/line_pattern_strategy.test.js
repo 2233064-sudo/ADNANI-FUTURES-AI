@@ -244,3 +244,30 @@ test("entry quality features are computed from closed history and filter rejects
   assert.deepEqual(entryQualityRejections(features, null), []);
   assert.deepEqual(entryQualityRejections(null, { requireTrendAlignment: true }), ["quality_features_unavailable"]);
 });
+
+
+test("reverse-historical mode mirrors every historical continuation instead of relabelling outcomes", () => {
+  const cs = candles(3000);
+  const now = cs[cs.length - 1].ts + 60000;
+  const config = {
+    ...DEFAULT_LINE_PATTERN_CONFIG,
+    minSimilarity: 0,
+    minMatches: 1,
+    dominancePct: 0,
+  };
+  const normal = analyzeLinePattern(cs, { ...config, directionMode: "historical" }, now);
+  const reversed = analyzeLinePattern(cs, { ...config, directionMode: "reverse_historical" }, now);
+  assert.ok(normal.patterns?.matches?.length > 0);
+  assert.equal(reversed.patterns.matches.length, normal.patterns.matches.length);
+  for (let i = 0; i < normal.patterns.matches.length; i++) {
+    const original = normal.patterns.matches[i];
+    const mirrored = reversed.patterns.matches[i];
+    assert.equal(mirrored.direction, original.direction === "LONG" ? "SHORT" : "LONG");
+    assert.ok(Math.abs(mirrored.change - (1 / (1 + original.change) - 1)) < 1e-12);
+    assert.equal(mirrored.path.length, original.path.length);
+    for (let j = 0; j < original.path.length; j++) {
+      assert.ok(Math.abs(mirrored.path[j] - 1 / original.path[j]) < 1e-12);
+    }
+  }
+  assert.equal(reversed.patterns.dominant, normal.patterns.dominant === "LONG" ? "SHORT" : "LONG");
+});
