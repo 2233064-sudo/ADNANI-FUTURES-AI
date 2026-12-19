@@ -113,6 +113,29 @@ export class KuCoin {
   ticker(symbol) { return this.get("/api/v1/ticker", { symbol }, 2); }
   markPrice(symbol) { return this.get(`/api/v1/mark-price/${encodeURIComponent(symbol)}/current`, {}, 1); }
   async recentTrades(symbol) { return (await this.get("/api/v1/trade/history", { symbol })) || []; }
+  /** Bounded, resumable Kline download. Returns the exact next cursor so sparse pages never restart. */
+  async klinesChunk(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 10 } = {}) {
+    const gran = TIMEFRAMES[tf], step = tfMs(tf);
+    if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("maxPages must be a positive integer");
+    const out = new Map();
+    let t = startMs, guard = 0;
+    while (t <= endMs && guard < maxPages) {
+      guard++;
+      const e = Math.min(t + step * KLINE_PAGE, endMs);
+      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e })) || [];
+      let last = null;
+      for (const row of rows) {
+        const c = parseKline(row);
+        if (c && c.ts >= startMs && c.ts <= endMs) out.set(c.ts, c);
+        const ts = Number(row[0]);
+        if (Number.isFinite(ts) && (last === null || ts > last)) last = ts;
+      }
+      t = last !== null && last >= t ? last + step : e + step;
+    }
+    let candles = [...out.keys()].sort((a, b) => a - b).map((k) => out.get(k));
+    if (closedOnly) candles = candles.filter((c) => c.ts + step <= nowMs);
+    return { candles, nextStart: t, pages: guard, done: t > endMs };
+  }
   async klines(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 50 } = {}) {
     const gran = TIMEFRAMES[tf], step = tfMs(tf);
     const out = new Map();
