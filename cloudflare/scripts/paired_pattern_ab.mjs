@@ -199,6 +199,9 @@ for (const symbol of SYMBOLS) {
     }
     acceptedSymbols.push(symbol);
   } catch (error) {
+    for (const [key, length] of Object.entries(tradeCountsBefore.all)) all[key].length = length;
+    for (const [key, length] of Object.entries(tradeCountsBefore.tuned)) tuned[key].length = length;
+    for (const [key, length] of Object.entries(tradeCountsBefore.quality)) qualityFiltered[key].length = length;
     delete report.datasets[symbol];
     delete report.by_symbol[symbol];
     report.errors[symbol] = String(error?.message || error);
