@@ -59,3 +59,13 @@ test("walk-forward validates staged TP1 R against the minimum final target R", (
   const report = patternWalkForward("BTC", series(3120), [], config, { folds: 2, firstTargetR: 1 });
   assert.equal(report.assumptions.first_target_r, 1);
 });
+
+
+test("staged TP1 uses stop-first conservative handling when TP1 and breakeven share a candle", () => {
+  const result = simulate("LONG", 100, 98, 102, 106, 0, [
+    { ts: 60000, open: 100, high: 103, low: 99.5, close: 101 },
+  ], 10, { fee: 0, slipBps: 0, sameBarBreakevenAfterTp1: true });
+  assert.equal(result.status, "TP1_BE");
+  assert.equal(result.result_r, 0.5);
+  assert.deepEqual(result.events.map((x) => x.event), ["TP1", "BREAKEVEN"]);
+});
