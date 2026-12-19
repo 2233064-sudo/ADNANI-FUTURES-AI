@@ -6,16 +6,24 @@ export const TIMEFRAMES = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2
 export function tfMs(tf) { if (!Object.hasOwn(TIMEFRAMES, tf)) throw new Error(`unsupported timeframe ${tf}`); return TIMEFRAMES[tf] * 60000; }
 export class ExchangeError extends Error {}
 
-export function selectTopUsdtmContracts(contracts, limit = 65) {
+export function selectTopUsdtmContracts(contracts, limit = 65, earliestStartMs = null) {
   if (!Array.isArray(contracts)) throw new ExchangeError('invalid active contracts response');
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new RangeError('contract universe limit must be 1..200');
+  if (earliestStartMs !== null && !Number.isSafeInteger(earliestStartMs)) throw new RangeError('earliestStartMs must be a safe integer');
   const unique = new Map();
   for (const contract of contracts) {
     const symbol = String(contract?.symbol || '').toUpperCase();
     const turnover = Number(contract?.turnoverOf24h);
+    const firstOpenDate = Number(contract?.firstOpenDate);
     if (contract?.status !== 'Open' || contract?.quoteCurrency !== 'USDT' || contract?.settleCurrency !== 'USDT' || !symbol.endsWith('USDTM') || !Number.isFinite(turnover) || turnover <= 0) continue;
+    // Historical research must not include contracts listed after its first candle.
+    // Unknown listing dates are excluded when a historical start is explicitly supplied.
+    if (earliestStartMs !== null && (!Number.isSafeInteger(firstOpenDate) || firstOpenDate > earliestStartMs)) continue;
     const previous = unique.get(symbol);
-    if (!previous || turnover > previous.turnoverOf24h) unique.set(symbol, { symbol, turnoverOf24h: turnover });
+    if (!previous || turnover > previous.turnoverOf24h) unique.set(symbol, {
+      symbol, turnoverOf24h: turnover,
+      firstOpenDate: Number.isSafeInteger(firstOpenDate) ? firstOpenDate : null,
+    });
   }
   return [...unique.values()].sort((a, b) => b.turnoverOf24h - a.turnoverOf24h || a.symbol.localeCompare(b.symbol)).slice(0, limit);
 }
