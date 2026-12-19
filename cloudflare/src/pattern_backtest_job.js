@@ -16,7 +16,7 @@ const DOWNLOAD_REQUEST_RESERVE = 8;
 const DOWNLOAD_MAX_PAGES_PER_TICK = 12;
 function estimateDatasetRequests(config) {
   const klinePages = Math.ceil(config.backtestBars / KLINE_PAGE) + 2;
-  const fundingDays = config.backtestBars * tfMs(config.timeframe) / 86400000;
+  const fundingDays = config.backtestBars * tfMs(config.backtestTimeframe || config.timeframe) / 86400000;
   const fundingChunks = Math.max(1, Math.ceil(fundingDays / 30));
   return { klinePages, fundingChunks, total: klinePages + fundingChunks };
 }
@@ -25,7 +25,7 @@ export async function startPatternBacktest(db, symbols, actor, options = {}) {
   const existing = await store.kvGet(db, JOB_KEY, null);
   if (existing?.active) throw new Error("a pattern backtest is already running");
   const baseConfig = await patternConfig(db);
-  const config = validateLinePatternConfig({ ...baseConfig, ...(options.timeframe ? { timeframe: options.timeframe } : {}) });
+  const config = validateLinePatternConfig({ ...baseConfig, ...(options.timeframe ? { backtestTimeframe: options.timeframe } : {}) });
   const estimate = estimateDatasetRequests(config);
   if (estimate.total > REQUEST_BUDGET) {
     throw new Error(`backtest dataset needs ${estimate.total} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows); current timeframe/history exceeds the safe per-run budget of ${REQUEST_BUDGET}. Reduce timeframe or backtestBars.`);
@@ -34,7 +34,7 @@ export async function startPatternBacktest(db, symbols, actor, options = {}) {
   const job = {
     active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
     reports: {}, errors: {}, attempts: {}, started_at: now, updated_at: now, started_by: String(actor),
-    timeframe: config.timeframe, bars: config.backtestBars, folds: config.backtestFolds, config,
+    timeframe: config.backtestTimeframe, bars: config.backtestBars, folds: config.backtestFolds, config,
   };
   if (!job.symbols.length) throw new Error("no symbols configured for backtest");
   await store.kvSet(db, JOB_KEY, job);
@@ -123,20 +123,21 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
   if (!job.active) return { active: false, completed: !!job.completed, job };
   if (Array.isArray(universeSymbols) && universeSymbols.length) job = await extendPatternBacktestUniverse(db, universeSymbols);
   const config = validateLinePatternConfig(job.config || await patternConfig(db));
+  const backtestConfig = validateLinePatternConfig({ ...config, timeframe: config.backtestTimeframe || config.timeframe });
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
     await recordPatternBacktestHistory(db, job, now);
     return { active: false, completed: true, job };
   }
 
-  const symbol = job.symbols[job.index], tf = config.timeframe, step = tfMs(tf);
+  const symbol = job.symbols[job.index], tf = backtestConfig.timeframe, step = tfMs(tf);
   try {
     // Candle acquisition is checkpointed page-by-page. The original implementation
     // required all 27 Kline pages plus funding in one invocation, which could defer
     // forever after the live scanner had consumed part of the shared request budget.
     let dataset = await store.kvGet(db, datasetKey(symbol, tf), null);
     if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
-      const estimate = estimateDatasetRequests(config);
+      const estimate = estimateDatasetRequests(backtestConfig);
       if (estimate.total > REQUEST_BUDGET) {
         job.active = false;
         job.blocked = true;
@@ -229,10 +230,10 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.progressState = null;
     }
 
-    const chunk = patternWalkForwardStep(symbol, dataset.candles, dataset.funding, config, job.progressState || null, {
-      folds: config.backtestFolds,
-      decisionStepBars: config.backtestStepBars,
-      maxDecisions: config.backtestDecisionsPerTick,
+    const chunk = patternWalkForwardStep(symbol, dataset.candles, dataset.funding, backtestConfig, job.progressState || null, {
+      folds: backtestConfig.backtestFolds,
+      decisionStepBars: backtestConfig.backtestStepBars,
+      maxDecisions: backtestConfig.backtestDecisionsPerTick,
     });
     job.errors ||= {};
     delete job.errors[symbol];
