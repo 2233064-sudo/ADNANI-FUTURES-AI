@@ -116,8 +116,8 @@ test("target projection percentile is bounded and defaults to a conservative low
 
 test("all setup target fallbacks use the current robust projection helper", () => {
   const source = readFileSync(new URL("../src/line_pattern_strategy.js", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /\\bprojectedTarget\\s*\\(/);
-  assert.match(source, /projectedTargetFromMatches\\(patterns\\.matches/);
+  assert.doesNotMatch(source, /\bprojectedTarget\s*\(/);
+  assert.match(source, /projectedTargetFromMatches\(patterns\.matches/);
 });
 
 test("strategy ignores forming candles and requires configured closed history", () => {
