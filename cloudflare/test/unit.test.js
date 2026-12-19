@@ -25,7 +25,7 @@ test("settings validation enforces the 1% risk cap and 50-symbol universe limits
   assert.throws(() => validateSetting("risk_pct", 1.5));
   assert.equal(validateSetting("risk_pct", "0.5"), 0.5);
   assert.throws(() => validateSetting("nope", 1));
-  assert.throws(() => validateSetting("symbols", Array.from({ length: 51 }, (_, i) => `C${i}USDTM`)); // > 50
+  assert.throws(() => validateSetting("symbols", Array.from({ length: 51 }, (_, i) => `C${i}USDTM`))); // > 50
   assert.throws(() => validateSetting("symbols", ["x$y"]));
   assert.deepEqual(validateSetting("symbols", ["BTC", "eth-usdt", "SOL/USDT", "XRPUSDTM"]), ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM"]);
   assert.equal(validateSetting("timeframes", ["1h", "4h"], { symbols: Array.from({ length: 50 }, (_, i) => `C${i}USDTM`), timeframes: ["1h"] }).length, 2); // 50 x 2 = 100 pairs allowed
