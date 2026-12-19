@@ -24,5 +24,7 @@ jobs:
           node-version: "22"
       - name: Syntax-check research runner
         run: node --check scripts/paired_pattern_ab.mjs
+      - name: Generate build-time brand module
+        run: node build.mjs
       - name: Run strategy and worker tests
         run: npm test
