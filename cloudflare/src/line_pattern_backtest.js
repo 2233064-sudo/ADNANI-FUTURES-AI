@@ -227,7 +227,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       continue;
     }
     const p = decision.signal;
-    const regimeFeatures = higherTimeframeRegimeFilter ? higherTimeframeRegimeFeatures(higherTimeframeCandles, higherTimeframe, signalAt, higherTimeframeRegimeFilter) : null;
+    const regimeFeatures = higherTimeframeCandles ? higherTimeframeRegimeFeatures(higherTimeframeCandles, higherTimeframe, signalAt, higherTimeframeRegimeFilter || {}) : null;
     const regimeRejected = higherTimeframeRegimeRejections(regimeFeatures, p.direction, higherTimeframeRegimeFilter);
     if (regimeRejected.length) {
       for (const reason of regimeRejected) state.rejections[`regime:${reason}`] = (state.rejections[`regime:${reason}`] || 0) + 1;
