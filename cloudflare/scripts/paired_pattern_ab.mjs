@@ -152,6 +152,7 @@ report.verdict = {
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
+process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, verdict: report.verdict, errors: report.errors }, null, 2) + "\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
