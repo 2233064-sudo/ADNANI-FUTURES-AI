@@ -84,6 +84,8 @@ test("tracking queue prioritizes the oldest unprocessed signal without mutating 
   const ordered = prioritizeTrackingSignals(newestFirst);
   assert.deepEqual(ordered.map((x) => x.id), ["old", "middle", "new"]);
   assert.deepEqual(newestFirst.map((x) => x.id), ["new", "old", "middle"]);
+  const tied = prioritizeTrackingSignals([{ id: "later", bar_time: 10, last_tracked_bar: 10, created_at: "2026-01-02T00:00:00Z" }, { id: "earlier", bar_time: 10, last_tracked_bar: 10, created_at: "2026-01-01T00:00:00Z" }]);
+  assert.deepEqual(tied.map((x) => x.id), ["earlier", "later"]);
 });
 
 
