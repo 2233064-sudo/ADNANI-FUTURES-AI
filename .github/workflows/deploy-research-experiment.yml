@@ -5,6 +5,9 @@ on:
     paths: ["cloudflare/**", ".github/workflows/deploy-research-experiment.yml"]
 permissions:
   contents: read
+concurrency:
+  group: research-experiment-deploy
+  cancel-in-progress: true
 jobs:
   deploy-research:
     runs-on: ubuntu-24.04
