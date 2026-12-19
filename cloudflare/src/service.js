@@ -129,46 +129,58 @@ export async function issue(db, d, s, contract, fundingRate) {
 }
 
 /** Update outcomes of active signals for a pair with closed candles after the signal bar. Levels are never touched. */
-const EVENT_REASON = { TP1_OPEN: "TP1 reached; 50% closed, stop moved to break-even", SL: "stop loss hit", TP1_BE: "TP1 then break-even stop", TP1_TP2: "TP1 and TP2 reached", EXPIRED: "expiry reached without TP1 or SL", TP1_EXPIRED: "TP1 reached, remainder expired" };
+const EVENT_REASON = { TP1_OPEN: "TP1 reached; 50% closed, stop moved to break-even", SL: "stop loss hit", TP1_BE: "TP1 then break-even stop", TP1_TP2: "TP1 and TP2 reached", TP1: "take profit reached" };
 export async function track(db, kc, sym, tf, s, now = Date.now()) {
   const act = await activeSignals(db, sym, tf, { tracking: true });
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
-  const expiryBarsOf = (a) => {
-    const n = Number(a.expiry_bars);
-    return Number.isInteger(n) && n > 0 ? n : Math.max(1, Math.trunc(Number(s.signal_expiry_bars) || 24));
-  };
-  const oldest = Math.min(...act.map((a) => a.bar_time));
-  const maxExpiryEnd = Math.max(...act.map((a) => a.bar_time + step * expiryBarsOf(a)));
-  const expiryEnd = Math.min(end, maxExpiryEnd);
-  const candles = await kc.klines(sym, tf, oldest + step, expiryEnd, { nowMs: now });
+  const oldestCursor = Math.min(...act.map((a) => Number(a.last_tracked_bar) || a.bar_time));
+  const fetchStart = oldestCursor + step;
+  if (fetchStart > end) return [];
+  const candles = await kc.klines(sym, tf, fetchStart, end, { nowMs: now, maxPages: 50 });
+  if (!candles.length) return [];
   const changed = [];
   let funding = [];
-  if (expiryEnd > oldest + step) {
-    try { funding = await kc.fundingHistory(sym, oldest + step, expiryEnd); }
-    catch (e) {
-      await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
-      return changed;
-    }
+  try { funding = await kc.fundingHistory(sym, fetchStart, end); }
+  catch (e) {
+    await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
+    return changed;
   }
   for (const a of act) {
-    const expiryBars = expiryBarsOf(a);
-    const lastEligibleBar = a.bar_time + step * expiryBars;
-    const future = candles.filter((c) => c.ts > a.bar_time && c.ts <= lastEligibleBar);
+    const key = `signal:tracker:${a.id}`;
+    const savedRow = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+    let saved = null;
+    try { saved = savedRow?.value ? JSON.parse(savedRow.value) : null; } catch { saved = null; }
+    const cursor = Number(saved?.lastTs) || Number(a.last_tracked_bar) || a.bar_time;
+    const future = candles.filter((x) => x.ts > cursor);
     if (!future.length) continue;
-    // continuity check: never evaluate an outcome across missing bars
-    if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
+    // Never infer a TP/SL outcome across missing candles.
+    if (future[0].ts !== cursor + step || findGaps(future, tf).length) {
+      await log(db, "WARN", "track", `${a.id}: gap in candles after ${cursor}; outcome postponed`);
+      continue;
+    }
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, future.length, {
+      fee: s.taker_fee, slipBps: s.slippage_bps, funding, disableExpiry: true, state: saved,
+    });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
     const lastBar = future[future.length - 1].ts;
-    if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
-    const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z") : null;
+    if (r.result_r === null) {
+      await db.batch([
+        db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=? AND status IN ('ACTIVE','TP1_OPEN')").bind(lastBar, a.id),
+        db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+          .bind(key, JSON.stringify(r.state)),
+      ]);
+      if (st !== a.status && !a.admin_state) changed.push(await getSignal(db, a.id));
+      continue;
+    }
+    const closed = new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z");
     await db.batch([
-      db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=?").bind(st, closed, r.result_r !== null ? r.exit_price : null, r.result_r, lastBar, a.id),
-      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?,?,?,?,?,?,'tracker')").bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events }),
-        `${a.id}:${st}`, r.result_r !== null ? r.exit_price : st === "TP1_OPEN" ? a.tp1 : null, EVENT_REASON[st] || st),
+      db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=? AND status IN ('ACTIVE','TP1_OPEN')")
+        .bind(st, closed, r.exit_price, r.result_r, lastBar, a.id),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?,?,?,?,?,?,'tracker')")
+        .bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events }), `${a.id}:${st}`, r.exit_price, EVENT_REASON[st] || st),
+      db.prepare("DELETE FROM af_kv WHERE key=?").bind(key),
     ]);
-    // cancelled / invalidated signals are still measured, but never announced again
     if (!a.admin_state) changed.push(await getSignal(db, a.id));
   }
   return changed;
