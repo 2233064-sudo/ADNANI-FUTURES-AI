@@ -30,7 +30,7 @@ jobs:
         run: npm test
       - name: Run isolated 3-symbol checkpointed A/B research
         env:
-          AB_SYMBOLS: "BTC-USDT,ETH-USDT,SOL-USDT"
+          AB_SYMBOLS: "XBTUSDTM,ETHUSDTM,SOLUSDTM"
           AB_UNIVERSE_LIMIT: "3"
           AB_CANDIDATE_POOL: "3"
           AB_BARS: "5500"
