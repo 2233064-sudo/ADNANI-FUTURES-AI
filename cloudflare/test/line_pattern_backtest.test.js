@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
+import { calculateFirstTargetPrice, patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
 import { DEFAULT_LINE_PATTERN_CONFIG } from "../src/line_pattern_strategy.js";
 
 function series(n) {
@@ -42,4 +42,20 @@ test("pattern walk-forward reports OOS folds and explicit cost assumptions witho
   assert.equal(report.rejection_diagnostics.accepted_trades, report.metrics.total_trades);
   assert.ok(report.rejection_diagnostics.decisions_evaluated > 0);
   assert.ok(Object.values(report.rejection_diagnostics).every((value) => Number.isFinite(value) && value >= 0));
+});
+
+
+test("staged TP1 is placed at the requested R multiple before the final target", () => {
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 112, 1), 102);
+  assert.equal(calculateFirstTargetPrice("SHORT", 100, 102, 88, 1.5), 97);
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 104, null), 104);
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 101, 1), null);
+  assert.equal(calculateFirstTargetPrice("SHORT", 100, 102, 99, 1), null);
+});
+
+test("walk-forward validates staged TP1 R against the minimum final target R", () => {
+  const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
+  assert.throws(() => patternWalkForward("BTC", series(3120), [], config, { folds: 2, firstTargetR: 2.5 }), /firstTargetR/);
+  const report = patternWalkForward("BTC", series(3120), [], config, { folds: 2, firstTargetR: 1 });
+  assert.equal(report.assumptions.first_target_r, 1);
 });
