@@ -20,10 +20,14 @@ const end = Number.isFinite(requestedEnd) && requestedEnd > 0
   : Math.floor(now / interval) * interval - interval;
 const start = end - (BARS - 1) * interval;
 const kucoin = new KuCoin();
+const CANDIDATE_POOL_LIMIT = Number(process.env.AB_CANDIDATE_POOL || Math.min(200, UNIVERSE_LIMIT + 25));
+if (!Number.isInteger(CANDIDATE_POOL_LIMIT) || CANDIDATE_POOL_LIMIT < UNIVERSE_LIMIT || CANDIDATE_POOL_LIMIT > 200) {
+  throw new Error("AB_CANDIDATE_POOL must be an integer between AB_UNIVERSE_LIMIT and 200");
+}
 const contractSnapshot = SYMBOL_OVERRIDE ? [] : await kucoin.activeContracts();
-const selectedContracts = SYMBOL_OVERRIDE ? [] : selectTopUsdtmContracts(contractSnapshot, UNIVERSE_LIMIT);
+const selectedContracts = SYMBOL_OVERRIDE ? [] : selectTopUsdtmContracts(contractSnapshot, CANDIDATE_POOL_LIMIT, start);
 const SYMBOLS = SYMBOL_OVERRIDE || selectedContracts.map((x) => x.symbol);
-if (!SYMBOLS.length) throw new Error("no eligible KuCoin USDT-M contracts found");
+if (!SYMBOLS.length) throw new Error("no eligible KuCoin USDT-M contracts with sufficient listing age found");
 
 function statusCounts(trades) {
   const count = (fn) => trades.filter(fn).length;
@@ -107,8 +111,11 @@ const report = {
   methodology: {
     symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
     universe_limit: UNIVERSE_LIMIT,
-    universe_selection: SYMBOL_OVERRIDE ? "explicit AB_SYMBOLS override" : "current active USDT-settled perpetuals ranked by 24h turnover",
+    candidate_pool_limit: CANDIDATE_POOL_LIMIT,
+    universe_selection: SYMBOL_OVERRIDE ? "explicit AB_SYMBOLS override" : "ranked active USDT-M candidates with firstOpenDate <= historical window start; retain first 65 passing strict candle/funding/4h validation",
     universe_snapshot: SYMBOL_OVERRIDE ? null : selectedContracts,
+    selected_symbols: [],
+    rejected_candidates: {},
     survivorship_bias_warning: SYMBOL_OVERRIDE ? null : "Current active-contract snapshot is not survivorship-bias-free for historical backtests; exploratory only.",
     decision_step_bars: STEP, warmup_bars: baseConfig.historyBars,
     window_start_ts: start, window_end_ts_inclusive: end, window_end_exclusive: end + interval,
@@ -125,7 +132,9 @@ const report = {
 const tuned = Object.fromEntries(Object.keys(TUNING_CANDIDATES).map((key) => [key, []]));
 const qualityFiltered = Object.fromEntries(Object.keys(QUALITY_FILTERS).map((key) => [key, []]));
 const all = { legacy_best_match: [], robust_quantile: [] };
+const acceptedSymbols = [];
 for (const symbol of SYMBOLS) {
+  if (!SYMBOL_OVERRIDE && acceptedSymbols.length >= UNIVERSE_LIMIT) break;
   process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
   try {
     const [candles, funding, regimeCandles] = await Promise.all([
@@ -188,8 +197,12 @@ for (const symbol of SYMBOLS) {
       report.by_symbol[symbol][`quality_${candidate}`].rejection_diagnostics = result.rejection_diagnostics;
       process.stdout.write(`${symbol} quality_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
     }
+    acceptedSymbols.push(symbol);
   } catch (error) {
+    delete report.datasets[symbol];
+    delete report.by_symbol[symbol];
     report.errors[symbol] = String(error?.message || error);
+    process.stdout.write(`Rejected ${symbol}: ${report.errors[symbol]}\n`);
   }
 }
 
@@ -198,7 +211,7 @@ for (const mode of ["legacy_best_match", "robust_quantile"]) {
   report.combined[mode] = {
     metrics: metrics(all[mode], 10000, 1),
     outcomes: statusCounts(all[mode]),
-    trades_by_symbol: Object.fromEntries(SYMBOLS.map((symbol) => [
+    trades_by_symbol: Object.fromEntries((SYMBOL_OVERRIDE ? SYMBOLS : acceptedSymbols).map((symbol) => [
       symbol, (report.by_symbol[symbol]?.[mode]?.outcomes?.trades ?? 0),
     ])),
     fold_metrics: Array.from({ length: FOLDS }, (_, index) => {
@@ -304,18 +317,23 @@ for (const [candidate, trades] of Object.entries(tuned)) {
 }
 const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only && v.training_folds_consistent).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
 if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
+const targetSymbols = SYMBOL_OVERRIDE ? SYMBOLS : acceptedSymbols;
+report.methodology.symbols = targetSymbols;
+report.methodology.selected_symbols = targetSymbols;
+report.methodology.rejected_candidates = report.errors;
 const coveredSymbols = Object.keys(report.datasets).length;
-const universeSelectionComplete = SYMBOL_OVERRIDE ? true : selectedContracts.length === UNIVERSE_LIMIT;
-const coverage = coveredSymbols / SYMBOLS.length;
-const datasetComplete = coveredSymbols === SYMBOLS.length;
-const complete = datasetComplete && universeSelectionComplete && Object.keys(report.errors).length === 0;
+const universeSelectionComplete = SYMBOL_OVERRIDE ? true : acceptedSymbols.length === UNIVERSE_LIMIT;
+const expectedSymbols = SYMBOL_OVERRIDE ? SYMBOLS.length : UNIVERSE_LIMIT;
+const coverage = coveredSymbols / expectedSymbols;
+const datasetComplete = coveredSymbols === expectedSymbols;
+const complete = datasetComplete && universeSelectionComplete && (SYMBOL_OVERRIDE ? Object.keys(report.errors).length === 0 : true);
 report.verdict = {
   dataset_complete: datasetComplete,
   requested_universe_size: SYMBOLS.length,
   universe_selection_complete: universeSelectionComplete,
   dataset_coverage_sufficient: complete,
   dataset_coverage: `${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)`,
-  same_dataset_for_both_modes: complete && SYMBOLS.every((s) => report.datasets[s]?.sha256),
+  same_dataset_for_both_modes: complete && targetSymbols.every((s) => report.datasets[s]?.sha256),
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
     report.combined.robust_quantile.metrics.total_trades >= MIN_SAMPLE_TRADES,
