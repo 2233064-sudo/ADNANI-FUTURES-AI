@@ -18,6 +18,21 @@ test("live simulation remains open beyond the legacy expiry bar count", () => {
   assert.equal(result.state.lastTs, candles.at(-1).ts);
 });
 
+test("partial TP1 state survives a cron boundary until the moved stop is hit", () => {
+  const base = Math.floor(1_800_000_000_000 / H) * H;
+  const first = simulate("LONG", 100, 90, 110, 120, base, [
+    candle(base + H, { high: 111 }),
+  ], 24, { fee: 0, slipBps: 0, disableExpiry: true });
+  assert.equal(first.status, "TP1_OPEN");
+  assert.equal(first.state.remaining, 0.5);
+  assert.equal(first.state.stop, 100);
+  const second = simulate("LONG", 100, 90, 110, 120, base, [
+    candle(base + 2 * H, { low: 99 }),
+  ], 24, { fee: 0, slipBps: 0, disableExpiry: true, state: first.state });
+  assert.equal(second.status, "TP1_BE");
+  assert.equal(second.result_r, 0.5);
+  assert.equal(second.events.at(-1).event, "BREAKEVEN");
+});
 test("incremental live tracker does not expire an open signal after 24 bars", async () => {
   const base = Math.floor(1_800_000_000_000 / H) * H;
   const signal = {
