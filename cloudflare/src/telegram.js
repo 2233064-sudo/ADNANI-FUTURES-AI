@@ -313,6 +313,8 @@ async function doAdmin(env, cmd, args, actor) {
       }
       if (args[0] === "backtest" && args[1] === "status") {
         const job = await import("./pattern_backtest_job.js");
+        const universe = await store.kvGet(db, "universe:active", null);
+        if (universe?.symbols?.length) await job.extendPatternBacktestUniverse(db, universe.symbols);
         return { html: job.formatPatternBacktest(await job.patternBacktestStatus(db)) };
       }
       if (args[0] === "backtest" && args[1] === "history") {
