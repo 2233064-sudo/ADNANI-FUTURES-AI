@@ -71,7 +71,7 @@ const report = {
 
 const all = { legacy_best_match: [], robust_quantile: [] };
 for (const symbol of SYMBOLS) {
-  process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\\n`);
+  process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
   try {
     const [candles, funding] = await Promise.all([
       kucoin.klines(symbol, TIMEFRAME, start, end, { closedOnly: true, nowMs: now, maxPages: 50 }),
@@ -95,7 +95,7 @@ for (const symbol of SYMBOLS) {
       report.by_symbol[symbol] ||= {};
       report.by_symbol[symbol][mode] = compact(result);
       all[mode].push(...result.trades);
-      process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\\n`);
+      process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\n`);
     }
   } catch (error) {
     report.errors[symbol] = String(error?.message || error);
@@ -144,6 +144,6 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
   for (const [symbol, data] of Object.entries(report.datasets)) lines.push(`- ${symbol}: ${data.candles} candles, ${data.funding_rows} funding rows, SHA-256 ${data.sha256}`);
   if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\\n") + "\\n");
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
 }
 if (!complete) process.exitCode = 2;
