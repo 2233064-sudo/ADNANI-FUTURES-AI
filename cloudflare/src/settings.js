@@ -42,7 +42,7 @@ export const GLOBAL_SCHEMA = {
   notify_subscribers: { type: "bool", default: true, help: "Also deliver signals to subscribers whose plan includes 'signals'", group: "telegram" },
 };
 // Free plan: 4 pairs per cron minute (CPU + 50 subrequests) -> 30 pairs are evaluated within ~8 min of a close.
-export const MAX_SYMBOLS = 15, MAX_PAIRS = 30;
+export const MAX_SYMBOLS = 50, MAX_PAIRS = 100;
 
 export function validateSetting(key, value, current = null) {
   if (!(key in GLOBAL_SCHEMA)) throw new Error(`unknown setting '${key}'`);
@@ -51,7 +51,7 @@ export function validateSetting(key, value, current = null) {
     v = [...new Set(v.map((x) => parseSymbolInput(x)))];
     for (const x of v) if (!/^[A-Z0-9]{2,26}USDTM$/.test(x)) throw new Error(`invalid USDT-M symbol: ${x}`);
     if (!v.length) throw new Error("at least one symbol is required");
-    if (v.length > MAX_SYMBOLS) throw new Error(`at most ${MAX_SYMBOLS} symbols (Cloudflare Free plan limits)`);
+    if (v.length > MAX_SYMBOLS) throw new Error(`at most ${MAX_SYMBOLS} configured symbols`);
   }
   if (key === "timeframes") {
     v = [...new Set(v)];
