@@ -87,9 +87,9 @@ test("optimized rolling correlation matches the reference z-score/Pearson calcul
 
 test("robust target projection uses a conservative quantile across all dominant matches", () => {
   const matches = [
-    { direction: "LONG", path: [1, 1.02, 1.05] },
-    { direction: "LONG", path: [1, 1.03, 1.10] },
-    { direction: "LONG", path: [1, 1.04, 1.50] }, // isolated extreme must not set the target
+    { direction: "LONG", similarity: 0.80, path: [1, 1.02, 1.05] },
+    { direction: "LONG", similarity: 0.85, path: [1, 1.03, 1.10] },
+    { direction: "LONG", similarity: 0.99, path: [1, 1.04, 1.50] }, // isolated extreme must not set the target
     { direction: "SHORT", path: [1, 0.90, 0.80] },
     { direction: "SHORT", path: [1, 0.88, 0.84] },
   ];
