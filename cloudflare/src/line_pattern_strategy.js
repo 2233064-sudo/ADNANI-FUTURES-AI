@@ -4,6 +4,7 @@
 
 export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   timeframe: "1m",
+  backtestTimeframe: "5m",
   historyBars: 3000,
   patternBars: 60,
   matchCount: 20,
@@ -48,6 +49,7 @@ const tfMs = (tf) => { if (!Object.hasOwn(TF_MS, tf)) throw new Error(`unsupport
 export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
   if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
+  if (!Object.hasOwn(TF_MS, c.backtestTimeframe)) throw new Error(`unsupported backtest timeframe ${c.backtestTimeframe}`);
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
