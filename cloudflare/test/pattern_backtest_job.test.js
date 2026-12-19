@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import { startPatternBacktest, processPatternBacktest, patternBacktestStatus, patternBacktestHistory, recordPatternBacktestHistory, formatPatternBacktestHistory } from "../src/pattern_backtest_job.js";
 import { updatePatternConfig } from "../src/pattern_mode.js";
+import { extendPatternBacktestUniverse } from "../src/pattern_backtest_job.js";
 
 test("backtest data download is deferred without consuming attempts when request budget is low", { skip: !sqliteAvailable }, async () => {
   const db = makeD1();
@@ -82,6 +83,29 @@ test("completed pattern backtests are retained as compact, idempotent history re
     assert.ok(formatted.includes("تاریخچه بک‌تست‌های الگو"));
     assert.ok(formatted.includes("XBTUSDTM: 42 معامله"));
     assert.ok(formatted.includes("نمادهای ردشده: ETHUSDTM"));
+  } finally {
+    db.raw.close();
+  }
+});
+
+
+test("active pattern backtest expands to the discovered 50-symbol universe without resetting progress", { skip: !sqliteAvailable }, async () => {
+  const db = makeD1();
+  try {
+    await startPatternBacktest(db, ["XBTUSDTM", "ETHUSDTM", "SOLUSDTM"], "test-admin");
+    const before = await patternBacktestStatus(db);
+    before.index = 2;
+    before.reports.XBTUSDTM = { metrics: { total_trades: 0 } };
+    await (await import("../src/store.js")).kvSet(db, "pattern:backtest:job", before);
+
+    const expanded = await extendPatternBacktestUniverse(db, [
+      "XBTUSDTM", "ETHUSDTM", "SOLUSDTM",
+      ...Array.from({ length: 47 }, (_, i) => `COIN${String(i + 1).padStart(2, "0")}USDTM`),
+    ]);
+    assert.equal(expanded.symbols.length, 50);
+    assert.equal(expanded.index, 2);
+    assert.ok(expanded.reports.XBTUSDTM);
+    assert.equal(expanded.symbols[0], "XBTUSDTM");
   } finally {
     db.raw.close();
   }
