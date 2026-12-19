@@ -40,7 +40,7 @@ function compact(report) {
     rejection_diagnostics: report.rejection_diagnostics,
     trades: report.trades.map((t) => ({
       symbol: t.symbol, fold: t.fold, direction: t.direction, setup: t.setup,
-      setup_reference: t.setup_reference, entry_ts: t.entry_ts, exit_ts: t.exit_ts,
+      setup_reference: t.setup_reference, higher_timeframe_regime: t.higher_timeframe_regime, entry_ts: t.entry_ts, exit_ts: t.exit_ts,
       signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, tp1: t.tp1, take_profit: t.take_profit, first_target_r: t.first_target_r,
       net_rr: t.net_rr, similarity: t.similarity, dominance: t.dominance, score: t.score,
       result_r: t.result_r, status: t.status, bars_held: t.bars_held,
@@ -62,6 +62,7 @@ const TUNING_CANDIDATES = {
   quality_strict: { qualityFilterMode: "strict" },
   drift_guard: { entryDriftGuardEnabled: true },
   quality_balanced_drift: { qualityFilterMode: "balanced", entryDriftGuardEnabled: true },
+  htf_4h_alignment_slope: { higherTimeframeRegimeFilter: { mode: "alignment_slope", fastPeriod: 20, slowPeriod: 50, slopeBars: 5 } },
   staged_tp1_1r: { firstTargetR: 1.0 },
   staged_tp1_1_25r: { firstTargetR: 1.25 },
   staged_tp1_1_5r: { firstTargetR: 1.5 },
@@ -117,18 +118,23 @@ const all = { legacy_best_match: [], robust_quantile: [] };
 for (const symbol of SYMBOLS) {
   process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
   try {
-    const [candles, funding] = await Promise.all([
+    const [candles, funding, regimeCandles] = await Promise.all([
       kucoin.klines(symbol, TIMEFRAME, start, end, { closedOnly: true, nowMs: now, maxPages: 50 }),
       kucoin.fundingHistory(symbol, start, end + interval),
+      kucoin.klines(symbol, "4h", Math.floor(start / tfMs("4h")) * tfMs("4h"), end, { closedOnly: true, nowMs: now, maxPages: 50 }),
     ]);
     if (candles.length !== BARS) throw new Error(`incomplete candle history: ${candles.length}/${BARS}`);
     const gaps = findGaps(candles, TIMEFRAME);
     if (gaps.length) throw new Error(`candle gaps detected: ${gaps.length}`);
     if (!funding.length) throw new Error("funding history is empty; refusing to treat missing funding as zero");
-    const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding })).digest("hex");
+    const regimeGaps = findGaps(regimeCandles, "4h");
+    if (regimeGaps.length) throw new Error("4h regime candle gaps detected: " + regimeGaps.length);
+    if (regimeCandles.length < 60) throw new Error("insufficient 4h regime history: " + regimeCandles.length + "/60");
+    const sha256 = createHash("sha256").update(JSON.stringify({ candles, funding, regimeCandles })).digest("hex");
     report.datasets[symbol] = {
       candles: candles.length, funding_rows: funding.length, first_ts: candles[0].ts,
       last_ts: candles.at(-1).ts, sha256, gaps: gaps.length,
+      regime_4h_candles: regimeCandles.length, regime_4h_gaps: regimeGaps.length,
     };
 
     for (const mode of ["legacy_best_match", "robust_quantile"]) {
@@ -142,10 +148,11 @@ for (const symbol of SYMBOLS) {
       process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\n`);
     }
     for (const [candidate, overrides] of Object.entries(TUNING_CANDIDATES)) {
-      const { firstTargetR = null, ...configOverrides } = overrides;
+      const { firstTargetR = null, higherTimeframeRegimeFilter = null, ...configOverrides } = overrides;
       const config = validateLinePatternConfig({ ...baseConfig, ...configOverrides, targetProjectionMode: "robust_quantile" });
       const result = patternWalkForward(symbol, candles, funding, config, {
         folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3, firstTargetR,
+        higherTimeframeCandles: regimeCandles, higherTimeframe: "4h", higherTimeframeRegimeFilter,
       });
       report.by_symbol[symbol][`tuned_${candidate}`] = compact(result);
       tuned[candidate].push(...result.trades);

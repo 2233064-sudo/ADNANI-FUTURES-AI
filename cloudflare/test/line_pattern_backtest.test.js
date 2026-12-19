@@ -70,3 +70,30 @@ test("staged TP1 uses stop-first conservative handling when TP1 and breakeven sh
   assert.equal(result.result_r, 0.5);
   assert.deepEqual(result.events.map((x) => x.event), ["TP1", "BREAKEVEN"]);
 });
+
+import { higherTimeframeRegimeFeatures, higherTimeframeRegimeRejections } from "../src/line_pattern_backtest.js";
+test("4h regime uses only candles fully closed at the 1h decision timestamp", () => {
+  const h = 4 * 60 * 60 * 1000;
+  const candles = Array.from({ length: 70 }, (_, i) => {
+    const close = 100 + i * 0.5;
+    return { ts: i * h, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
+  });
+  const before = higherTimeframeRegimeFeatures(candles, "4h", 69 * h + 3 * 60 * 60 * 1000);
+  const after = higherTimeframeRegimeFeatures(candles, "4h", 70 * h);
+  assert.equal(before.closedBars, 69);
+  assert.equal(after.closedBars, 70);
+  assert.equal(before.lastClosedTs, candles[68].ts);
+  assert.equal(after.lastClosedTs, candles[69].ts);
+  assert.deepEqual(higherTimeframeRegimeRejections(null, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_data_unavailable"]);
+});
+test("4h regime gate rejects entries against completed higher-timeframe trend", () => {
+  const h = 4 * 60 * 60 * 1000;
+  const candles = Array.from({ length: 70 }, (_, i) => {
+    const close = 200 - i * 0.5;
+    return { ts: i * h, open: close + 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
+  });
+  const features = higherTimeframeRegimeFeatures(candles, "4h", 70 * h);
+  assert.equal(features.regime, "BEAR");
+  assert.deepEqual(higherTimeframeRegimeRejections(features, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_regime_not_aligned"]);
+  assert.deepEqual(higherTimeframeRegimeRejections(features, "SHORT", { mode: "alignment_slope" }), []);
+});

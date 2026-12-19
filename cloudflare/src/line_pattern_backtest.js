@@ -58,6 +58,47 @@ export function entryQualityRejections(features, filter = {}) {
 
 const configBacktestFolds = (cfg) => Number(cfg?.backtestFolds || 4);
 
+export function higherTimeframeRegimeFeatures(candles, timeframe, signalAt, { fastPeriod = 20, slowPeriod = 50, slopeBars = 5 } = {}) {
+  if (!Array.isArray(candles) || !Number.isFinite(signalAt) || !Number.isInteger(fastPeriod) ||
+      !Number.isInteger(slowPeriod) || !Number.isInteger(slopeBars) || fastPeriod < 2 ||
+      slowPeriod <= fastPeriod || slopeBars < 1) return null;
+  let lo = 0, hi = candles.length;
+  const duration = tfMs(timeframe);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (Number(candles[mid]?.ts) + duration <= signalAt) lo = mid + 1;
+    else hi = mid;
+  }
+  const closed = candles.slice(0, lo);
+  if (closed.length < slowPeriod + slopeBars) return null;
+  const closes = closed.map(c => Number(c.close));
+  if (closes.some(x => !Number.isFinite(x) || x <= 0)) return null;
+  const ema = period => {
+    const alpha = 2 / (period + 1);
+    let value = closes[0];
+    const out = [value];
+    for (let i = 1; i < closes.length; i++) { value = closes[i] * alpha + value * (1 - alpha); out.push(value); }
+    return out;
+  };
+  const fast = ema(fastPeriod), slow = ema(slowPeriod);
+  const currentFast = fast.at(-1), currentSlow = slow.at(-1), priorSlow = slow[slow.length - 1 - slopeBars];
+  const slopePct = priorSlow > 0 ? (currentSlow - priorSlow) / priorSlow : null;
+  if (![currentFast, currentSlow, slopePct].every(Number.isFinite)) return null;
+  const regime = currentFast > currentSlow && slopePct > 0 ? "BULL"
+    : currentFast < currentSlow && slopePct < 0 ? "BEAR" : "NEUTRAL";
+  return { timeframe, closedBars: closed.length, lastClosedTs: closed.at(-1).ts, fastEma: currentFast, slowEma: currentSlow, slowSlopePct: slopePct, regime };
+}
+export function higherTimeframeRegimeRejections(features, direction, filter = null) {
+  if (!filter) return [];
+  if (!features) return ["higher_timeframe_data_unavailable"];
+  if (filter.mode === "alignment_slope") {
+    const required = direction === "LONG" ? "BULL" : "BEAR";
+    return features.regime === required ? [] : ["higher_timeframe_regime_not_aligned"];
+  }
+  return ["unsupported_higher_timeframe_filter"];
+}
+
+
 function foldBounds(warmup, usable, folds, fold) {
   return {
     start: warmup + Math.floor(usable * (fold + 1) / (folds + 1)),
@@ -88,6 +129,7 @@ export function calculateFirstTargetPrice(direction, entry, stopLoss, takeProfit
 export function patternWalkForwardStep(symbol, candles, funding = [], inputConfig = {}, stateInput = null, {
   folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3,
   decisionStepBars = inputConfig.backtestStepBars || 5, maxDecisions = 3, progress = null, entryQualityFilter = null, firstTargetR = null,
+  higherTimeframeCandles = null, higherTimeframe = "4h", higherTimeframeRegimeFilter = null,
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
   if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
@@ -101,7 +143,9 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   const step = tfMs(config.timeframe), warmup = config.historyBars, usable = candles.length - warmup;
   const fingerprint = JSON.stringify({
     symbol, timeframe: config.timeframe, folds, decisionStepBars, equity, riskPct, cooldownBars,
-    config, entryQualityFilter, firstTargetR, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
+    config, entryQualityFilter, firstTargetR, higherTimeframe, higherTimeframeRegimeFilter,
+    higherTimeframeFirstTs: higherTimeframeCandles?.[0]?.ts, higherTimeframeLastTs: higherTimeframeCandles?.at(-1)?.ts,
+    higherTimeframeLength: higherTimeframeCandles?.length || 0, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
   });
   let state = stateInput ? {
     ...stateInput,
@@ -159,6 +203,13 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       continue;
     }
     const p = decision.signal;
+    const regimeFeatures = higherTimeframeRegimeFilter ? higherTimeframeRegimeFeatures(higherTimeframeCandles, higherTimeframe, signalAt, higherTimeframeRegimeFilter) : null;
+    const regimeRejected = higherTimeframeRegimeRejections(regimeFeatures, p.direction, higherTimeframeRegimeFilter);
+    if (regimeRejected.length) {
+      for (const reason of regimeRejected) state.rejections[`regime:${reason}`] = (state.rejections[`regime:${reason}`] || 0) + 1;
+      state.rejections.regime_filter_rejected = (state.rejections.regime_filter_rejected || 0) + 1;
+      continue;
+    }
     const qualityFeatures = entryQualityFeatures(history, p.direction);
     const qualityRejected = entryQualityRejections(qualityFeatures, entryQualityFilter);
     if (qualityRejected.length) {
@@ -204,7 +255,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
       direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
       stop_loss: p.stopLoss, take_profit: p.takeProfit, tp1, first_target_r: firstTargetR, net_rr: actualRR,
-      similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, entry_drift_atr: entryDriftAtr,
+      similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, higher_timeframe_regime: regimeFeatures, entry_drift_atr: entryDriftAtr,
       status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
     };
@@ -225,6 +276,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       fee_per_side: config.takerFee, slippage_bps_per_side: config.slippageBps,
       funding_rows: funding.length, max_holding_bars: config.projectionBars,
       cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars, entry_quality_filter: entryQualityFilter || null,
+      higher_timeframe: higherTimeframeRegimeFilter ? { timeframe: higherTimeframe, filter: higherTimeframeRegimeFilter } : null,
       first_target_r: firstTargetR,
       no_lookahead: true, orders_sent: false,
     },
