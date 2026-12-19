@@ -5,7 +5,7 @@ import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/l
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
-const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,BNBUSDTM,ZECUSDTM,DOTUSDTM,LINKUSDTM,ADAUSDTM,DOGEUSDTM,SUIUSDTM,XMRUSDTM,HBARUSDTM,JASMYUSDTM,FILUSDTM,LTCUSDTM,TAOUSDTM,APTUSDTM,NEARUSDTM,RENDERUSDTM,LDOUSDTM,TIAUSDTM,KASUSDTM,CAKEUSDTM,AAVEUSDTM,APEUSDTM,VETUSDTM,WLDUSDTM,JUPUSDTM,SEIUSDTM")
+const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,BNBUSDTM,ZECUSDTM,DOTUSDTM,LINKUSDTM,ADAUSDTM,DOGEUSDTM,SUIUSDTM,XMRUSDTM,HBARUSDTM,JASMYUSDTM,FILUSDTM,LTCUSDTM,TAOUSDTM,APTUSDTM,NEARUSDTM,RENDERUSDTM,LDOUSDTM,TIAUSDTM,CAKEUSDTM,AAVEUSDTM,APEUSDTM,VETUSDTM,WLDUSDTM,JUPUSDTM,SEIUSDTM")
   .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
 const BARS = Number(process.env.AB_BARS || 5500);
@@ -35,6 +35,14 @@ function compact(report) {
     metrics: report.metrics,
     outcomes: statusCounts(report.trades),
     rejection_diagnostics: report.rejection_diagnostics,
+    trades: report.trades.map((t) => ({
+      symbol: t.symbol, fold: t.fold, direction: t.direction, setup: t.setup,
+      setup_reference: t.setup_reference, entry_ts: t.entry_ts, exit_ts: t.exit_ts,
+      signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, take_profit: t.take_profit,
+      net_rr: t.net_rr, similarity: t.similarity, dominance: t.dominance, score: t.score,
+      result_r: t.result_r, status: t.status, bars_held: t.bars_held,
+      entry_drift_atr: t.entry_drift_atr, quality_features: t.quality_features,
+    })),
     folds: report.folds.map((fold) => ({
       fold: fold.fold, test_start: fold.test_start, test_end: fold.test_end,
       test_bars: fold.test_bars, outcomes: statusCounts(report.trades.filter((t) => t.fold === fold.fold)),
@@ -47,6 +55,10 @@ const TUNING_CANDIDATES = {
   balanced: { minSimilarity: 0.60, dominancePct: 0.55, minMatches: 8, minNetRR: 2.0, minScore: 60 },
   relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
   exploratory: { minSimilarity: 0.50, dominancePct: 0.45, minMatches: 5, minNetRR: 1.25, minScore: 50 },
+  quality_balanced: { qualityFilterMode: "balanced" },
+  quality_strict: { qualityFilterMode: "strict" },
+  drift_guard: { entryDriftGuardEnabled: true },
+  quality_balanced_drift: { qualityFilterMode: "balanced", entryDriftGuardEnabled: true },
 };
 const QUALITY_FILTERS = {
   trend_momentum: {
@@ -209,14 +221,22 @@ for (const [candidate, trades] of Object.entries(tuned)) {
   const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
   const tm = metrics(training, 10000, 1), hm = metrics(holdout, 10000, 1);
   const eligible = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
-  report.tuning.candidates[candidate] = { parameters: TUNING_CANDIDATES[candidate], training: { metrics: tm, outcomes: statusCounts(training) }, untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) }, eligible_on_training_only: eligible };
+  const holdoutConfirms = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
+  report.tuning.candidates[candidate] = {
+    parameters: TUNING_CANDIDATES[candidate],
+    training: { metrics: tm, outcomes: statusCounts(training) },
+    untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) },
+    eligible_on_training_only: eligible,
+    untouched_holdout_confirms_edge: holdoutConfirms,
+    promotion_eligible: eligible && holdoutConfirms,
+  };
 }
 const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
 if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
 const coveredSymbols = Object.keys(report.datasets).length;
 const coverage = coveredSymbols / SYMBOLS.length;
 const datasetComplete = coveredSymbols === SYMBOLS.length;
-const complete = coverage >= 0.8;
+const complete = datasetComplete;
 report.verdict = {
   dataset_complete: datasetComplete,
   dataset_coverage_sufficient: complete,
@@ -225,7 +245,8 @@ report.verdict = {
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
     report.combined.robust_quantile.metrics.total_trades >= MIN_SAMPLE_TRADES,
-  note: "No parameter is promoted automatically. A result below 30 resolved trades is insufficient evidence, and fold-level stability must be reviewed.",
+  promotion_candidate: Object.entries(report.tuning.candidates).find(([, v]) => v.promotion_eligible)?.[0] || null,
+  note: "No parameter is promoted automatically. Candidate requires 30+ training trades and a positive untouched holdout with at least 15 trades; full identical dataset coverage is mandatory.",
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
