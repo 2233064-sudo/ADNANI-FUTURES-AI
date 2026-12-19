@@ -11,7 +11,12 @@ import { archiveAllSignals } from "../src/store.js";
 import { parseKline, findGaps, tfMs } from "../src/kucoin.js";
 import { archivedAwareSignalsSql } from "../src/api.js";
 import { snapshot } from "../src/store.js";
+import { CLOSED_STATUSES, lifecycleOf } from "../src/lifecycle.js";
 
+test("single-target TP is closed and maps to the TP lifecycle", () => {
+  assert.ok(CLOSED_STATUSES.includes("TP1"));
+  assert.equal(lifecycleOf({ status: "TP1" }), "TP1_HIT");
+});
 test("python-compatible formatting (half-even rounding)", () => {
   assert.equal(fixed(2.5, 0), "2"); assert.equal(fixed(3.5, 0), "4"); assert.equal(round(0.125, 2), 0.12); assert.equal(pct(0.5), "50%"); assert.equal(pct(0.5, 1), "50.0%");
 });
