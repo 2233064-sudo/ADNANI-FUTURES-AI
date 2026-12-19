@@ -35,6 +35,7 @@ jobs:
           AB_CANDIDATE_POOL: "90"
         run: node scripts/paired_pattern_ab.mjs
       - name: Upload full per-symbol and per-fold report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: adnani-paired-pattern-ab
