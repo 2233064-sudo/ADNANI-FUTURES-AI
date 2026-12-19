@@ -14,7 +14,7 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   targetProjectionPercentile: 0.35,
   // Experimental only: cap an overly distant projected target in R multiples. Null preserves legacy behavior.
   maxTargetRR: null,
-  targetProjectionMode: "robust_quantile",
+  targetProjectionMode: "legacy_best_match",
   minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
