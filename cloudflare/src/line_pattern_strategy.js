@@ -317,8 +317,8 @@ function quantile(values, percentile) {
  * Estimate a conservative projected target from the distribution of favourable
  * excursions across every selected match in the dominant direction. The old
  * single-best-match extreme is highly sensitive to one unusually large move.
- * A lower quantile (default 35th percentile) avoids anchoring the target to that
- * outlier. Only fully historical paths returned by findPatternMatches are used.
+ * A conservative directional quantile (35th percentile for LONG, mirrored for SHORT)
+ * avoids anchoring the target to that outlier. Only fully historical paths returned by findPatternMatches are used.
  */
 export function projectedTargetFromMatches(matches, price, direction, percentile = 0.35, mode = "robust_quantile") {
   if (!Array.isArray(matches) || !Number.isFinite(price) || price <= 0 ||
