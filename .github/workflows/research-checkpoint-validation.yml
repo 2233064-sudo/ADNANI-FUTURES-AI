@@ -7,6 +7,7 @@ on:
       - research/paired-core-65-20261219
       - research/regime-diagnostics-20261219
       - research/directional-regenerated-65-20261219
+      - research/quality-filter-probes-65-20261219
     paths:
       - "cloudflare/scripts/paired_pattern_ab.mjs"
       - "cloudflare/src/**"
@@ -33,10 +34,10 @@ jobs:
         run: node build.mjs
       - name: Run strategy and worker tests
         run: npm test
-      - name: Run isolated 65-symbol checkpointed strategy research
+      - name: Run isolated 65-symbol quality-filter hypothesis research
         timeout-minutes: 55
         env:
-          AB_PROFILE: "paired_core"
+          AB_PROFILE: "quality_probe"
           AB_UNIVERSE_LIMIT: "65"
           AB_CANDIDATE_POOL: "90"
           AB_BARS: "5500"
