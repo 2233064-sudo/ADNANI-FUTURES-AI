@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: "22"
       - name: Run paired out-of-sample A/B on identical KuCoin data
+        env:
+          AB_END_MS: "1797681600000"
         run: node scripts/paired_pattern_ab.mjs
       - name: Upload full per-symbol and per-fold report
         uses: actions/upload-artifact@v4
