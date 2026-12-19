@@ -4,7 +4,7 @@ const input = process.argv[2] || "artifacts/paired-pattern-ab.json";
 const output = process.argv[3] || "artifacts/pattern-diagnostics.json";
 const report = JSON.parse(readFileSync(input, "utf8"));
 
-function finite(value) { return Number.isFinite(Number(value)) ? Number(value) : null; }
+function finite(value) { return value === null || value === undefined || value === "" ? null : (Number.isFinite(Number(value)) ? Number(value) : null); }
 function quantile(values, q) {
   const xs = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!xs.length) return null;
@@ -52,7 +52,7 @@ const dimensions = {
   direction: group(trades, (t) => t.direction),
   original_direction: group(trades, (t) => t.original_direction),
   setup: group(trades, (t) => t.setup),
-  setup_reference: group(trades, (t) => t.setup_reference?.type),
+  setup_reference: group(trades, (t) => (typeof t.setup_reference === "string" ? t.setup_reference : t.setup_reference?.type)),
   higher_timeframe_regime: group(trades, (t) => t.higher_timeframe_regime),
   fold: group(trades, (t) => t.fold),
   exit_status: group(trades, (t) => t.status),
