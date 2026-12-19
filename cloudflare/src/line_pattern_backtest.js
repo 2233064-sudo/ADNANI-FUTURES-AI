@@ -111,6 +111,30 @@ function foldBounds(warmup, usable, folds, fold) {
  * The Worker can call this on successive cron ticks so a large 5,000-bar scan
  * never monopolizes one invocation's CPU budget.
  */
+// Build a geometrically mirrored counterfactual while preserving whether TP1 is staged.
+// With no staged TP1, the simulator represents a single target by setting TP1 === TP2.
+export function mirroredReverseLevels(direction, entry, stopLoss, takeProfit, tp1, stagedTp1 = false) {
+  if (!["LONG", "SHORT"].includes(direction) ||
+      ![entry, stopLoss, takeProfit, tp1].every(Number.isFinite) ||
+      entry <= 0 || stopLoss <= 0 || takeProfit <= 0 || tp1 <= 0) return null;
+  const reverseDirection = direction === "LONG" ? "SHORT" : "LONG";
+  const reverseStop = 2 * entry - stopLoss;
+  const reverseTarget = 2 * entry - takeProfit;
+  const reverseTp1 = 2 * entry - tp1;
+  const baseValid = reverseStop > 0 && reverseTarget > 0 &&
+    (reverseDirection === "LONG"
+      ? reverseStop < entry && entry < reverseTarget
+      : reverseTarget < entry && entry < reverseStop);
+  const tp1Valid = stagedTp1
+    ? (reverseDirection === "LONG"
+        ? reverseStop < entry && reverseTp1 > entry && reverseTp1 < reverseTarget
+        : reverseTarget < reverseTp1 && reverseTp1 < entry && reverseStop > entry)
+    : reverseTp1 === reverseTarget;
+  return baseValid && tp1Valid
+    ? { direction: reverseDirection, stopLoss: reverseStop, takeProfit: reverseTarget, tp1: reverseTp1 }
+    : null;
+}
+
 export function calculateFirstTargetPrice(direction, entry, stopLoss, takeProfit, firstTargetR = null) {
   if (firstTargetR === null) return takeProfit;
   if (!["LONG", "SHORT"].includes(direction) ||
@@ -254,19 +278,9 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     // Paired counterfactual: replay the exact same signal timestamp and future OHLCV
     // in the opposite direction with geometrically mirrored SL/TP levels. This is
     // diagnostic only; it does not alter signal generation or the primary result.
-    const reverseDirection = p.direction === "LONG" ? "SHORT" : "LONG";
-    const reverseStop = 2 * actualEntry - p.stopLoss;
-    const reverseTarget = 2 * actualEntry - p.takeProfit;
-    const reverseTp1 = tp1 === null ? null : 2 * actualEntry - tp1;
-    const reverseLevelsValid = reverseStop > 0 && reverseTarget > 0 &&
-      (reverseDirection === "LONG"
-        ? reverseStop < actualEntry && actualEntry < reverseTarget
-        : reverseTarget < actualEntry && actualEntry < reverseStop) &&
-      (reverseTp1 === null || (reverseDirection === "LONG"
-        ? reverseStop < actualEntry && reverseTp1 > actualEntry && reverseTp1 < reverseTarget
-        : reverseTarget < reverseTp1 && reverseTp1 < actualEntry && reverseStop > actualEntry));
-    const reverseOutcome = reverseLevelsValid
-      ? simulate(reverseDirection, actualEntry, reverseStop, reverseTp1, reverseTarget,
+    const reverseLevels = mirroredReverseLevels(p.direction, actualEntry, p.stopLoss, p.takeProfit, tp1, firstTargetR !== null);
+    const reverseOutcome = reverseLevels
+      ? simulate(reverseLevels.direction, actualEntry, reverseLevels.stopLoss, reverseLevels.tp1, reverseLevels.takeProfit,
         signalAt, future, config.projectionBars, {
           fee: config.takerFee, slipBps: config.slippageBps, funding,
           finalize: future.length >= config.projectionBars,
@@ -283,8 +297,8 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
       counterfactual_reverse: reverseOutcome?.result_r === null || !reverseOutcome
         ? null
-        : { direction: reverseDirection, stop_loss: reverseStop, take_profit: reverseTarget,
-            tp1: reverseTp1, status: reverseOutcome.status, result_r: reverseOutcome.result_r,
+        : { direction: reverseLevels.direction, stop_loss: reverseLevels.stopLoss, take_profit: reverseLevels.takeProfit,
+            tp1: reverseLevels.tp1, status: reverseOutcome.status, result_r: reverseOutcome.result_r,
             bars_held: reverseOutcome.bars_held, fees: reverseOutcome.fees,
             funding_paid: reverseOutcome.funding, exit_ts: reverseOutcome.exit_ts },
     };
