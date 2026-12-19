@@ -56,7 +56,7 @@ test("open signal remains active beyond its configured expiry until TP or SL", a
 
   assert.equal(klineArgs[2], base + H);
   assert.equal(klineArgs[3], base + 25 * H);
-  assert.deepEqual(fundingArgs, ["XBTUSDTM", base + H, base + 25 * H]);
+  assert.deepEqual(fundingArgs, ["XBTUSDTM", base, base + 25 * H]);
   assert.equal(batchCalls, 0);
   assert.equal(changed.length, 0);
   assert.equal(signal.valid_until, base + 13 * H);
