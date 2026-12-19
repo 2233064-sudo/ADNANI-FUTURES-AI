@@ -96,6 +96,7 @@ test("4h regime gate rejects entries against completed higher-timeframe trend", 
   assert.equal(features.regime, "BEAR");
   assert.deepEqual(higherTimeframeRegimeRejections(features, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_regime_not_aligned"]);
   assert.deepEqual(higherTimeframeRegimeRejections(features, "SHORT", { mode: "alignment_slope" }), []);
+  assert.deepEqual(higherTimeframeRegimeRejections(features, "LONG", null), []);
 });
 
 
