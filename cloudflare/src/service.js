@@ -60,7 +60,7 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   return chosen.slice(0, limit);
 }
 
-async function effectiveScanSettings(db, kc, settings) {
+export async function effectiveScanSettings(db, kc, settings) {
   try {
     const contracts = await kc.activeContracts();
     const symbols = selectUniverse(contracts, settings.symbols, 50);
