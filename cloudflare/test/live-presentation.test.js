@@ -20,6 +20,7 @@ test("live monitor renders three gauge dials without changing signal levels", ()
   assert.match(html, /سود\/زیان شناور/);
   assert.match(html, /موقعیت قیمت از SL تا TP2/);
   assert.match(html, /امتیاز ستاپ ثبت‌شده/);
+  assert.match(html, /بدون انقضای زمانی پس از ورود/);
   assert.match(html, /<code>100<\/code>/);
 });
 
