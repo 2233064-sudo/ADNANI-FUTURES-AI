@@ -56,24 +56,25 @@ test("pattern backtest persists candle pages and resumes from the saved cursor",
     const first = await processPatternBacktest(db, makeClient(), Date.now());
     assert.equal(first.downloading, "XBTUSDTM");
     assert.equal(first.candles, 2000);
-    const firstPartial = await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null);
+    assert.equal((await patternBacktestStatus(db)).timeframe, "5m");
+    const firstPartial = await kvGet(db, "pattern:backtest:download:5m:XBTUSDTM", null);
     assert.equal(firstPartial.candles.length, 2000);
     const firstCursor = firstPartial.nextStart;
 
     const second = await processPatternBacktest(db, makeClient(), Date.now() + 60000);
     assert.equal(second.downloading, "XBTUSDTM");
     assert.equal(second.candles, 4000);
-    const secondPartial = await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null);
+    const secondPartial = await kvGet(db, "pattern:backtest:download:5m:XBTUSDTM", null);
     assert.ok(secondPartial.nextStart > firstCursor);
     assert.equal(secondPartial.candles.length, 4000);
 
     const third = await processPatternBacktest(db, makeClient(), Date.now() + 120000);
     assert.equal(third.processing, "XBTUSDTM");
     assert.equal(third.index, 0);
-    const dataset = await kvGet(db, "pattern:backtest:data:1m:XBTUSDTM", null);
+    const dataset = await kvGet(db, "pattern:backtest:data:5m:XBTUSDTM", null);
     assert.equal(dataset.candles.length, 5000);
     assert.deepEqual(dataset.funding, []);
-    assert.equal(await kvGet(db, "pattern:backtest:download:1m:XBTUSDTM", null), null);
+    assert.equal(await kvGet(db, "pattern:backtest:download:5m:XBTUSDTM", null), null);
   } finally {
     db.raw.close();
   }
@@ -82,13 +83,17 @@ test("pattern backtest persists candle pages and resumes from the saved cursor",
 test("backtest refuses configurations whose candle and funding downloads exceed the safe request budget", { skip: !sqliteAvailable }, async () => {
   const db = makeD1();
   try {
-    await updatePatternConfig(db, "timeframe", "1d", "test-admin");
+    await updatePatternConfig(db, "backtestTimeframe", "1d", "test-admin");
     await assert.rejects(
       () => startPatternBacktest(db, ["XBTUSDTM"], "test-admin"),
       /exceeds the safe per-run budget/,
     );
     const saved = await patternBacktestStatus(db);
     assert.equal(saved.active, false);
+    const { patternConfig } = await import("../src/pattern_mode.js");
+    const config = await patternConfig(db);
+    assert.equal(config.timeframe, "1m", "live scan timeframe must remain unchanged");
+    assert.equal(config.backtestTimeframe, "1d");
   } finally {
     db.raw.close();
   }
