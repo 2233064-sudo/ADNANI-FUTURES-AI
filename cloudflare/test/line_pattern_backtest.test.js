@@ -97,3 +97,24 @@ test("4h regime gate rejects entries against completed higher-timeframe trend", 
   assert.deepEqual(higherTimeframeRegimeRejections(features, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_regime_not_aligned"]);
   assert.deepEqual(higherTimeframeRegimeRejections(features, "SHORT", { mode: "alignment_slope" }), []);
 });
+
+
+test("mirrored reverse levels accept a single target when TP1 equals TP2", async () => {
+  const { mirroredReverseLevels } = await import("../src/line_pattern_backtest.js");
+  const levels = mirroredReverseLevels("LONG", 100, 98, 106, 106, false);
+  assert.deepEqual(levels, { direction: "SHORT", stopLoss: 102, takeProfit: 94, tp1: 94 });
+});
+
+test("mirrored reverse levels preserve a genuinely staged TP1", async () => {
+  const { mirroredReverseLevels } = await import("../src/line_pattern_backtest.js");
+  const levels = mirroredReverseLevels("LONG", 100, 98, 110, 104, true);
+  assert.deepEqual(levels, { direction: "SHORT", stopLoss: 102, takeProfit: 90, tp1: 96 });
+  assert.ok(levels.takeProfit < levels.tp1 && levels.tp1 < 100 && 100 < levels.stopLoss);
+});
+
+test("mirrored reverse levels reject malformed or incorrectly ordered levels", async () => {
+  const { mirroredReverseLevels } = await import("../src/line_pattern_backtest.js");
+  assert.equal(mirroredReverseLevels("LONG", 100, 98, 106, 104, false), null);
+  assert.equal(mirroredReverseLevels("LONG", 100, 98, 110, 112, true), null);
+  assert.equal(mirroredReverseLevels("LONG", 50, 100, 120, 120, false), null);
+});
