@@ -11,6 +11,10 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   minSimilarity: 0.65,
   dominancePct: 0.60,
   projectionBars: 200,
+  targetProjectionPercentile: 0.35,
+  // Experimental only: cap an overly distant projected target in R multiples. Null preserves legacy behavior.
+  maxTargetRR: null,
+  targetProjectionMode: "legacy_best_match",
   minMatches: 10,
   pivotLeft: 5,
   pivotRight: 5,
@@ -31,6 +35,10 @@ export const DEFAULT_LINE_PATTERN_CONFIG = Object.freeze({
   refreshSymbolsPerTick: 4,
   maxSignalDelayBars: 15,
   maxEntryDriftAtr: 0.25,
+  entryDriftGuardEnabled: false,
+  qualityFilterMode: "off",
+  qualityVolumeRatioMin: 0.8,
+  qualitySlopeBars: 10,
   invalidationBars: 10,
   invalidationCorrelation: 0.30,
   scoreWeightSimilarity: 40,
@@ -50,6 +58,7 @@ export function validateLinePatternConfig(input = {}) {
   const c = { ...DEFAULT_LINE_PATTERN_CONFIG, ...input };
   if (!Object.hasOwn(TF_MS, c.timeframe)) throw new Error(`unsupported timeframe ${c.timeframe}`);
   if (!Object.hasOwn(TF_MS, c.backtestTimeframe)) throw new Error(`unsupported backtest timeframe ${c.backtestTimeframe}`);
+  if (!["robust_quantile", "legacy_best_match"].includes(c.targetProjectionMode)) throw new Error("invalid targetProjectionMode");
   const ints = ["historyBars", "patternBars", "matchCount", "projectionBars", "minMatches", "pivotLeft", "pivotRight", "lineLookback", "minTouches", "backtestBars", "backtestFolds", "backtestStepBars", "backtestDecisionsPerTick", "refreshSymbolsPerTick", "maxSignalDelayBars", "invalidationBars", "touchScoreCap"];
   for (const k of ints) if (!Number.isInteger(c[k]) || c[k] < 1) throw new Error(`invalid line-pattern config: ${k}`);
   if (c.historyBars < 3000 || c.historyBars < c.patternBars + c.projectionBars + 100) throw new Error("historyBars must be at least 3000 and cover pattern, continuation and line history");
@@ -69,14 +78,19 @@ export function validateLinePatternConfig(input = {}) {
   if (c.backtestDecisionsPerTick > 5) throw new Error("backtestDecisionsPerTick cannot exceed 5");
   if (c.backtestBars < c.historyBars + c.backtestFolds * 50) throw new Error("backtestBars must include historyBars plus at least 50 OOS bars per fold");
   if (c.minMatches > c.matchCount) throw new Error("minMatches cannot exceed matchCount");
-  for (const k of ["minSimilarity", "dominancePct", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
+  for (const k of ["minSimilarity", "dominancePct", "targetProjectionPercentile", "toleranceAtr", "breakAtr", "stopBufferAtr", "minNetRR", "minScore", "takerFee", "slippageBps", "invalidationCorrelation", "maxEntryDriftAtr", "scoreWeightSimilarity", "scoreWeightDominance", "scoreWeightTouches", "scoreWeightRR"]) {
     if (!finite(c[k]) || Number(c[k]) < 0) throw new Error(`invalid line-pattern config: ${k}`);
   }
-  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
+  if (c.minSimilarity > 1 || c.dominancePct > 1 || c.targetProjectionPercentile < 0.05 || c.targetProjectionPercentile > 0.95 || c.minScore > 100 || c.invalidationCorrelation > 1) throw new Error("percentage threshold out of range");
   if (c.toleranceAtr > 5 || c.breakAtr > 5 || c.stopBufferAtr > 5) throw new Error("ATR multipliers cannot exceed 5");
   if (!finite(c.fundingRate)) throw new Error("invalid line-pattern config: fundingRate");
+  if (c.maxTargetRR !== null && (!finite(c.maxTargetRR) || c.maxTargetRR < c.minNetRR || c.maxTargetRR > 20)) throw new Error("maxTargetRR must be null or between minNetRR and 20");
   if (c.minNetRR <= 0) throw new Error("minNetRR must be greater than zero");
   if (c.maxEntryDriftAtr <= 0) throw new Error("maxEntryDriftAtr must be greater than zero");
+  if (typeof c.entryDriftGuardEnabled !== "boolean") throw new Error("entryDriftGuardEnabled must be boolean");
+  if (!["off", "balanced", "strict"].includes(c.qualityFilterMode)) throw new Error("invalid qualityFilterMode");
+  if (!finite(c.qualityVolumeRatioMin) || c.qualityVolumeRatioMin <= 0 || c.qualityVolumeRatioMin > 5) throw new Error("qualityVolumeRatioMin out of range");
+  if (!Number.isInteger(c.qualitySlopeBars) || c.qualitySlopeBars < 2 || c.qualitySlopeBars > 50) throw new Error("qualitySlopeBars out of range");
   if (c.takerFee > 0.05 || c.slippageBps > 1000 || Math.abs(c.fundingRate) > 0.1) throw new Error("fee, slippage or funding rate exceeds safety bounds");
   const scoreWeightSum = c.scoreWeightSimilarity + c.scoreWeightDominance + c.scoreWeightTouches + c.scoreWeightRR;
   if (Math.abs(scoreWeightSum - 100) > 1e-9) throw new Error("score weights must sum to 100");
@@ -301,11 +315,45 @@ function validLevels(direction, entry, sl, tp) {
   return direction === "LONG" ? sl < entry && entry < tp : tp < entry && entry < sl;
 }
 
-function projectedTarget(match, price, direction) {
-  if (!match) return null;
-  const vals = match.path.slice(1).map((x) => price * x);
-  if (!vals.length) return null;
-  return direction === "LONG" ? Math.max(...vals) : Math.min(...vals);
+function quantile(values, percentile) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const position = (sorted.length - 1) * percentile;
+  const lower = Math.floor(position), upper = Math.ceil(position);
+  if (lower === upper) return sorted[lower];
+  return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+}
+
+/**
+ * Estimate a conservative projected target from the distribution of favourable
+ * excursions across every selected match in the dominant direction. The old
+ * single-best-match extreme is highly sensitive to one unusually large move.
+ * A conservative directional quantile (35th percentile for LONG, mirrored for SHORT)
+ * avoids anchoring the target to that outlier. Only fully historical paths returned by findPatternMatches are used.
+ */
+export function projectedTargetFromMatches(matches, price, direction, percentile = 0.35, mode = "robust_quantile") {
+  if (!Array.isArray(matches) || !Number.isFinite(price) || price <= 0 ||
+      !["LONG", "SHORT"].includes(direction) || !Number.isFinite(percentile) ||
+      percentile < 0.05 || percentile > 0.95 || !["robust_quantile", "legacy_best_match"].includes(mode)) return null;
+  const directional = matches.filter((match) => match?.direction === direction && Array.isArray(match.path) && match.path.length > 1);
+  if (mode === "legacy_best_match") {
+    const best = directional.slice().sort((a, b) => Number(b.similarity || 0) - Number(a.similarity || 0))[0];
+    const path = best?.path?.slice(1).filter((value) => Number.isFinite(value) && value > 0) || [];
+    if (!path.length) return null;
+    const factor = direction === "LONG" ? Math.max(...path) : Math.min(...path);
+    return (direction === "LONG" ? factor > 1 : factor < 1) ? price * factor : null;
+  }
+  const excursions = directional
+    .filter((match) => match?.direction === direction && Array.isArray(match.path) && match.path.length > 1)
+    .map((match) => {
+      const path = match.path.slice(1).filter((value) => Number.isFinite(value) && value > 0);
+      if (!path.length) return null;
+      return direction === "LONG" ? Math.max(...path) : Math.min(...path);
+    })
+    .filter((value) => Number.isFinite(value) && (direction === "LONG" ? value > 1 : value < 1));
+  // For shorts, a higher price is the less ambitious target, so invert the quantile.
+  const factor = quantile(excursions, direction === "LONG" ? percentile : 1 - percentile);
+  return factor === null ? null : price * factor;
 }
 
 function scoreSignal(similarity, dominance, touches, rr, c) {
@@ -316,6 +364,36 @@ function scoreSignal(similarity, dominance, touches, rr, c) {
     riskReward: c.scoreWeightRR * clamp(rr / c.minNetRR, 0, 1),
   };
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0) * 100) / 100, parts };
+}
+
+function emaLast(values, period) {
+  if (!Array.isArray(values) || values.length < period) return null;
+  let value = mean(values.slice(0, period));
+  const alpha = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) value = alpha * values[i] + (1 - alpha) * value;
+  return value;
+}
+
+function signalQuality(candles, direction, c) {
+  const closes = candles.map((x) => Number(x.close));
+  const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
+  const priorEma50 = emaLast(closes.slice(0, -c.qualitySlopeBars), 50);
+  const last = candles.at(-1);
+  const priorVolumes = candles.slice(-21, -1).map((x) => Number(x.volume ?? x.vol ?? 0)).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  const medianVolume = priorVolumes.length ? priorVolumes[Math.floor(priorVolumes.length / 2)] : null;
+  const currentVolume = Number(last.volume ?? last.vol ?? 0);
+  const volumeRatio = medianVolume && currentVolume > 0 ? currentVolume / medianVolume : null;
+  const trendAligned = ema20 !== null && ema50 !== null && (direction === "LONG" ? ema20 > ema50 : ema20 < ema50);
+  const slopeAligned = ema50 !== null && priorEma50 !== null && (direction === "LONG" ? ema50 > priorEma50 : ema50 < priorEma50);
+  const volumeConfirmed = volumeRatio !== null && volumeRatio >= c.qualityVolumeRatioMin;
+  const score = Number(trendAligned) + Number(slopeAligned) + Number(volumeConfirmed);
+  return {
+    score, components: 3, trendAligned, slopeAligned, volumeConfirmed,
+    ema20, ema50,
+    ema50SlopePct: ema50 && priorEma50 ? (ema50 / priorEma50 - 1) * 100 : null,
+    volumeRatio, volumeMedian: medianVolume,
+    filterMode: c.qualityFilterMode,
+  };
 }
 
 function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = []) {
@@ -337,11 +415,11 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     if (direction === "LONG") {
       sl = recentExtreme(lines.pivots.lows, "low", Math.min(...candles.slice(-20).map((x) => x.low))) - c.stopBufferAtr * a;
       const opposing = falling?.valueAt(n - 1);
-      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = opposing && opposing > entry ? opposing : resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     } else {
       sl = recentExtreme(lines.pivots.highs, "high", Math.max(...candles.slice(-20).map((x) => x.high))) + c.stopBufferAtr * a;
       const opposing = rising?.valueAt(n - 1);
-      tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = opposing && opposing < entry ? opposing : support?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     }
     touches = trend.touches; reference = { type: "trendline", value: y, line: trend };
   } else {
@@ -359,14 +437,21 @@ function makeSetup(direction, type, candles, lines, patterns, c, diagnostics = [
     if (!reference) return reject("break_retest_confirmation_missing");
     if (direction === "LONG") {
       sl = Math.min(prev.low, last.low) - c.stopBufferAtr * a;
-      tp = resistance?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = resistance?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     } else {
       sl = Math.max(prev.high, last.high) + c.stopBufferAtr * a;
-      tp = support?.level ?? projectedTarget(dominantMatch, entry, direction);
+      tp = support?.level ?? projectedTargetFromMatches(patterns.matches, entry, direction, c.targetProjectionPercentile, c.targetProjectionMode);
     }
     touches = Number(reference.touches || 2);
   }
   if (!finite(tp) || !validLevels(direction, entry, sl, tp)) return reject("invalid_or_missing_target_stop");
+  // Optional research guard: cap targets whose projected R multiple is implausibly distant.
+  // Disabled by default; the cap is applied before fee/slippage/funding-aware RR validation.
+  if (c.maxTargetRR !== null) {
+    const riskDistance = Math.abs(entry - sl);
+    const cappedDistance = riskDistance * c.maxTargetRR;
+    tp = direction === "LONG" ? Math.min(tp, entry + cappedDistance) : Math.max(tp, entry - cappedDistance);
+  }
   const holdHours = c.projectionBars * tfMs(c.timeframe) / 3600000;
   const rr = calculateNetRR(direction, entry, sl, tp, c, holdHours);
   if (!finite(rr) || rr < c.minNetRR) return reject("net_rr_below_minimum");
@@ -396,7 +481,16 @@ export function analyzeLinePattern(inputCandles, inputConfig = {}, nowMs = Date.
   const setupRejections = [];
   const candidates = [makeSetup(direction, "A", cs, lines, patterns, c, setupRejections), makeSetup(direction, "B", cs, lines, patterns, c, setupRejections)].filter(Boolean);
   candidates.sort((a, b) => b.score - a.score);
-  return { signal: candidates[0] || null, candidates, setupRejections, lines, patterns, candles: cs.length, barTime: cs[cs.length - 1].ts };
+  const quality = signalQuality(cs, direction, c);
+  const qualified = candidates.map((candidate) => ({ ...candidate, quality }));
+  const requiredQuality = c.qualityFilterMode === "strict" ? 3 : c.qualityFilterMode === "balanced" ? 2 : 0;
+  const accepted = qualified.filter((candidate) => quality.score >= requiredQuality);
+  return {
+    signal: accepted[0] || null, candidates: qualified, setupRejections, lines, patterns,
+    quality, qualityRejected: qualified.length > 0 && accepted.length === 0,
+    reason: qualified.length > 0 && accepted.length === 0 ? "quality_filter_rejected" : undefined,
+    candles: cs.length, barTime: cs[cs.length - 1].ts,
+  };
 }
 
 /** Correlation of the first ten realised log-price steps with the stored projected scenario. */
