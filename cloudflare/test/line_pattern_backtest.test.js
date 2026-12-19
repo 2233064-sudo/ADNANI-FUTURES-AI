@@ -127,3 +127,17 @@ test("directional research modes validate and mirror the full risk geometry", ()
   const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
   assert.throws(() => patternWalkForward("BTC", series(3120), [], config, { folds: 2, directionMode: "invalid" }), /unsupported directionMode/);
 });
+
+
+test("quality filter supports a maximum directional momentum threshold for fade research", async () => {
+  const { entryQualityRejections } = await import("../src/line_pattern_backtest.js");
+  const features = {
+    trendAligned: false, bodyFraction: 0.5, directionalCloseLocation: 0.7,
+    opposingWickFraction: 0.2, extensionAtr: 0.5, volumeRatio: 1,
+    momentum3Atr: 0.15,
+  };
+  assert.deepEqual(entryQualityRejections(features, { maxMomentumAtr: 0 }), [
+    "momentum_too_positive_for_fade",
+  ]);
+  assert.deepEqual(entryQualityRejections({ ...features, momentum3Atr: -0.1 }, { maxMomentumAtr: 0 }), []);
+});
