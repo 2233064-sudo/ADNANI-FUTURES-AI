@@ -1,26 +1,30 @@
 import { round } from "./pyfmt.js";
 // Port of adnani/backtest/sim.py - identical exit model for backtest and forward tracking.
 const r4 = (x) => round(x, 4);
-export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, { fee = 0.0006, slipBps = 0, funding = [], finalize = true, expire = true } = {}) {
+export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, { fee = 0.0006, slipBps = 0, funding = [], finalize = true, expire = true, state = null, returnState = false } = {}) {
   const sg = dir === "LONG" ? 1 : -1, slip = slipBps / 10000;
   const fillEntry = entry * (1 + sg * slip);
   const riskUnit = Math.abs(fillEntry - sl) + fillEntry * fee;
   if (riskUnit <= 0) throw new Error("invalid risk");
-  let remaining = 1, realized = 0, fees = fillEntry * fee, stop = sl, tp1Done = false, fundingPaid = 0, pxW = 0, lastTs = entryTs;
+  let remaining = state?.remaining ?? 1, realized = state?.realized ?? 0, fees = state?.fees ?? fillEntry * fee;
+  let stop = state?.stop ?? sl, tp1Done = state?.tp1Done ?? false, fundingPaid = state?.fundingPaid ?? 0;
+  let pxW = state?.pxW ?? 0, lastTs = state?.lastTs ?? entryTs, barsHeld = state?.barsHeld ?? 0;
   const events = [];
+  const stateOut = () => ({ remaining, realized, fees, stop, tp1Done, fundingPaid, pxW, lastTs, barsHeld });
   const fund = [...funding].sort((a, b) => a[0] - b[0]);
   const close = (part, px, ts, why) => {
     const fill = px * (1 - sg * slip);
     realized += part * sg * (fill - fillEntry); fees += part * fill * fee; pxW += part * fill; remaining -= part;
     events.push({ ts, event: why, price: fill, part });
   };
-  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" });
+  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable", ...(returnState ? { tracker_state: stateOut() } : {}) });
   // Live positions stay open until a price level is hit; expiry remains available to historical backtests.
   const n = expire ? Math.min(future.length, expiryBars) : future.length;
   for (let i = 0; i < n; i++) {
     const c = future[i];
     for (const [ft, rate] of fund) if (lastTs < ft && ft <= c.ts) fundingPaid += remaining * sg * rate * c.open;
     lastTs = c.ts;
+    barsHeld++;
     const hitStop = sg > 0 ? c.low <= stop : c.high >= stop;
     const hitTp1 = sg > 0 ? c.high >= tp1 : c.low <= tp1;
     const hitTp2 = tp2 !== null && tp2 !== undefined && (sg > 0 ? c.high >= tp2 : c.low <= tp2);
@@ -43,5 +47,5 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     close(remaining, c.close, c.ts, "EXPIRY");
     return res(tp1Done ? "TP1_EXPIRED" : "EXPIRED", c.ts, n);
   }
-  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: n, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable" };
+  return { status: tp1Done ? "TP1_OPEN" : "OPEN", exit_ts: null, exit_price: null, result_r: null, bars_held: barsHeld, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable", ...(returnState ? { tracker_state: stateOut() } : {}) };
 }
