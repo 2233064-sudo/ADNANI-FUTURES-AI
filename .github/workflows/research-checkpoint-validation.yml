@@ -5,6 +5,7 @@ on:
       - research/resumable-paired-ab-20261219
       - research/fix-reverse-pairing-20261219
       - research/paired-core-65-20261219
+      - research/regime-diagnostics-20261219
     paths:
       - "cloudflare/scripts/paired_pattern_ab.mjs"
       - "cloudflare/src/**"
