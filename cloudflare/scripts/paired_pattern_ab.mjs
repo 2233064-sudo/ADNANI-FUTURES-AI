@@ -12,7 +12,10 @@ const BARS = Number(process.env.AB_BARS || 5500);
 const FOLDS = Number(process.env.AB_FOLDS || 4);
 const STEP = Number(process.env.AB_DECISION_STEP || 10);
 const now = Date.now(), interval = tfMs(TIMEFRAME);
-const end = Math.floor(now / interval) * interval - interval;
+const requestedEnd = Number(process.env.AB_END_MS);
+const end = Number.isFinite(requestedEnd) && requestedEnd > 0
+  ? Math.floor(requestedEnd / interval) * interval - interval
+  : Math.floor(now / interval) * interval - interval;
 const start = end - (BARS - 1) * interval;
 const kucoin = new KuCoin();
 
@@ -38,7 +41,7 @@ function compact(report) {
     trades: report.trades.map((t) => ({
       symbol: t.symbol, fold: t.fold, direction: t.direction, setup: t.setup,
       setup_reference: t.setup_reference, entry_ts: t.entry_ts, exit_ts: t.exit_ts,
-      signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, take_profit: t.take_profit,
+      signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, tp1: t.tp1, take_profit: t.take_profit, first_target_r: t.first_target_r,
       net_rr: t.net_rr, similarity: t.similarity, dominance: t.dominance, score: t.score,
       result_r: t.result_r, status: t.status, bars_held: t.bars_held,
       entry_drift_atr: t.entry_drift_atr, quality_features: t.quality_features,
@@ -59,11 +62,10 @@ const TUNING_CANDIDATES = {
   quality_strict: { qualityFilterMode: "strict" },
   drift_guard: { entryDriftGuardEnabled: true },
   quality_balanced_drift: { qualityFilterMode: "balanced", entryDriftGuardEnabled: true },
-  target_cap_3r: { maxTargetRR: 3.0 },
-  target_cap_3_5r: { maxTargetRR: 3.5 },
-  target_cap_4r: { maxTargetRR: 4.0 },
-  target_cap_4_5r: { maxTargetRR: 4.5 },
-  target_cap_5r: { maxTargetRR: 5.0 },
+  staged_tp1_1r: { firstTargetR: 1.0 },
+  staged_tp1_1_25r: { firstTargetR: 1.25 },
+  staged_tp1_1_5r: { firstTargetR: 1.5 },
+  staged_tp1_2r: { firstTargetR: 2.0 },
 };
 const QUALITY_FILTERS = {
   trend_momentum: {
@@ -98,6 +100,7 @@ const report = {
   methodology: {
     symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
     decision_step_bars: STEP, warmup_bars: baseConfig.historyBars,
+    window_start_ts: start, window_end_ts_inclusive: end, window_end_exclusive: end + interval,
     baseline_mode: "legacy_best_match", candidate_mode: "robust_quantile",
     only_changed_parameter: "targetProjectionMode",
     fees_per_side: baseConfig.takerFee, slippage_bps_per_side: baseConfig.slippageBps,
@@ -139,9 +142,10 @@ for (const symbol of SYMBOLS) {
       process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\n`);
     }
     for (const [candidate, overrides] of Object.entries(TUNING_CANDIDATES)) {
-      const config = validateLinePatternConfig({ ...baseConfig, ...overrides, targetProjectionMode: "robust_quantile" });
+      const { firstTargetR = null, ...configOverrides } = overrides;
+      const config = validateLinePatternConfig({ ...baseConfig, ...configOverrides, targetProjectionMode: "robust_quantile" });
       const result = patternWalkForward(symbol, candles, funding, config, {
-        folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+        folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3, firstTargetR,
       });
       report.by_symbol[symbol][`tuned_${candidate}`] = compact(result);
       tuned[candidate].push(...result.trades);
@@ -222,16 +226,24 @@ report.quality_filter_tests = {};
 for (const [candidate, trades] of Object.entries(qualityFiltered)) {
   const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
   const tm = metrics(training, 10000, 1), hm = metrics(holdout, 10000, 1);
+  const trainingFolds = Array.from({ length: 3 }, (_, index) => {
+    const rows = training.filter((t) => t.fold === index + 1);
+    return { fold: index + 1, outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1) };
+  });
+  const trainingFoldsConsistent = trainingFolds.every((f) =>
+    f.metrics.total_trades >= 10 && f.metrics.profit_factor !== null &&
+    f.metrics.profit_factor > 1 && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0);
   const trainPass = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
   const holdoutPass = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
   report.quality_filter_tests[candidate] = {
     parameters: QUALITY_FILTERS[candidate],
-    training: { metrics: tm, outcomes: statusCounts(training) },
+    training: { metrics: tm, outcomes: statusCounts(training), folds: trainingFolds },
     untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) },
     total_rejection_count: Object.values(report.by_symbol).reduce((sum, row) => sum + Number(row[`quality_${candidate}`]?.rejection_diagnostics?.quality_filter_rejected || 0), 0),
     eligible_on_training_only: trainPass,
+    training_folds_consistent: trainingFoldsConsistent,
     untouched_holdout_confirms_edge: holdoutPass,
-    promotion_eligible: trainPass && holdoutPass,
+    promotion_eligible: trainPass && trainingFoldsConsistent && holdoutPass,
   };
 }
 
@@ -239,18 +251,26 @@ report.tuning = { candidates: {}, selected_candidate: null, selection_basis: "fo
 for (const [candidate, trades] of Object.entries(tuned)) {
   const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
   const tm = metrics(training, 10000, 1), hm = metrics(holdout, 10000, 1);
+  const trainingFolds = Array.from({ length: 3 }, (_, index) => {
+    const rows = training.filter((t) => t.fold === index + 1);
+    return { fold: index + 1, outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1) };
+  });
+  const trainingFoldsConsistent = trainingFolds.every((f) =>
+    f.metrics.total_trades >= 10 && f.metrics.profit_factor !== null &&
+    f.metrics.profit_factor > 1 && f.metrics.net_r > 0 && f.metrics.expectancy_r > 0);
   const eligible = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
   const holdoutConfirms = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
   report.tuning.candidates[candidate] = {
     parameters: TUNING_CANDIDATES[candidate],
-    training: { metrics: tm, outcomes: statusCounts(training) },
+    training: { metrics: tm, outcomes: statusCounts(training), folds: trainingFolds },
     untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) },
     eligible_on_training_only: eligible,
+    training_folds_consistent: trainingFoldsConsistent,
     untouched_holdout_confirms_edge: holdoutConfirms,
-    promotion_eligible: eligible && holdoutConfirms,
+    promotion_eligible: eligible && trainingFoldsConsistent && holdoutConfirms,
   };
 }
-const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
+const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only && v.training_folds_consistent).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
 if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
 const coveredSymbols = Object.keys(report.datasets).length;
 const coverage = coveredSymbols / SYMBOLS.length;
@@ -267,7 +287,7 @@ report.verdict = {
   promotion_candidate:
     Object.entries(report.quality_filter_tests).find(([, v]) => v.promotion_eligible)?.[0] ||
     Object.entries(report.tuning.candidates).find(([, v]) => v.promotion_eligible)?.[0] || null,
-  note: "No parameter is promoted automatically. Candidate requires 30+ training trades and a positive untouched holdout with at least 15 trades; full identical dataset coverage is mandatory.",
+  note: "Promotion requires full identical dataset coverage, 30+ training trades, at least 10 trades and positive PF/net R in every training fold, plus at least 15 positive untouched holdout trades. No automatic promotion.",
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
