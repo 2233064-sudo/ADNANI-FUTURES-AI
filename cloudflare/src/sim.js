@@ -1,7 +1,7 @@
 import { round } from "./pyfmt.js";
 // Port of adnani/backtest/sim.py - identical exit model for backtest and forward tracking.
 const r4 = (x) => round(x, 4);
-export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, { fee = 0.0006, slipBps = 0, funding = [], finalize = true, expire = true, state = null, returnState = false } = {}) {
+export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, { fee = 0.0006, slipBps = 0, funding = [], finalize = true, expire = true, state = null, returnState = false, sameBarBreakevenAfterTp1 = false } = {}) {
   const sg = dir === "LONG" ? 1 : -1, slip = slipBps / 10000;
   const fillEntry = entry * (1 + sg * slip);
   const riskUnit = Math.abs(fillEntry - sl) + fillEntry * fee;
@@ -38,6 +38,13 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
       if (tp2 === null || tp2 === undefined) { close(remaining, tp1, c.ts, "TP1"); return res("TP1", c.ts, i + 1); }
       close(0.5, tp1, c.ts, "TP1"); tp1Done = true; stop = fillEntry;
       if (hitTp2) { close(remaining, tp2, c.ts, "TP2"); return res("TP1_TP2", c.ts, i + 1); }
+      if (sameBarBreakevenAfterTp1) {
+        const touchedBreakeven = sg > 0 ? c.low <= fillEntry : c.high >= fillEntry;
+        if (touchedBreakeven) {
+          close(remaining, fillEntry, c.ts, "BREAKEVEN");
+          return res("TP1_BE", c.ts, i + 1);
+        }
+      }
       continue;
     }
     if (tp1Done && hitTp2) { close(remaining, tp2, c.ts, "TP2"); return res("TP1_TP2", c.ts, i + 1); }
