@@ -43,13 +43,16 @@ export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60
 const C = (row) => row && { last: row[0], mark: row[1], chg: row[2], turnover: row[3], funding: row[4], nextFunding: row[5], oi: row[6], mult: row[7], lot: row[8], high: row[9], low: row[10], maxLev: row[11] };
 
 // ------------------------------------------------------------------ 🌐 market overview
-export async function marketSymbols(env) {
-  const snap = (await store.snapshot(env.DB)).settings;
-  const universe = await store.kvGet(env.DB, "universe:active", null);
+export function activeUniverseSymbols(fallback, universe) {
   const active = Array.isArray(universe?.symbols)
     ? [...new Set(universe.symbols.filter((s) => typeof s === "string" && /^[A-Z0-9]+USDTM$/.test(s)))].slice(0, 50)
     : [];
-  return active.length ? active : snap.symbols;
+  return active.length ? active : fallback;
+}
+export async function marketSymbols(env) {
+  const snap = (await store.snapshot(env.DB)).settings;
+  const universe = await store.kvGet(env.DB, "universe:active", null);
+  return activeUniverseSymbols(snap.symbols, universe);
 }
 
 export async function marketView(env, opts = {}) {
