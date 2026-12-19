@@ -91,6 +91,7 @@ test("robust target projection uses a conservative quantile across all dominant 
     { direction: "LONG", path: [1, 1.03, 1.10] },
     { direction: "LONG", path: [1, 1.04, 1.50] }, // isolated extreme must not set the target
     { direction: "SHORT", path: [1, 0.90, 0.80] },
+    { direction: "SHORT", path: [1, 0.88, 0.84] },
   ];
   const target = projectedTargetFromMatches(matches, 100, "LONG", 0.35);
   assert.ok(target > 105 && target < 110);
