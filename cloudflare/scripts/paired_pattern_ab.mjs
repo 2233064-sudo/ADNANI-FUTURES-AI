@@ -7,7 +7,8 @@ import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/l
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
-const PROFILE = process.env.AB_PROFILE || "full";\nconst SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
+const PROFILE = process.env.AB_PROFILE || "full";
+const SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
 const UNIVERSE_LIMIT = Number(process.env.AB_UNIVERSE_LIMIT || 65);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
 const BARS = Number(process.env.AB_BARS || 5500);
@@ -182,7 +183,8 @@ const all = { legacy_best_match: [], robust_quantile: [] };
 const acceptedSymbols = [];
 for (const symbol of SYMBOLS) {
   if (!SYMBOL_OVERRIDE && acceptedSymbols.length >= UNIVERSE_LIMIT) break;
-  process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
+  process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...
+`);
   const tradeCountsBefore = {
     all: Object.fromEntries(Object.entries(all).map(([key, rows]) => [key, rows.length])),
     tuned: Object.fromEntries(Object.entries(tuned).map(([key, rows]) => [key, rows.length])),
@@ -225,7 +227,8 @@ for (const symbol of SYMBOLS) {
       report.by_symbol[symbol] ||= {};
       report.by_symbol[symbol][mode] = compact(result);
       all[mode].push(...result.trades);
-      process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}\n`);
+      process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}
+`);
     }
     for (const [candidate, overrides] of Object.entries(TUNING_CANDIDATES)) {
       const { firstTargetR = null, higherTimeframeRegimeFilter = null, ...configOverrides } = overrides;
@@ -236,7 +239,8 @@ for (const symbol of SYMBOLS) {
       });
       report.by_symbol[symbol][`tuned_${candidate}`] = compact(result);
       tuned[candidate].push(...result.trades);
-      process.stdout.write(`${symbol} tuned_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
+      process.stdout.write(`${symbol} tuned_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}
+`);
     }
     for (const [candidate, filter] of Object.entries(QUALITY_FILTERS)) {
       const config = validateLinePatternConfig({ ...baseConfig, targetProjectionMode: "robust_quantile" });
@@ -247,7 +251,8 @@ for (const symbol of SYMBOLS) {
       report.by_symbol[symbol][`quality_${candidate}`] = compact(result);
       qualityFiltered[candidate].push(...result.trades);
       report.by_symbol[symbol][`quality_${candidate}`].rejection_diagnostics = result.rejection_diagnostics;
-      process.stdout.write(`${symbol} quality_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
+      process.stdout.write(`${symbol} quality_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}
+`);
     }
     acceptedSymbols.push(symbol);
   } catch (error) {
@@ -257,7 +262,8 @@ for (const symbol of SYMBOLS) {
     delete report.datasets[symbol];
     delete report.by_symbol[symbol];
     report.errors[symbol] = String(error?.message || error);
-    process.stdout.write(`Rejected ${symbol}: ${report.errors[symbol]}\n`);
+    process.stdout.write(`Rejected ${symbol}: ${report.errors[symbol]}
+`);
   }
   // Persist after each fully processed symbol so a workflow timeout still uploads useful partial data.
   writeCheckpoint(symbol);
@@ -412,7 +418,8 @@ report.verdict = {
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
-process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, quality_filter_tests: report.quality_filter_tests, verdict: report.verdict, errors: report.errors }, null, 2) + "\n");
+process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, quality_filter_tests: report.quality_filter_tests, verdict: report.verdict, errors: report.errors }, null, 2) + "
+");
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
@@ -435,6 +442,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
   for (const [symbol, data] of Object.entries(report.datasets)) lines.push(`- ${symbol}: ${data.candles} candles, ${data.funding_rows} funding rows, SHA-256 ${data.sha256}`);
   if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("
+") + "
+");
 }
 if (!complete || !universeSelectionComplete) process.exitCode = 2;
