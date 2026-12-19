@@ -8,7 +8,7 @@ import * as rk from "./risk.js";
 import { simulate } from "./sim.js";
 import { confidence } from "./confidence.js";
 import { round } from "./pyfmt.js";
-import { snapshot, log } from "./store.js";
+import { snapshot, log, kvGet, kvSet } from "./store.js";
 import { shadowVersion } from "./versions.js";
 import { shadowStatements, MTF_KEYS } from "./engines.js";
 
@@ -182,38 +182,54 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
   const act = await activeSignals(db, sym, tf, { tracking: true });
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
-  const expiryBarsOf = (a) => {
-    const n = Number(a.expiry_bars);
-    return Number.isInteger(n) && n > 0 ? n : Math.max(1, Math.trunc(Number(s.signal_expiry_bars) || 24));
-  };
-  const oldest = Math.min(...act.map((a) => a.bar_time));
-  // Issued signals are market-entry research positions. Once open, never cap monitoring at expiry_bars.
+  // Persist the simulator's state so an open position can be advanced incrementally forever.
+  // Legacy signals without state are replayed from their entry bar once, then become incremental.
+  const states = await Promise.all(act.map((a) => kvGet(db, `tracker:${a.id}`, null)));
+  const cursors = act.map((a, i) => {
+    const stateTs = Number(states[i]?.lastTs);
+    if (states[i] && Number.isFinite(stateTs)) return Math.max(a.bar_time, Number(a.last_tracked_bar) || a.bar_time, stateTs);
+    return a.bar_time;
+  });
+  const oldest = Math.min(...cursors);
+  // Bounded page reads now advance from each signal's last processed candle, not its original entry.
   const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages: 50 });
+  const candleEnd = candles.length ? candles[candles.length - 1].ts : oldest;
   const changed = [];
   let funding = [];
-  if (end > oldest + step) {
-    try { funding = await kc.fundingHistory(sym, oldest + step, end); }
+  if (candleEnd > oldest) {
+    try { funding = await kc.fundingHistory(sym, oldest, candleEnd); }
     catch (e) {
       await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
       return changed;
     }
   }
-  for (const a of act) {
-    const expiryBars = expiryBarsOf(a);
-    const future = candles.filter((c) => c.ts > a.bar_time);
+  for (let i = 0; i < act.length; i++) {
+    const a = act[i], cursor = cursors[i], state = states[i];
+    const future = candles.filter((c) => c.ts > cursor);
     if (!future.length) continue;
-    // continuity check: never evaluate an outcome across missing bars
-    if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding, expire: false });
+    // Continuity check: never evaluate an outcome across missing bars.
+    if (future[0].ts !== cursor + step || findGaps(future, tf).length) {
+      await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`);
+      continue;
+    }
+    const expiryBars = Math.max(1, Math.trunc(Number(a.expiry_bars || s.signal_expiry_bars) || 24));
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, {
+      fee: s.taker_fee, slipBps: s.slippage_bps, funding, expire: false, state, returnState: true,
+    });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
-    const lastBar = future[future.length - 1].ts;
-    if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
-    const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\.\d+Z$/, "Z") : null;
+    const lastBar = r.exit_ts || r.tracker_state.lastTs;
+    if (st === a.status) {
+      await kvSet(db, `tracker:${a.id}`, r.tracker_state);
+      await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run();
+      continue;
+    }
+    const closed = r.result_r !== null ? new Date(r.exit_ts).toISOString().replace(/\\.\\d+Z$/, "Z") : null;
     await db.batch([
       db.prepare("UPDATE af_signals SET status=?,status_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),closed_at=?,exit_price=?,result_r=?,last_tracked_bar=? WHERE id=?").bind(st, closed, r.result_r !== null ? r.exit_price : null, r.result_r, lastBar, a.id),
       db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?,?,?,?,?,?,'tracker')").bind(a.id, st, JSON.stringify({ result_r: r.result_r, exit_price: r.exit_price, fees: r.fees, funding_paid: r.funding, funding_price_basis: r.funding_price_basis, bars_held: r.bars_held, events: r.events }),
         `${a.id}:${st}`, r.result_r !== null ? r.exit_price : st === "TP1_OPEN" ? a.tp1 : null, EVENT_REASON[st] || st),
     ]);
+    if (r.tracker_state) await kvSet(db, `tracker:${a.id}`, r.tracker_state);
     // cancelled / invalidated signals are still measured, but never announced again
     if (!a.admin_state) changed.push(await getSignal(db, a.id));
   }
