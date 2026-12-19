@@ -14,7 +14,8 @@ export function selectTopUsdtmContracts(contracts, limit = 65, earliestStartMs =
   for (const contract of contracts) {
     const symbol = String(contract?.symbol || '').toUpperCase();
     const turnover = Number(contract?.turnoverOf24h);
-    const firstOpenDate = Number(contract?.firstOpenDate);
+    const firstOpenDateRaw = contract?.firstOpenDate;
+    const firstOpenDate = firstOpenDateRaw == null || firstOpenDateRaw === '' ? NaN : Number(firstOpenDateRaw);
     if (contract?.status !== 'Open' || contract?.quoteCurrency !== 'USDT' || contract?.settleCurrency !== 'USDT' || !symbol.endsWith('USDTM') || !Number.isFinite(turnover) || turnover <= 0) continue;
     // Historical research must not include contracts listed after its first candle.
     // Unknown listing dates are excluded when a historical start is explicitly supplied.
