@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { entryQualityFeatures, entryQualityRejections } from "../src/line_pattern_backtest.js";
 import {
   DEFAULT_LINE_PATTERN_CONFIG, atr14, confirmedPivots, findPatternMatches,
   pearson, zscore, analyzeLinePattern, patternPathCorrelation, validateLinePatternConfig, calculateNetRR,
@@ -213,4 +214,23 @@ test("configuration caps prevent Worker CPU and exchange-request exhaustion", ()
   assert.throws(() => validateLinePatternConfig({ lineLookback: 1001 }), /lineLookback cannot exceed 1000/);
   assert.throws(() => validateLinePatternConfig({ minTouches: 1 }), /minTouches must be between 2 and 20/);
   assert.throws(() => validateLinePatternConfig({ stopBufferAtr: 5.1 }), /ATR multipliers cannot exceed 5/);
+});
+
+test("entry quality features are computed from closed history and filter rejects weak contexts", () => {
+  const cs = candles(3000);
+  const features = entryQualityFeatures(cs, "LONG");
+  assert.ok(features);
+  assert.ok(Number.isFinite(features.bodyFraction));
+  assert.ok(Number.isFinite(features.directionalCloseLocation));
+  assert.ok(Number.isFinite(features.extensionAtr));
+  assert.ok(Number.isFinite(features.momentum3Atr));
+  assert.ok(features.volumeRatio > 0);
+  const rejected = entryQualityRejections(features, {
+    requireTrendAlignment: true, minBodyFraction: 1.01,
+    minDirectionalCloseLocation: 1.01, maxExtensionAtr: 0.001,
+    minVolumeRatio: 100, minMomentumAtr: 100,
+  });
+  assert.ok(rejected.length >= 4);
+  assert.deepEqual(entryQualityRejections(features, null), []);
+  assert.deepEqual(entryQualityRejections(null, { requireTrendAlignment: true }), ["quality_features_unavailable"]);
 });
