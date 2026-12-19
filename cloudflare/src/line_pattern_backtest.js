@@ -156,6 +156,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   higherTimeframeCandles = null, higherTimeframe = "4h", higherTimeframeRegimeFilter = null, directionMode = "native",
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
+  if (!["native", "flip_longs", "flip_shorts"].includes(directionMode)) throw new Error("unsupported directionMode");
   if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
   if (!Number.isInteger(folds) || folds < 2 || folds > 10) throw new Error("folds must be between 2 and 10");
   if (!Number.isInteger(maxDecisions) || maxDecisions < 1 || maxDecisions > 20) throw new Error("maxDecisions must be an integer from 1 to 20");
