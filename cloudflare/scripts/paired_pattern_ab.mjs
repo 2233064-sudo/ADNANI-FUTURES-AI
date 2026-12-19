@@ -136,6 +136,23 @@ const report = {
   datasets: {}, by_symbol: {}, errors: {},
 };
 
+function writeCheckpoint(lastCompletedSymbol) {
+  mkdirSync("artifacts", { recursive: true });
+  const checkpoint = {
+    ...report,
+    checkpoint: {
+      partial: true,
+      last_completed_symbol: lastCompletedSymbol,
+      completed_symbols: Object.keys(report.datasets),
+      completed_count: Object.keys(report.datasets).length,
+      requested_count: SYMBOL_OVERRIDE ? SYMBOLS.length : UNIVERSE_LIMIT,
+      saved_at: new Date().toISOString(),
+      note: "Intermediate recovery checkpoint only; not a final performance report and not eligible for promotion.",
+    },
+  };
+  writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(checkpoint, null, 2));
+}
+
 const tuned = Object.fromEntries(Object.keys(TUNING_CANDIDATES).map((key) => [key, []]));
 const qualityFiltered = Object.fromEntries(Object.keys(QUALITY_FILTERS).map((key) => [key, []]));
 const all = { legacy_best_match: [], robust_quantile: [] };
@@ -219,6 +236,8 @@ for (const symbol of SYMBOLS) {
     report.errors[symbol] = String(error?.message || error);
     process.stdout.write(`Rejected ${symbol}: ${report.errors[symbol]}\n`);
   }
+  // Persist after each fully processed symbol so a workflow timeout still uploads useful partial data.
+  writeCheckpoint(symbol);
 }
 
 for (const mode of ["legacy_best_match", "robust_quantile"]) {
