@@ -8,6 +8,8 @@ on:
       - "cloudflare/src/line_pattern_backtest.js"
       - "cloudflare/src/sim.js"
       - "cloudflare/src/metrics.js"
+      - "cloudflare/src/kucoin.js"
+      - "cloudflare/test/kucoin_chunk.test.js"
       - ".github/workflows/paired-pattern-ab.yml"
 permissions:
   contents: read
@@ -18,7 +20,7 @@ concurrency:
 jobs:
   paired-ab:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: cloudflare
@@ -30,6 +32,7 @@ jobs:
       - name: Run paired out-of-sample A/B on identical KuCoin data
         env:
           AB_END_MS: "1797681600000"
+          AB_CANDIDATE_POOL: "90"
         run: node scripts/paired_pattern_ab.mjs
       - name: Upload full per-symbol and per-fold report
         uses: actions/upload-artifact@v4
