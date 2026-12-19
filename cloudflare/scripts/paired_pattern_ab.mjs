@@ -8,6 +8,7 @@ import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
 const PROFILE = process.env.AB_PROFILE || "full";
+const DIRECTIONAL_MODES = PROFILE === "paired_core" ? ["flip_longs", "flip_shorts"] : [];
 const SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
 const UNIVERSE_LIMIT = Number(process.env.AB_UNIVERSE_LIMIT || 65);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
@@ -68,7 +69,7 @@ function compact(report) {
     },
     rejection_diagnostics: report.rejection_diagnostics,
     trades: report.trades.map((t) => ({
-      symbol: t.symbol, fold: t.fold, direction: t.direction, setup: t.setup,
+      symbol: t.symbol, fold: t.fold, direction: t.direction, original_direction: t.original_direction, direction_mode: t.direction_mode, setup: t.setup,
       setup_reference: t.setup_reference, higher_timeframe_regime: t.higher_timeframe_regime, entry_ts: t.entry_ts, exit_ts: t.exit_ts,
       signal_entry: t.signal_entry, entry: t.entry, stop_loss: t.stop_loss, tp1: t.tp1, take_profit: t.take_profit, first_target_r: t.first_target_r,
       net_rr: t.net_rr, similarity: t.similarity, dominance: t.dominance, score: t.score,
@@ -180,6 +181,7 @@ function writeCheckpoint(lastCompletedSymbol) {
 const tuned = Object.fromEntries(Object.keys(TUNING_CANDIDATES).map((key) => [key, []]));
 const qualityFiltered = Object.fromEntries(Object.keys(QUALITY_FILTERS).map((key) => [key, []]));
 const all = { legacy_best_match: [], robust_quantile: [] };
+const directionalAll = Object.fromEntries(["legacy_best_match", "robust_quantile"].flatMap((mode) => DIRECTIONAL_MODES.map((directionMode) => [mode + "_" + directionMode, []])));
 const acceptedSymbols = [];
 for (const symbol of SYMBOLS) {
   if (!SYMBOL_OVERRIDE && acceptedSymbols.length >= UNIVERSE_LIMIT) break;
@@ -187,6 +189,7 @@ for (const symbol of SYMBOLS) {
 `);
   const tradeCountsBefore = {
     all: Object.fromEntries(Object.entries(all).map(([key, rows]) => [key, rows.length])),
+    directional: Object.fromEntries(Object.entries(directionalAll).map(([key, rows]) => [key, rows.length])),
     tuned: Object.fromEntries(Object.entries(tuned).map(([key, rows]) => [key, rows.length])),
     quality: Object.fromEntries(Object.entries(qualityFiltered).map(([key, rows]) => [key, rows.length])),
   };
@@ -230,6 +233,17 @@ for (const symbol of SYMBOLS) {
       all[mode].push(...result.trades);
       process.stdout.write(`${symbol} ${mode}: ${result.metrics.total_trades} trades, ${(100 * (result.metrics.win_rate || 0)).toFixed(1)}% win, PF ${result.metrics.profit_factor}
 `);
+      for (const directionMode of DIRECTIONAL_MODES) {
+        const directional = patternWalkForward(symbol, candles, funding, config, {
+          folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+          higherTimeframeCandles: regimeCandles, higherTimeframe: "4h", directionMode,
+        });
+        const key = `${mode}_${directionMode}`;
+        report.by_symbol[symbol][key] = compact(directional);
+        directionalAll[key].push(...directional.trades);
+        process.stdout.write(`${symbol} ${key}: ${directional.metrics.total_trades} trades, ${(100 * (directional.metrics.win_rate || 0)).toFixed(1)}% win, PF ${directional.metrics.profit_factor}
+`);
+      }
     }
     for (const [candidate, overrides] of Object.entries(TUNING_CANDIDATES)) {
       const { firstTargetR = null, higherTimeframeRegimeFilter = null, ...configOverrides } = overrides;
@@ -258,6 +272,7 @@ for (const symbol of SYMBOLS) {
     acceptedSymbols.push(symbol);
   } catch (error) {
     for (const [key, length] of Object.entries(tradeCountsBefore.all)) all[key].length = length;
+    for (const [key, length] of Object.entries(tradeCountsBefore.directional)) directionalAll[key].length = length;
     for (const [key, length] of Object.entries(tradeCountsBefore.tuned)) tuned[key].length = length;
     for (const [key, length] of Object.entries(tradeCountsBefore.quality)) qualityFiltered[key].length = length;
     delete report.datasets[symbol];
@@ -296,6 +311,20 @@ for (const mode of ["legacy_best_match", "robust_quantile"]) {
   };
 }
 
+report.directional_experiments = Object.fromEntries(Object.entries(directionalAll).map(([key, trades]) => {
+  const training = trades.filter((t) => t.fold <= 3);
+  const holdout = trades.filter((t) => t.fold === 4);
+  return [key, {
+    metrics: metrics(trades, 10000, 1), outcomes: statusCounts(trades),
+    training: { metrics: metrics(training, 10000, 1), outcomes: statusCounts(training) },
+    untouched_holdout_fold_4: { metrics: metrics(holdout, 10000, 1), outcomes: statusCounts(holdout) },
+    folds: Array.from({ length: FOLDS }, (_, index) => {
+      const rows = trades.filter((t) => t.fold === index + 1);
+      return { fold: index + 1, outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1) };
+    }),
+    note: "Regenerated walk-forward simulation. Direction flips mirror the original entry-relative stop and target, then re-run exit timing, fees, slippage, funding, cooldown and subsequent signal admission. Research diagnostic only.",
+  }];
+}));
 function bucket(value, edges) {
   if (!Number.isFinite(value)) return "missing";
   for (let i = 0; i < edges.length; i++) if (value < edges[i]) return `<${edges[i]}`;
