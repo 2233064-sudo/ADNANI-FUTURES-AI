@@ -15,6 +15,7 @@ permissions:
 jobs:
   validate-research-runner:
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: cloudflare
@@ -30,6 +31,7 @@ jobs:
       - name: Run strategy and worker tests
         run: npm test
       - name: Run isolated 65-symbol checkpointed strategy research
+        timeout-minutes: 30
         env:
           AB_UNIVERSE_LIMIT: "65"
           AB_CANDIDATE_POOL: "90"
