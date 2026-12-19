@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: paired-pattern-ab
+  cancel-in-progress: true
 jobs:
   paired-ab:
     runs-on: ubuntu-24.04
