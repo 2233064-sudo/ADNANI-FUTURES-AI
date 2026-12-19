@@ -100,6 +100,9 @@ const QUALITY_FILTERS = {
     minDirectionalCloseLocation: 0.55, maxExtensionAtr: 1.0,
     minMomentumAtr: 0.10,
   },
+  trend_extension_balanced: {
+    requireTrendAlignment: true, maxExtensionAtr: 1.5,
+  },
 };
 
 const baseConfig = validateLinePatternConfig({
