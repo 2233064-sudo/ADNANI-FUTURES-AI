@@ -153,7 +153,7 @@ export function calculateFirstTargetPrice(direction, entry, stopLoss, takeProfit
 export function patternWalkForwardStep(symbol, candles, funding = [], inputConfig = {}, stateInput = null, {
   folds = configBacktestFolds(inputConfig), equity = 10000, riskPct = 1, cooldownBars = 3,
   decisionStepBars = inputConfig.backtestStepBars || 5, maxDecisions = 3, progress = null, entryQualityFilter = null, firstTargetR = null,
-  higherTimeframeCandles = null, higherTimeframe = "4h", higherTimeframeRegimeFilter = null,
+  higherTimeframeCandles = null, higherTimeframe = "4h", higherTimeframeRegimeFilter = null, directionMode = "native",
 } = {}) {
   const config = validateLinePatternConfig(inputConfig);
   if (!Number.isInteger(decisionStepBars) || decisionStepBars < 1 || decisionStepBars > 60) throw new Error("decisionStepBars must be an integer from 1 to 60");
@@ -167,7 +167,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
   const step = tfMs(config.timeframe), warmup = config.historyBars, usable = candles.length - warmup;
   const fingerprint = JSON.stringify({
     symbol, timeframe: config.timeframe, folds, decisionStepBars, equity, riskPct, cooldownBars,
-    config, entryQualityFilter, firstTargetR, higherTimeframe, higherTimeframeRegimeFilter,
+    config, entryQualityFilter, firstTargetR, higherTimeframe, higherTimeframeRegimeFilter, directionMode,
     higherTimeframeFirstTs: higherTimeframeCandles?.[0]?.ts, higherTimeframeLastTs: higherTimeframeCandles?.at(-1)?.ts,
     higherTimeframeLength: higherTimeframeCandles?.length || 0, firstTs: candles[0]?.ts, lastTs: candles[candles.length - 1]?.ts, length: candles.length,
   });
@@ -227,14 +227,18 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       continue;
     }
     const p = decision.signal;
+    if (!["native", "flip_longs", "flip_shorts"].includes(directionMode)) throw new Error("unsupported directionMode");
+    const shouldFlipDirection = (directionMode === "flip_longs" && p.direction === "LONG") ||
+      (directionMode === "flip_shorts" && p.direction === "SHORT");
+    const effectiveDirection = shouldFlipDirection ? (p.direction === "LONG" ? "SHORT" : "LONG") : p.direction;
     const regimeFeatures = higherTimeframeCandles ? higherTimeframeRegimeFeatures(higherTimeframeCandles, higherTimeframe, signalAt, higherTimeframeRegimeFilter || {}) : null;
-    const regimeRejected = higherTimeframeRegimeRejections(regimeFeatures, p.direction, higherTimeframeRegimeFilter);
+    const regimeRejected = higherTimeframeRegimeRejections(regimeFeatures, effectiveDirection, higherTimeframeRegimeFilter);
     if (regimeRejected.length) {
       for (const reason of regimeRejected) state.rejections[`regime:${reason}`] = (state.rejections[`regime:${reason}`] || 0) + 1;
       state.rejections.regime_filter_rejected = (state.rejections.regime_filter_rejected || 0) + 1;
       continue;
     }
-    const qualityFeatures = entryQualityFeatures(history, p.direction);
+    const qualityFeatures = entryQualityFeatures(history, effectiveDirection);
     const qualityRejected = entryQualityRejections(qualityFeatures, entryQualityFilter);
     if (qualityRejected.length) {
       for (const reason of qualityRejected) state.rejections[`quality:${reason}`] = (state.rejections[`quality:${reason}`] || 0) + 1;
@@ -245,9 +249,17 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     if (!future.length) continue;
     const actualEntry = Number(future[0].open);
     if (!Number.isFinite(actualEntry) || actualEntry <= 0) continue;
-    const crossedBeforeEntry = p.direction === "LONG"
-      ? actualEntry <= p.stopLoss || actualEntry >= p.takeProfit
-      : actualEntry >= p.stopLoss || actualEntry <= p.takeProfit;
+    const effectiveLevels = shouldFlipDirection
+      ? mirroredReverseLevels(p.direction, actualEntry, p.stopLoss, p.takeProfit, p.takeProfit, false)
+      : { direction: p.direction, stopLoss: p.stopLoss, takeProfit: p.takeProfit, tp1: p.takeProfit };
+    if (!effectiveLevels || effectiveLevels.direction !== effectiveDirection) {
+      state.rejections.direction_transform_invalid_levels = (state.rejections.direction_transform_invalid_levels || 0) + 1;
+      continue;
+    }
+    const effectiveStopLoss = effectiveLevels.stopLoss, effectiveTakeProfit = effectiveLevels.takeProfit;
+    const crossedBeforeEntry = effectiveDirection === "LONG"
+      ? actualEntry <= effectiveStopLoss || actualEntry >= effectiveTakeProfit
+      : actualEntry >= effectiveStopLoss || actualEntry <= effectiveTakeProfit;
     if (crossedBeforeEntry) { state.rejections.price_crossed_before_entry = (state.rejections.price_crossed_before_entry || 0) + 1; continue; }
 
     const signalAtr = atr14(history, 14);
@@ -261,13 +273,13 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
     // are supplied to the simulator solely for the subsequent trade outcome.
     const knownFunding = [...funding].filter((x) => Number(x[0]) <= signalAt).sort((a, b) => a[0] - b[0]).at(-1);
     const estimatedFundingRate = knownFunding ? Number(knownFunding[1]) : config.fundingRate;
-    const actualRR = calculateNetRR(p.direction, actualEntry, p.stopLoss, p.takeProfit,
+    const actualRR = calculateNetRR(effectiveDirection, actualEntry, effectiveStopLoss, effectiveTakeProfit,
       { ...config, fundingRate: estimatedFundingRate }, config.projectionBars * step / 3600000);
     if (actualRR < config.minNetRR) { state.rejections.live_entry_net_rr_below_minimum = (state.rejections.live_entry_net_rr_below_minimum || 0) + 1; continue; }
 
-    const tp1 = calculateFirstTargetPrice(p.direction, actualEntry, p.stopLoss, p.takeProfit, firstTargetR);
+    const tp1 = calculateFirstTargetPrice(effectiveDirection, actualEntry, effectiveStopLoss, effectiveTakeProfit, firstTargetR);
     if (tp1 === null) { state.rejections.first_target_not_below_final_target = (state.rejections.first_target_not_below_final_target || 0) + 1; continue; }
-    const outcome = simulate(p.direction, actualEntry, p.stopLoss, tp1, p.takeProfit,
+    const outcome = simulate(effectiveDirection, actualEntry, effectiveStopLoss, tp1, effectiveTakeProfit,
       signalAt, future, config.projectionBars, {
         fee: config.takerFee, slipBps: config.slippageBps, funding,
         finalize: future.length >= config.projectionBars,
@@ -290,8 +302,9 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
 
     const trade = {
       symbol, timeframe: config.timeframe, fold: state.foldIndex + 1, entry_ts: signalAt, exit_ts: outcome.exit_ts,
-      direction: p.direction, setup: p.setup, signal_entry: p.entry, entry: actualEntry,
-      stop_loss: p.stopLoss, take_profit: p.takeProfit, tp1, first_target_r: firstTargetR, net_rr: actualRR,
+      direction: effectiveDirection, original_direction: p.direction, direction_mode: directionMode,
+      setup: p.setup, signal_entry: p.entry, entry: actualEntry,
+      stop_loss: effectiveStopLoss, take_profit: effectiveTakeProfit, tp1, first_target_r: firstTargetR, net_rr: actualRR,
       similarity: p.similarity, dominance: p.dominance, score: p.score, setup_reference: p.reference?.type || null, quality_features: qualityFeatures, higher_timeframe_regime: regimeFeatures, entry_drift_atr: entryDriftAtr,
       status: outcome.status, result_r: outcome.result_r, bars_held: outcome.bars_held,
       fees: outcome.fees, funding_paid: outcome.funding, funding_price_basis: outcome.funding_price_basis,
@@ -320,7 +333,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       funding_rows: funding.length, max_holding_bars: config.projectionBars,
       cooldown_bars: cooldownBars, decision_step_bars: decisionStepBars, entry_quality_filter: entryQualityFilter || null,
       higher_timeframe: higherTimeframeRegimeFilter ? { timeframe: higherTimeframe, filter: higherTimeframeRegimeFilter } : null,
-      first_target_r: firstTargetR,
+      direction_mode: directionMode, first_target_r: firstTargetR,
       no_lookahead: true, orders_sent: false,
     },
   };
