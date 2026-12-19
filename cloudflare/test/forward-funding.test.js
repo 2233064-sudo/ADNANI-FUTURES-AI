@@ -83,7 +83,7 @@ test("forward tracking keeps an open trade active beyond expiry while fetching f
 
   assert.deepEqual(fundingRequest, {
     symbol: "XBTUSDTM",
-    startMs: base + step,
+    startMs: base,
     endMs: base + 24 * step,
   });
   assert.equal(changed.length, 0);
