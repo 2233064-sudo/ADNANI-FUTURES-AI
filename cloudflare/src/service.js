@@ -25,6 +25,50 @@ export async function makeSignalId(symbol, tf, barTime, direction) {
 export const lastClosedBar = (tf, now = Date.now()) => Math.floor(now / tfMs(tf)) * tfMs(tf) - tfMs(tf);
 export const pairs = (s) => s.symbols.flatMap((sym) => s.timeframes.map((tf) => [sym, tf]));
 
+/**
+ * Keep configured symbols first, then fill the research universe with the 35 most liquid
+ * currently tradable KuCoin USDT-M perpetual contracts. Never add pre-market, expired,
+ * non-crypto, non-USDT, closed, or zero-turnover contracts.
+ */
+export function selectUniverse(contracts, preferred = [], limit = 50) {
+  if (!Array.isArray(contracts)) throw new Error("KuCoin active-contract response is not an array");
+  const eligible = new Map();
+  for (const c of contracts) {
+    const symbol = String(c?.symbol || "").toUpperCase();
+    const turnover = Number(c?.turnoverOf24h);
+    if (!/^[A-Z0-9]{2,26}USDTM$/.test(symbol) || c?.status !== "Open" ||
+        c?.quoteCurrency !== "USDT" || c?.settleCurrency !== "USDT" ||
+        c?.marketType !== "CRYPTO" || c?.marketStage !== "NORMAL" ||
+        c?.expireDate != null || !Number.isFinite(turnover) || turnover <= 0) continue;
+    eligible.set(symbol, { symbol, turnover });
+  }
+  const chosen = [];
+  const seen = new Set();
+  for (const raw of preferred) {
+    const symbol = String(raw || "").toUpperCase();
+    if (eligible.has(symbol) && !seen.has(symbol)) { chosen.push(symbol); seen.add(symbol); }
+  }
+  const ranked = [...eligible.values()].sort((a, b) => b.turnover - a.turnover || a.symbol.localeCompare(b.symbol));
+  for (const c of ranked) {
+    if (chosen.length >= limit) break;
+    if (!seen.has(c.symbol)) { chosen.push(c.symbol); seen.add(c.symbol); }
+  }
+  return chosen.slice(0, limit);
+}
+
+async function effectiveScanSettings(db, kc, settings) {
+  try {
+    const contracts = await kc.activeContracts();
+    const symbols = selectUniverse(contracts, settings.symbols, 50);
+    if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
+    if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
+    return { ...settings, symbols };
+  } catch (e) {
+    await log(db, "WARN", "universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
+    return settings;
+  }
+}
+
 // Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
 export function scannerRunPlan(patternActive, paused) {
   return { runPattern: Boolean(patternActive), runLegacy: !paused };
@@ -275,10 +319,12 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   try {
     const snap = await snapshot(db);
     const s = snap.settings;
+    const scanSettings = await effectiveScanSettings(db, kc, s);
+    const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
     if (snap.filters.open_interest.enabled) {
-      const sym = s.symbols[minute % s.symbols.length];
+      const sym = scanSettings.symbols[minute % scanSettings.symbols.length];
       try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
@@ -308,15 +354,15 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     if (runPlan.runLegacy) {
       try {
         const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
-        const due = pairs(s).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
+        const due = pairs(scanSettings).filter(([sym, tf]) => { const p = st[`${sym}|${tf}`]; const lc = lastClosedBar(tf, now); return !p || !p.last_bar || p.last_bar < lc; })
           // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
           .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
           .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
           .slice(0, maxPairs);
-        const loader = new DataLoader(kc, db, s, now);
+        const loader = new DataLoader(kc, db, scanSettings, now);
         const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
         for (const [sym, tf] of due) {
-          const r = await scanPair(env, loader, snap, sym, tf, "cron", shadow);
+          const r = await scanPair(env, loader, scanSnap, sym, tf, "cron", shadow);
           out.scanned.push({ pair: `${sym} ${tf}`, decision: r.decision ? r.decision.decision : "ERROR", issue: r.issue || r.error });
           if (r.signal) await notify("signal", r.signal);
         }
@@ -371,11 +417,13 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     const result = await patternService.tickPattern(env, { kc, now, notify });
     return [{ symbol: "ALL", timeframe: (await patternModeModule.patternConfig(db)).timeframe, pattern: result, signal: result.issued ? { id: result.issued } : null }];
   }
-  const loader = new DataLoader(kc, db, snap.settings, now);
+  const scanSettings = await effectiveScanSettings(db, kc, snap.settings);
+  const scanSnap = { ...snap, settings: scanSettings };
+  const loader = new DataLoader(kc, db, scanSettings, now);
   const st = Object.fromEntries((await db.prepare("SELECT * FROM af_pair_state").all()).results.map((r) => [`${r.symbol}|${r.timeframe}`, r]));
   const out = [];
   const shadow = await shadowVersion(db).catch(() => null);
-  for (const [sym, tf] of pairs(snap.settings)) {
+  for (const [sym, tf] of pairs(scanSettings)) {
     const lc = lastClosedBar(tf, now), p = st[`${sym}|${tf}`];
     if (p && p.last_bar === lc && !p.last_error) {
       const log = await db.prepare("SELECT decision,score,details FROM af_scan_log WHERE symbol=? AND timeframe=? AND bar_time=? ORDER BY id DESC LIMIT 1").bind(sym, tf, lc).first();
@@ -386,7 +434,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     }
     if (budget <= 0 || now - (lc + tfMs(tf)) < 20000) { out.push({ symbol: sym, timeframe: tf, pending: true }); continue; }
     budget--;
-    const r = await scanPair(env, loader, snap, sym, tf, source, shadow);
+    const r = await scanPair(env, loader, scanSnap, sym, tf, source, shadow);
     out.push(r);
     if (r.signal) await notify("signal", r.signal);
   }
