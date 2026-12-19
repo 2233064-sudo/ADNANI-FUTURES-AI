@@ -9,8 +9,11 @@ const JOB_KEY = "pattern:backtest:job";
 const HISTORY_KEY = "pattern:backtest:history";
 const HISTORY_LIMIT = 12;
 const datasetKey = (symbol, timeframe = "1m") => `pattern:backtest:data:${timeframe}:${symbol}`;
+const partialDatasetKey = (symbol, timeframe = "1m") => `pattern:backtest:download:${timeframe}:${symbol}`;
 
 const REQUEST_BUDGET = 38;
+const DOWNLOAD_REQUEST_RESERVE = 8;
+const DOWNLOAD_MAX_PAGES_PER_TICK = 12;
 function estimateDatasetRequests(config) {
   const klinePages = Math.ceil(config.backtestBars / KLINE_PAGE) + 2;
   const fundingDays = config.backtestBars * tfMs(config.timeframe) / 86400000;
@@ -127,41 +130,96 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
   }
 
   const symbol = job.symbols[job.index], tf = config.timeframe, step = tfMs(tf);
-  const end = lastClosedBar(tf, now), start = end - (config.backtestBars - 1) * step;
   try {
-    // Download the 5,000-bar dataset once per symbol and persist it. Subsequent cron
-    // ticks resume the CPU-bounded simulation without repeatedly hitting KuCoin.
+    // Candle acquisition is checkpointed page-by-page. The original implementation
+    // required all 27 Kline pages plus funding in one invocation, which could defer
+    // forever after the live scanner had consumed part of the shared request budget.
     let dataset = await store.kvGet(db, datasetKey(symbol, tf), null);
     if (!dataset || !Array.isArray(dataset.candles) || !Array.isArray(dataset.funding)) {
-      // Reserve headroom for the live scanner, Telegram, D1 and other scheduled tasks.
-      // A backtest download is deferred (not failed) when this invocation has too
-      // little KuCoin request budget left. The persisted job resumes on the next tick.
       const estimate = estimateDatasetRequests(config);
-      const estimatedRequests = estimate.total;
-      const usedRequests = Number(kc.calls || 0);
-      if (estimatedRequests > REQUEST_BUDGET) {
+      if (estimate.total > REQUEST_BUDGET) {
         job.active = false;
         job.blocked = true;
-        job.blocked_reason = `dataset needs ${estimatedRequests} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows), above the safe per-run budget of ${REQUEST_BUDGET}`;
+        job.blocked_reason = `dataset needs ${estimate.total} KuCoin requests (${estimate.klinePages} candle pages + ${estimate.fundingChunks} funding windows), above the safe per-run budget of ${REQUEST_BUDGET}`;
         job.updated_at = now;
         await store.kvSet(db, JOB_KEY, job);
         return { active: false, completed: false, blocked: true, reason: job.blocked_reason, job };
       }
-      if (usedRequests + estimatedRequests > REQUEST_BUDGET) {
+
+      let partial = await store.kvGet(db, partialDatasetKey(symbol, tf), null);
+      if (!partial || partial.timeframe !== tf || !Number.isFinite(partial.start) ||
+          !Number.isFinite(partial.end) || !Number.isFinite(partial.nextStart) ||
+          !Array.isArray(partial.candles)) {
+        const end = lastClosedBar(tf, now);
+        partial = {
+          symbol, timeframe: tf, start: end - (config.backtestBars - 1) * step,
+          end, nextStart: end - (config.backtestBars - 1) * step,
+          candles: [], pagesDownloaded: 0, candlesComplete: false, created_at: now,
+        };
+      }
+
+      if (!partial.candlesComplete) {
+        const usedRequests = Number(kc.calls || 0);
+        const availablePages = Math.min(
+          DOWNLOAD_MAX_PAGES_PER_TICK,
+          REQUEST_BUDGET - usedRequests - DOWNLOAD_REQUEST_RESERVE,
+        );
+        if (availablePages < 1) {
+          return {
+            active: true, completed: false, deferred: true,
+            reason: "request budget reserved for live scanner and scheduled tasks",
+            used_requests: usedRequests, request_budget: REQUEST_BUDGET,
+            index: job.index, total: job.symbols.length, job,
+          };
+        }
+        const chunk = await kc.klinesChunk(symbol, tf, partial.nextStart, partial.end, {
+          nowMs: now, maxPages: availablePages,
+        });
+        const byTs = new Map(partial.candles.map((c) => [c.ts, c]));
+        for (const candle of chunk.candles) byTs.set(candle.ts, candle);
+        partial.candles = [...byTs.values()].sort((a, b) => a.ts - b.ts);
+        partial.nextStart = chunk.nextStart;
+        partial.pagesDownloaded += chunk.pages;
+        partial.candlesComplete = chunk.done;
+        partial.updated_at = now;
+        await store.kvSet(db, partialDatasetKey(symbol, tf), partial);
+
+        if (!partial.candlesComplete) {
+          job.downloadProgress = {
+            symbol, candles: partial.candles.length, required: config.backtestBars,
+            pages: partial.pagesDownloaded, next_page_pending: true,
+          };
+          job.updated_at = now;
+          await store.kvSet(db, JOB_KEY, job);
+          return {
+            active: true, completed: false, downloading: symbol,
+            candles: partial.candles.length, required: config.backtestBars,
+            pages: partial.pagesDownloaded, index: job.index, total: job.symbols.length, job,
+          };
+        }
+      }
+
+      const usedForFunding = Number(kc.calls || 0);
+      if (usedForFunding + estimate.fundingChunks > REQUEST_BUDGET) {
         return {
           active: true, completed: false, deferred: true,
-          reason: "request budget reserved for live scanner and scheduled tasks",
-          used_requests: usedRequests, estimated_requests: estimatedRequests,
+          reason: "candle history saved; funding download awaits the next request window",
+          used_requests: usedForFunding, estimated_requests: estimate.fundingChunks,
           request_budget: REQUEST_BUDGET, index: job.index, total: job.symbols.length, job,
         };
       }
-      const candles = await kc.klines(symbol, tf, start, end, { nowMs: now, maxPages: Math.ceil(config.backtestBars / KLINE_PAGE) + 2 });
-      if (candles.length < config.backtestBars) throw new Error(`history incomplete: ${candles.length}/${config.backtestBars} closed bars`);
-      const exact = candles.slice(-config.backtestBars);
-      if (exact[exact.length - 1].ts !== end || findGaps(exact, tf).length) throw new Error("history contains a gap or latest closed candle is missing");
-      const funding = await kc.fundingHistory(symbol, start, end + step);
+      if (partial.candles.length < config.backtestBars) {
+        throw new Error(`history incomplete: ${partial.candles.length}/${config.backtestBars} closed bars`);
+      }
+      const exact = partial.candles.slice(-config.backtestBars);
+      if (exact[exact.length - 1].ts !== partial.end || findGaps(exact, tf).length) {
+        throw new Error("history contains a gap or latest closed candle is missing");
+      }
+      const funding = await kc.fundingHistory(symbol, partial.start, partial.end + step);
       dataset = { candles: exact, funding, saved_at: now };
       await store.kvSet(db, datasetKey(symbol, tf), dataset);
+      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(partialDatasetKey(symbol, tf)).run();
+      delete job.downloadProgress;
       job.progressState = null;
     }
 
