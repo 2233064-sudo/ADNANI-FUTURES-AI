@@ -139,13 +139,12 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
     return Number.isInteger(n) && n > 0 ? n : Math.max(1, Math.trunc(Number(s.signal_expiry_bars) || 24));
   };
   const oldest = Math.min(...act.map((a) => a.bar_time));
-  const maxExpiryEnd = Math.max(...act.map((a) => a.bar_time + step * expiryBarsOf(a)));
-  const expiryEnd = Math.min(end, maxExpiryEnd);
-  const candles = await kc.klines(sym, tf, oldest + step, expiryEnd, { nowMs: now });
+  // Issued signals are market-entry research positions. Once open, never cap monitoring at expiry_bars.
+  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages: 50 });
   const changed = [];
   let funding = [];
-  if (expiryEnd > oldest + step) {
-    try { funding = await kc.fundingHistory(sym, oldest + step, expiryEnd); }
+  if (end > oldest + step) {
+    try { funding = await kc.fundingHistory(sym, oldest + step, end); }
     catch (e) {
       await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
       return changed;
@@ -153,12 +152,11 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
   }
   for (const a of act) {
     const expiryBars = expiryBarsOf(a);
-    const lastEligibleBar = a.bar_time + step * expiryBars;
-    const future = candles.filter((c) => c.ts > a.bar_time && c.ts <= lastEligibleBar);
+    const future = candles.filter((c) => c.ts > a.bar_time);
     if (!future.length) continue;
     // continuity check: never evaluate an outcome across missing bars
     if (future[0].ts !== a.bar_time + step || findGaps(future, tf).length) { await log(db, "WARN", "track", `${a.id}: gap in candles, outcome postponed`); continue; }
-    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding });
+    const r = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, a.bar_time + step, future, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, funding, expire: false });
     const st = r.status === "OPEN" ? "ACTIVE" : r.status;
     const lastBar = future[future.length - 1].ts;
     if (st === a.status) { await db.prepare("UPDATE af_signals SET last_tracked_bar=? WHERE id=?").bind(lastBar, a.id).run(); continue; }
@@ -440,25 +438,24 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   const price = Number(tk.price), mark = mk ? Number(mk.value) : null;
   if (!Number.isFinite(price) || price <= 0) throw new Error("invalid ticker price");
   const start = a.bar_time + step, end = Math.min(now, a.bar_time + step * expiryBars);
-  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 3 }) : [];
+  const bars = start <= now ? await kc.klines(a.symbol, a.timeframe, start, end, { closedOnly: false, nowMs: now, maxPages: 50 }) : [];
   const risk = Math.abs(a.entry - a.stop_loss);
   const rOf = (px) => (dir * (px - a.entry)) / risk;
   let mfe = rOf(price), mae = rOf(price);
   for (const c of bars) { const fav = dir > 0 ? c.high : c.low, adv = dir > 0 ? c.low : c.high; mfe = Math.max(mfe, rOf(fav)); mae = Math.min(mae, rOf(adv)); }
   // provisional outcome (same exit model as tracking/backtest) on candles incl. the forming one
-  const expiryAt = Number(a.valid_until) > 0 ? Number(a.valid_until) : a.bar_time + (expiryBars + 1) * step;
   let prov = null;
-  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: now >= expiryAt }); } catch { prov = null; } }
+  if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false, expire: false }); } catch { prov = null; } }
   const tp1Done = a.status === "TP1_OPEN" || (prov && /TP1/.test(prov.status));
   const stopNow = tp1Done ? a.entry : a.stop_loss;
   // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
   const floating = tp1Done ? 0.5 * Math.abs(a.tp1 - a.entry) / risk + 0.5 * rOf(price) : rOf(price);
-  const barsHeld = Math.min(expiryBars, Math.max(0, Math.floor((now - start) / step)));
+  const barsHeld = Math.max(0, Math.floor((now - start) / step));
   return {
     signal: a, closed: false, now, price, mark, bid: Number(tk.bestBidPrice) || null, ask: Number(tk.bestAskPrice) || null, priceTs: Number(tk.ts) ? Math.floor(Number(tk.ts) / 1e6) : now,
     r_now: rOf(price), floating_r: floating, mfe_r: mfe, mae_r: mae, tp1_done: tp1Done, stop_now: stopNow,
     dist: { sl: dir * (price - stopNow) / price, tp1: dir * (a.tp1 - price) / price, tp2: a.tp2 ? dir * (a.tp2 - price) / price : null },
-    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: Math.max(0, expiryBars - barsHeld),
+    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: null, expiry_disabled_after_entry: true,
     risk_amount: a.risk && a.risk.risk_amount ? a.risk.risk_amount : null,
     structure: deriveMarketStructure(bars, a.timeframe, now),
   };
