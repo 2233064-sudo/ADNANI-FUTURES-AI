@@ -1,7 +1,7 @@
 name: paired-pattern-ab
 on:
   push:
-    branches: [research/robust-pattern-target-validation]
+    branches: [research/robust-pattern-target-validation, research/4h-regime-gate-validation]
     paths:
       - "cloudflare/scripts/paired_pattern_ab.mjs"
       - "cloudflare/src/line_pattern_strategy.js"
