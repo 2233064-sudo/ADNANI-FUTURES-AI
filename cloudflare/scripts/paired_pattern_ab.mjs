@@ -418,8 +418,7 @@ report.verdict = {
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
-process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, quality_filter_tests: report.quality_filter_tests, verdict: report.verdict, errors: report.errors }, null, 2) + "
-");
+process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, quality_filter_tests: report.quality_filter_tests, verdict: report.verdict, errors: report.errors }, null, 2) + "\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
@@ -442,8 +441,6 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   lines.push("", `Eligible for interpretation (30+ trades per mode): **${report.verdict.eligible_for_interpretation}**`, "", "## Dataset hashes");
   for (const [symbol, data] of Object.entries(report.datasets)) lines.push(`- ${symbol}: ${data.candles} candles, ${data.funding_rows} funding rows, SHA-256 ${data.sha256}`);
   if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("
-") + "
-");
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
 }
 if (!complete || !universeSelectionComplete) process.exitCode = 2;
