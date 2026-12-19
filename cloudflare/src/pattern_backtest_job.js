@@ -201,6 +201,12 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
 
       const usedForFunding = Number(kc.calls || 0);
       if (usedForFunding + estimate.fundingChunks > REQUEST_BUDGET) {
+        job.downloadProgress = {
+          symbol, candles: partial.candles.length, required: config.backtestBars,
+          pages: partial.pagesDownloaded, funding_pending: true,
+        };
+        job.updated_at = now;
+        await store.kvSet(db, JOB_KEY, job);
         return {
           active: true, completed: false, deferred: true,
           reason: "candle history saved; funding download awaits the next request window",
@@ -267,7 +273,11 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.skipped[symbol] = { attempts, error: job.errors[symbol], skipped_at: now };
       job.progressState = null;
       delete job.current_symbol;
-      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
+      await db.batch([
+        db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)),
+        db.prepare("DELETE FROM af_kv WHERE key=?").bind(partialDatasetKey(symbol, tf)),
+      ]);
+      delete job.downloadProgress;
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
     }
     job.updated_at = now;
