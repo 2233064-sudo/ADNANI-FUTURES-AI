@@ -85,3 +85,54 @@ test("tracking queue prioritizes the oldest unprocessed signal without mutating 
   assert.deepEqual(ordered.map((x) => x.id), ["old", "middle", "new"]);
   assert.deepEqual(newestFirst.map((x) => x.id), ["new", "old", "middle"]);
 });
+
+
+test("closed-candle tracker registers SL after a candle breaches the stop", async () => {
+  const base = Math.floor(1_800_000_000_000 / H) * H;
+  const signal = {
+    id: "ADN-STOP-TRACK", symbol: "SOLUSDTM", timeframe: "1h", direction: "LONG",
+    entry: 100, stop_loss: 90, tp1: 110, tp2: 120, bar_time: base,
+    status: "ACTIVE", expiry_bars: 24, last_tracked_bar: base,
+  };
+  const kv = new Map();
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        sql,
+        get args() { return args; },
+        bind(...values) { args = values; return this; },
+        async all() {
+          if (sql.includes("FROM af_signals") && sql.includes("status IN")) return { results: [signal] };
+          return { results: [] };
+        },
+        async first() {
+          if (sql.includes("SELECT value FROM af_kv")) return kv.has(args[0]) ? { value: JSON.stringify(kv.get(args[0])) } : null;
+          if (sql.includes("FROM af_signals") && sql.includes("id=?")) return signal;
+          return null;
+        },
+        async run() {
+          if (sql.startsWith("INSERT INTO af_kv")) kv.set(args[0], JSON.parse(args[1]));
+          return { meta: { changes: 1 } };
+        },
+      };
+    },
+    async batch(statements) {
+      const update = statements.find((x) => x.sql.startsWith("UPDATE af_signals SET status="));
+      if (update) {
+        const [status, closedAt, exitPrice, resultR, lastBar] = update.args;
+        Object.assign(signal, { status, closed_at: closedAt, exit_price: exitPrice, result_r: resultR, last_tracked_bar: lastBar });
+      }
+      return [];
+    },
+  };
+  const kc = {
+    async klines() { return [{ ts: base + H, open: 100, high: 102, low: 89, close: 91, volume: 1, turnover: 100 }]; },
+    async fundingHistory() { return []; },
+  };
+  const changed = await track(db, kc, "SOLUSDTM", "1h", { signal_expiry_bars: 24, taker_fee: 0, slippage_bps: 0 }, base + 2 * H + 1);
+  assert.equal(signal.status, "SL");
+  assert.equal(signal.exit_price, 90);
+  assert.equal(signal.result_r, -1);
+  assert.equal(changed[0].status, "SL");
+});
