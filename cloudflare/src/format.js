@@ -206,7 +206,9 @@ export function signalClosureReport(s, rows = []) {
 /** Live monitoring card (HTML). v = service.liveView(). */
 export function liveCard(v) {
   const a = v.signal, long = a.direction === "LONG";
-  const head = `<b>📡 رصد لحظه‌ای | Live monitor</b>\n${long ? "🟢" : "🔴"} <b>${esc(a.direction)} ${SYM(a.symbol)} · ${esc(String(a.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[a.status] || a.status)}`;
+  const provisionalLabels = { SL: "🛑 حد ضرر لمس شده، در انتظار ثبت رسمی خروج", TP1_BE: "↩️ حد سربه‌سر لمس شده، در انتظار ثبت رسمی خروج", TP1_TP2: "🎯 اهداف لمس شده، در انتظار ثبت رسمی خروج", TP1: "🎯 هدف اول لمس شده، در انتظار ثبت رسمی خروج" };
+  const liveStatus = provisionalLabels[v.provisional] || STATUS_FA[a.status] || a.status;
+  const head = \`<b>📡 رصد لحظه‌ای | Live monitor</b>\\n\${long ? "🟢" : "🔴"} <b>\${esc(a.direction)} \${SYM(a.symbol)} · \${esc(String(a.timeframe).toUpperCase())}</b> — \${esc(liveStatus)}\`;
   if (v.closed) {
     const r = a.result_r;
     return `${head}\n━━━━━━━━━━━━━━\nاین معامله بسته شده است.${r !== null && r !== undefined ? `\nنتیجه نهایی: <b>${sgn(r)}R</b>` : ""}${a.exit_price ? `\nقیمت خروج: <code>${esc(fmtPrice(a.exit_price))}</code>` : ""}\n🆔 <code>${esc(a.id)}</code>`;

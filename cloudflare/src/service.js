@@ -179,6 +179,18 @@ export async function issue(db, d, s, contract, fundingRate) {
 }
 
 /** Update outcomes of active signals for a pair with closed candles after the signal bar. Levels are never touched. */
+/** Oldest unprocessed signal first; keeps the bounded tracker fair under load. */
+export function prioritizeTrackingSignals(signals) {
+  return [...signals].sort((a, b) => {
+    const cursorA = Number(a.last_tracked_bar) || Number(a.bar_time) || 0;
+    const cursorB = Number(b.last_tracked_bar) || Number(b.bar_time) || 0;
+    if (cursorA !== cursorB) return cursorA - cursorB;
+    const createdA = Date.parse(a.created_at || "") || 0;
+    const createdB = Date.parse(b.created_at || "") || 0;
+    return createdA - createdB || String(a.id || "").localeCompare(String(b.id || ""));
+  });
+}
+
 const EVENT_REASON = { TP1_OPEN: "TP1 reached; 50% closed, stop moved to break-even", SL: "stop loss hit", TP1_BE: "TP1 then break-even stop", TP1_TP2: "TP1 and TP2 reached", EXPIRED: "expiry reached without TP1 or SL", TP1_EXPIRED: "TP1 reached, remainder expired" };
 export async function track(db, kc, sym, tf, s, now = Date.now()) {
   const act = await activeSignals(db, sym, tf, { tracking: true });
@@ -350,7 +362,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
-    const act = await activeSignals(db, null, null, { tracking: true });
+    const act = prioritizeTrackingSignals(await activeSignals(db, null, null, { tracking: true }));
     const seen = new Set();
     for (const a of act) {
       const key = `${a.symbol}|${a.timeframe}`;
@@ -539,6 +551,13 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
   if (bars.length) { try { prov = simulate(a.direction, a.entry, a.stop_loss, a.tp1, a.tp2, start, bars, expiryBars, { fee: s.taker_fee, slipBps: s.slippage_bps, finalize: false, expire: false }); } catch { prov = null; } }
   const tp1Done = a.status === "TP1_OPEN" || (prov && /TP1/.test(prov.status));
   const stopNow = tp1Done ? a.entry : a.stop_loss;
+  // A live ticker crossing the active stop is enough to warn immediately, even if the
+  // forming candle has not arrived yet. Official closure remains the closed-candle tracker's job.
+  const liveStopTouched = dir > 0 ? price <= stopNow : price >= stopNow;
+  let provisionalStatus = prov ? prov.status : null;
+  if (liveStopTouched && (!provisionalStatus || provisionalStatus === "OPEN" || provisionalStatus === "TP1_OPEN")) {
+    provisionalStatus = tp1Done ? "TP1_BE" : "SL";
+  }
   // floating result: half closed at TP1 (+rr*0.5) once TP1 was hit, the rest marked to the current price (before costs)
   const floating = tp1Done ? 0.5 * Math.abs(a.tp1 - a.entry) / risk + 0.5 * rOf(price) : rOf(price);
   const barsHeld = Math.max(0, Math.floor((now - start) / step));
@@ -546,7 +565,7 @@ export async function liveView(db, sigId, { kc = new KuCoin(), now = Date.now() 
     signal: a, closed: false, now, price, mark, bid: Number(tk.bestBidPrice) || null, ask: Number(tk.bestAskPrice) || null, priceTs: Number(tk.ts) ? Math.floor(Number(tk.ts) / 1e6) : now,
     r_now: rOf(price), floating_r: floating, mfe_r: mfe, mae_r: mae, tp1_done: tp1Done, stop_now: stopNow,
     dist: { sl: dir * (price - stopNow) / price, tp1: dir * (a.tp1 - price) / price, tp2: a.tp2 ? dir * (a.tp2 - price) / price : null },
-    provisional: prov ? prov.status : null, bars_held: barsHeld, bars_left: null, expiry_disabled_after_entry: true,
+    provisional: provisionalStatus, bars_held: barsHeld, bars_left: null, expiry_disabled_after_entry: true,
     risk_amount: a.risk && a.risk.risk_amount ? a.risk.risk_amount : null,
     structure: deriveMarketStructure(bars, a.timeframe, now),
   };

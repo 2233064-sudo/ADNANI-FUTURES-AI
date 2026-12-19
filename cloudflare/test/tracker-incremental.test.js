@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { track } from "../src/service.js";
+import { track, prioritizeTrackingSignals } from "../src/service.js";
 
 const H = 60 * 60 * 1000;
 
@@ -72,4 +72,16 @@ test("live tracker resumes from persisted state and closes only at TP2 after TP1
   assert.equal(signal.status, "TP1_TP2");
   assert.equal(tp2[0].status, "TP1_TP2");
   assert.deepEqual(starts, [base + H, base + 2 * H, base + 3 * H]);
+});
+
+
+test("tracking queue prioritizes the oldest unprocessed signal without mutating input", () => {
+  const newestFirst = [
+    { id: "new", bar_time: 300, last_tracked_bar: 300, created_at: "2026-01-03T00:00:00Z" },
+    { id: "old", bar_time: 100, last_tracked_bar: 100, created_at: "2026-01-01T00:00:00Z" },
+    { id: "middle", bar_time: 200, last_tracked_bar: 200, created_at: "2026-01-02T00:00:00Z" },
+  ];
+  const ordered = prioritizeTrackingSignals(newestFirst);
+  assert.deepEqual(ordered.map((x) => x.id), ["old", "middle", "new"]);
+  assert.deepEqual(newestFirst.map((x) => x.id), ["new", "old", "middle"]);
 });
