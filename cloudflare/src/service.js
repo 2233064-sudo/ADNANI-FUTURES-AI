@@ -395,7 +395,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     if (runPlan.runPattern) {
       try {
         const patternService = await import("./pattern_service.js");
-        out.pattern = await patternService.tickPattern(env, { kc, now, notify });
+        out.pattern = await patternService.tickPattern(env, { kc, now, notify, symbols: scanSettings.symbols });
       } catch (e) {
         out.pattern = { active: true, error: e.message };
         await log(db, "ERROR", "pattern-cron", `pattern engine failed; primary scanner result preserved: ${e.message}`);
@@ -434,7 +434,8 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const patternModeModule = await import("./pattern_mode.js");
   if ((await patternModeModule.patternMode(db)).active) {
     const patternService = await import("./pattern_service.js");
-    const result = await patternService.tickPattern(env, { kc, now, notify });
+    const patternSettings = await effectiveScanSettings(db, kc, snap.settings);
+    const result = await patternService.tickPattern(env, { kc, now, notify, symbols: patternSettings.symbols });
     return [{ symbol: "ALL", timeframe: (await patternModeModule.patternConfig(db)).timeframe, pattern: result, signal: result.issued ? { id: result.issued } : null }];
   }
   const scanSettings = await effectiveScanSettings(db, kc, snap.settings);
