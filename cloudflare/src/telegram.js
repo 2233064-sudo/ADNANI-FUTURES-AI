@@ -3,7 +3,8 @@
 import { REGISTRY, validateParams } from "./filters.js";
 import { GLOBAL_SCHEMA } from "./settings.js";
 import * as store from "./store.js";
-import { activeSignals, getSignal, scanAll, pairs, portfolio, rowOut } from "./service.js";
+import { activeSignals, getSignal, scanAll, pairs, portfolio, rowOut, effectiveScanSettings } from "./service.js";
+import { KuCoin } from "./kucoin.js";
 import { signalCard, signalUpdateCard, signalBrief, detailButton, liveButton, signalMarkup, isOpen, liveCard, liveMarkup, signalClosureReport, fmtPrice, tsUtc, DECISION_FA, STATUS_FA, faReason, registerFilterNames } from "./format.js";
 import { BUTTONS, adminKeyboard, userKeyboard } from "./keyboards.js";
 import { displaySymbol, coinName, parseSymbolInput } from "./symbols.js";
@@ -116,13 +117,15 @@ async function statusText(env) {
   const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
   const age = hb ? Math.round((Date.now() - JSON.parse(hb.value).at) / 1000) : null;
   const st = (await db.prepare("SELECT * FROM af_pair_state").all()).results;
+  const universe = await store.kvGet(db, "universe:active", null);
+  const symbols = Array.isArray(universe?.symbols) && universe.symbols.length ? universe.symbols : s.symbols;
   const pf = await portfolio(db);
   const enabled = Object.values(snap.filters).filter((f) => f.enabled).length;
   const pattern = await patternMode(db);
   const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
   const icon = (p) => (!p ? "⏳" : p.last_error ? "⚠️" : p.last_decision === "LONG" ? "🟢" : p.last_decision === "SHORT" ? "🔴" : "⚪");
-  const totalPairs = s.symbols.length * s.timeframes.length;
-  const pairStates = s.symbols.flatMap((sym) => s.timeframes.map((tf) => st.find((p) => p.symbol === sym && p.timeframe === tf) || null));
+  const totalPairs = symbols.length * s.timeframes.length;
+  const pairStates = symbols.flatMap((sym) => s.timeframes.map((tf) => st.find((p) => p.symbol === sym && p.timeframe === tf) || null));
   const counts = {
     long: pairStates.filter((p) => p && !p.last_error && p.last_decision === "LONG").length,
     short: pairStates.filter((p) => p && !p.last_error && p.last_decision === "SHORT").length,
@@ -144,13 +147,13 @@ async function statusText(env) {
     `⚠️ خطادار ${counts.errors}  ⏳ در انتظار ${waiting}`,
     `🎯 ظرفیت سیگنال: [${visualMeter(pf.active, s.max_concurrent)}] ${pf.active}/${s.max_concurrent}`,
     "━━━━━━━━━━━━━━",
-    `🏦 KuCoin USDT-M | ${s.symbols.length} ارز × ${s.timeframes.length} تایم‌فریم | فیلترهای مستقل ${enabled}/${Object.keys(REGISTRY).length}${pattern.active ? " (در حالت الگو غیرفعال)" : ""}`,
+    `🏦 KuCoin USDT-M | ${symbols.length} ارز × ${s.timeframes.length} تایم‌فریم | ${universe?.source === "kucoin-active-contracts" ? "جهان پویای بازار" : "فهرست پشتیبان تنظیمات"} | فیلترهای مستقل ${enabled}/${Object.keys(REGISTRY).length}${pattern.active ? " (در حالت الگو غیرفعال)" : ""}`,
     `🧠 استراتژی: ${pattern.active ? "خطوط + کپی الگو فعال" : "فیلترهای عادی"}`,
     `📈 نتیجه امروز: ${fixed(pf.today_r, 2)}R | افت از اوج کل: ${fixed(pf.drawdown_r, 2)}R | خطای ساعت اخیر: ${errs.n}`,
     "━━━━━━━━━━━━━━",
     "آخرین تصمیم روی کندل بسته‌شده:",
   ];
-  for (const sym of s.symbols) {
+  for (const sym of symbols) {
     const cells = s.timeframes.map((tf) => { const p = st.find((x) => x.symbol === sym && x.timeframe === tf); return `${tf.toUpperCase()} ${icon(p)}${p && !p.last_error && p.last_decision && p.last_decision !== "NO_TRADE" ? " " + p.last_decision : ""}`; });
     lines.push(`• ${displaySymbol(sym)}:  ${cells.join("  |  ")}`);
   }
@@ -302,7 +305,9 @@ async function doAdmin(env, cmd, args, actor) {
           return "⚠️ تایم‌فریم نامعتبر است. فقط 1m یا 5m مجاز است.";
         }
         const job = await import("./pattern_backtest_job.js");
-        const symbols = (await store.snapshot(db)).settings.symbols;
+        const baseSettings = (await store.snapshot(db)).settings;
+        const universe = await effectiveScanSettings(db, new KuCoin(), baseSettings);
+        const symbols = universe.symbols;
         const started = await job.startPatternBacktest(db, symbols, actor, requestedTimeframe ? { timeframe: requestedTimeframe } : {});
         return `🧪 بک‌تست آغاز شد. هر اجرای زمان‌بندی‌شده یک ارز را بررسی می‌کند.\nتایم‌فریم: ${started.timeframe} | ارزها: ${started.symbols.length} | کندل: ${started.bars} | فولد: ${started.folds}\nبرای گزارش: /pattern backtest status`;
       }
