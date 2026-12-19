@@ -35,6 +35,7 @@ jobs:
           AB_CANDIDATE_POOL: "3"
           AB_BARS: "5500"
           AB_FOLDS: "4"
+          AB_DECISION_STEP: "2"
         run: node scripts/paired_pattern_ab.mjs
       - name: Upload checkpoint or final research report
         if: always()
