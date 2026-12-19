@@ -17,7 +17,7 @@ export function simulate(dir, entry, sl, tp1, tp2, entryTs, future, expiryBars, 
     realized += part * sg * (fill - fillEntry); fees += part * fill * fee; pxW += part * fill; remaining -= part;
     events.push({ ts, event: why, price: fill, part });
   };
-  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable", ...(returnState ? { tracker_state: stateOut() } : {}) });
+  const res = (status, ts, bars) => ({ status, exit_ts: ts, exit_price: pxW, result_r: r4((realized - fees - fundingPaid) / riskUnit), bars_held: returnState ? barsHeld : bars, events, fees, funding: fundingPaid, funding_price_basis: fund.length ? "candle_open_proxy" : "not_applicable", ...(returnState ? { tracker_state: stateOut() } : {}) });
   // Live positions stay open until a price level is hit; expiry remains available to historical backtests.
   const n = expire ? Math.min(future.length, expiryBars) : future.length;
   for (let i = 0; i < n; i++) {
