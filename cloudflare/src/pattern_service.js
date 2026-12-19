@@ -1,6 +1,6 @@
 import { KuCoin, tfMs, KLINE_PAGE } from "./kucoin.js";
 import * as store from "./store.js";
-import { activeSignals, issue, lastClosedBar } from "./service.js";
+import { activeSignals, issue, lastClosedBar, selectUniverse } from "./service.js";
 import { patternConfig, patternMode } from "./pattern_mode.js";
 import { analyzeLinePattern, patternPathCorrelation, patternChartUrl, calculateNetRR } from "./line_pattern_strategy.js";
 
@@ -134,7 +134,14 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
   const db = env.DB, snap = await store.snapshot(db), config = await patternConfig(db);
   const mode = await patternMode(db);
   if (!mode.active) return { inactive: true };
-  const symbols = snap.settings.symbols;
+  let symbols = snap.settings.symbols;
+  try {
+    const discovered = selectUniverse(await kc.activeContracts(), symbols, 50);
+    if (discovered.length) symbols = discovered;
+    if (symbols.length < 50) await store.log(db, "WARN", "pattern-universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
+  } catch (e) {
+    await store.log(db, "WARN", "pattern-universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
+  }
   const caches = {};
   const missing = [];
   for (const symbol of symbols) {
