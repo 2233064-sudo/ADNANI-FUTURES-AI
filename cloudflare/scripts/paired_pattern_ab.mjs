@@ -136,6 +136,11 @@ const acceptedSymbols = [];
 for (const symbol of SYMBOLS) {
   if (!SYMBOL_OVERRIDE && acceptedSymbols.length >= UNIVERSE_LIMIT) break;
   process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
+  const tradeCountsBefore = {
+    all: Object.fromEntries(Object.entries(all).map(([key, rows]) => [key, rows.length])),
+    tuned: Object.fromEntries(Object.entries(tuned).map(([key, rows]) => [key, rows.length])),
+    quality: Object.fromEntries(Object.entries(qualityFiltered).map(([key, rows]) => [key, rows.length])),
+  };
   try {
     const [candles, funding, regimeCandles] = await Promise.all([
       kucoin.klines(symbol, TIMEFRAME, start, end, { closedOnly: true, nowMs: now, maxPages: 50 }),
