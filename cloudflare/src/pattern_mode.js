@@ -78,6 +78,13 @@ export async function restorePreviousFilters(db, actor) {
   return { changed: true, mode: inactive };
 }
 
+export function patternStatusSymbols(settingsSymbols, universe) {
+  const active = Array.isArray(universe?.symbols)
+    ? [...new Set(universe.symbols.filter((symbol) => /^[A-Z0-9]{2,26}USDTM$/.test(String(symbol || ""))))]
+    : [];
+  return active.length ? active.slice(0, 50) : (Array.isArray(settingsSymbols) ? settingsSymbols : []);
+}
+
 export function summarizePatternProgress(symbols, caches, config, bootstrap = {}) {
   const fingerprint = JSON.stringify(config);
   const rows = symbols.map((symbol) => {
@@ -116,7 +123,8 @@ export function summarizePatternProgress(symbols, caches, config, bootstrap = {}
 
 export async function patternStatusText(db) {
   const mode = await patternMode(db), c = await patternConfig(db), snap = await store.snapshot(db);
-  const symbols = snap.settings.symbols || [];
+  const universe = await store.kvGet(db, "universe:active", null);
+  const symbols = patternStatusSymbols(snap.settings.symbols, universe);
   const entries = await Promise.all(symbols.map(async (symbol) => [
     symbol,
     await store.kvGet(db, `pattern:candles:${symbol}`, null),
