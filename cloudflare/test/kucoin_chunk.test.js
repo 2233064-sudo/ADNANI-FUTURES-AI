@@ -45,6 +45,8 @@ test("historical candidate selection excludes contracts listed after the backtes
     { symbol: "OLDERUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 100, firstOpenDate: start - 1 },
     { symbol: "NEWERUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 999, firstOpenDate: start + 1 },
     { symbol: "UNKNOWNUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 500 },
+    { symbol: "NULLDATEUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 400, firstOpenDate: null },
+    { symbol: "BLANKDATEUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 300, firstOpenDate: "" },
   ];
   assert.deepEqual(selectTopUsdtmContracts(rows, 10, start).map(x => x.symbol), ["OLDERUSDTM"]);
   assert.throws(() => selectTopUsdtmContracts(rows, 10, NaN), /earliestStartMs/);
