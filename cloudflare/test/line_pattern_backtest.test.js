@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateFirstTargetPrice, patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
+import { calculateFirstTargetPrice, patternWalkForward, patternWalkForwardStep, mirroredReverseLevels } from "../src/line_pattern_backtest.js";
 import { DEFAULT_LINE_PATTERN_CONFIG } from "../src/line_pattern_strategy.js";
 import { simulate } from "../src/sim.js";
 
@@ -118,4 +118,12 @@ test("mirrored reverse levels reject malformed or incorrectly ordered levels", a
   assert.equal(mirroredReverseLevels("LONG", 100, 98, 106, 104, false), null);
   assert.equal(mirroredReverseLevels("LONG", 100, 98, 110, 112, true), null);
   assert.equal(mirroredReverseLevels("LONG", 50, 100, 120, 120, false), null);
+});
+
+
+test("directional research modes validate and mirror the full risk geometry", () => {
+  const levels = mirroredReverseLevels("LONG", 100, 98, 106, 106, false);
+  assert.deepEqual(levels, { direction: "SHORT", stopLoss: 102, takeProfit: 94, tp1: 94 });
+  const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
+  assert.throws(() => patternWalkForward("BTC", series(3120), [], config, { folds: 2, directionMode: "invalid" }), /unsupported directionMode/);
 });
