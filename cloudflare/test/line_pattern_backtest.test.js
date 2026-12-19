@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateFirstTargetPrice, patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
 import { DEFAULT_LINE_PATTERN_CONFIG } from "../src/line_pattern_strategy.js";
+import { simulate } from "../src/sim.js";
 
 function series(n) {
   return Array.from({ length: n }, (_, i) => {
