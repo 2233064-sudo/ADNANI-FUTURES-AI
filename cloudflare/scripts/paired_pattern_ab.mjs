@@ -332,7 +332,7 @@ report.verdict = {
   requested_universe_size: SYMBOLS.length,
   universe_selection_complete: universeSelectionComplete,
   dataset_coverage_sufficient: complete,
-  dataset_coverage: `${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)`,
+  dataset_coverage: `${coveredSymbols}/${expectedSymbols} (${(coverage * 100).toFixed(1)}%)`,
   same_dataset_for_both_modes: complete && targetSymbols.every((s) => report.datasets[s]?.sha256),
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
