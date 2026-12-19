@@ -208,11 +208,17 @@ report.failure_diagnostics = {
 report.quality_filter_tests = {};
 for (const [candidate, trades] of Object.entries(qualityFiltered)) {
   const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
+  const tm = metrics(training, 10000, 1), hm = metrics(holdout, 10000, 1);
+  const trainPass = tm.total_trades >= MIN_SAMPLE_TRADES && tm.profit_factor !== null && tm.profit_factor > 1 && tm.expectancy_r > 0 && tm.net_r > 0;
+  const holdoutPass = holdout.length >= 15 && hm.profit_factor !== null && hm.profit_factor > 1 && hm.expectancy_r > 0 && hm.net_r > 0;
   report.quality_filter_tests[candidate] = {
     parameters: QUALITY_FILTERS[candidate],
-    training: { metrics: metrics(training, 10000, 1), outcomes: statusCounts(training) },
-    untouched_holdout_fold_4: { metrics: metrics(holdout, 10000, 1), outcomes: statusCounts(holdout) },
+    training: { metrics: tm, outcomes: statusCounts(training) },
+    untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) },
     training_rejection_count: Object.values(report.by_symbol).reduce((sum, row) => sum + Number(row[`quality_${candidate}`]?.rejection_diagnostics?.quality_filter_rejected || 0), 0),
+    eligible_on_training_only: trainPass,
+    untouched_holdout_confirms_edge: holdoutPass,
+    promotion_eligible: trainPass && holdoutPass,
   };
 }
 
@@ -245,12 +251,14 @@ report.verdict = {
   eligible_for_interpretation: complete &&
     report.combined.legacy_best_match.metrics.total_trades >= MIN_SAMPLE_TRADES &&
     report.combined.robust_quantile.metrics.total_trades >= MIN_SAMPLE_TRADES,
-  promotion_candidate: Object.entries(report.tuning.candidates).find(([, v]) => v.promotion_eligible)?.[0] || null,
+  promotion_candidate:
+    Object.entries(report.quality_filter_tests).find(([, v]) => v.promotion_eligible)?.[0] ||
+    Object.entries(report.tuning.candidates).find(([, v]) => v.promotion_eligible)?.[0] || null,
   note: "No parameter is promoted automatically. Candidate requires 30+ training trades and a positive untouched holdout with at least 15 trades; full identical dataset coverage is mandatory.",
 };
 mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/paired-pattern-ab.json", JSON.stringify(report, null, 2));
-process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, verdict: report.verdict, errors: report.errors }, null, 2) + "\n");
+process.stdout.write(JSON.stringify({ combined: report.combined, tuning: report.tuning, quality_filter_tests: report.quality_filter_tests, verdict: report.verdict, errors: report.errors }, null, 2) + "\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
   const lines = [
     "# ADNANI FUTURES AI paired A/B",
