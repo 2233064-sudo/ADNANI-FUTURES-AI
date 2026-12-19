@@ -196,6 +196,7 @@ export function patternWalkForwardStep(symbol, candles, funding = [], inputConfi
       signalAt, future, config.projectionBars, {
         fee: config.takerFee, slipBps: config.slippageBps, funding,
         finalize: future.length >= config.projectionBars,
+        sameBarBreakevenAfterTp1: firstTargetR !== null,
       });
     if (outcome.result_r === null) { state.rejections.incomplete_forward_outcome = (state.rejections.incomplete_forward_outcome || 0) + 1; continue; }
 
