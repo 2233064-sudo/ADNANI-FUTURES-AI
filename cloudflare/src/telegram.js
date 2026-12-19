@@ -123,6 +123,21 @@ async function statusText(env) {
   const enabled = Object.values(snap.filters).filter((f) => f.enabled).length;
   const pattern = await patternMode(db);
   const errs = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
+  if (pattern.active) {
+    const livePatternStatus = await patternStatusText(db);
+    const scannerAge = age === null ? "ثبت نشده" : age < 150 ? "🟢 " + age + " ثانیه پیش" : "🔴 " + age + " ثانیه پیش";
+    return [
+      "📡 وضعیت رصد | استراتژی الگو",
+      "━━━━━━━━━━━━━━",
+      "🧭 آخرین ضربان زمان‌بندی: " + scannerAge,
+      "📊 آمار زیر فقط از تاریخچه و ارزیابی‌های واقعی موتور الگوی زنده استخراج شده است؛ وضعیت قدیمی 1H/4H در این صفحه نمایش داده نمی‌شود.",
+      livePatternStatus,
+      "━━━━━━━━━━━━━━",
+      "📈 عملکرد کلی سبد سیگنال‌ها (همه موتورهای فعال): امروز " + fixed(pf.today_r, 2) + "R | افت از اوج کل " + fixed(pf.drawdown_r, 2) + "R",
+      "⚠️ خطاهای ثبت‌شده کل سیستم در ساعت اخیر: " + errs.n + " (این عدد با خطای نمادهای اسکن‌شده یکسان نیست.)",
+      "ℹ️ تایم‌فریم بک‌تست مستقل است و در آمار رصد زنده محاسبه نمی‌شود. فقط سیگنال پژوهشی؛ سفارش واقعی غیرفعال است."
+    ].join("\n");
+  }
   const icon = (p) => (!p ? "⏳" : p.last_error ? "⚠️" : p.last_decision === "LONG" ? "🟢" : p.last_decision === "SHORT" ? "🔴" : "⚪");
   const totalPairs = symbols.length * s.timeframes.length;
   const pairStates = symbols.flatMap((sym) => s.timeframes.map((tf) => st.find((p) => p.symbol === sym && p.timeframe === tf) || null));
