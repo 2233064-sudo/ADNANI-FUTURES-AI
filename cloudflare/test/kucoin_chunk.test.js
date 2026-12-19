@@ -26,3 +26,16 @@ test("klinesChunk returns a resumable cursor after its page budget", async () =>
   assert.equal(result.nextStart, start + step * KLINE_PAGE);
   assert.equal(client.calls, 1);
 });
+
+import { selectTopUsdtmContracts } from '../src/kucoin.js';
+test('dynamic universe selects only open USDT-settled perpetuals by turnover', () => {
+  const contracts = [
+    { symbol: 'XBTUSDTM', status: 'Open', quoteCurrency: 'USDT', settleCurrency: 'USDT', turnoverOf24h: 100 },
+    { symbol: 'ETHUSDTM', status: 'Open', quoteCurrency: 'USDT', settleCurrency: 'USDT', turnoverOf24h: 200 },
+    { symbol: 'BTCUSDM', status: 'Open', quoteCurrency: 'USD', settleCurrency: 'XBT', turnoverOf24h: 999 },
+    { symbol: 'OLDUSDTM', status: 'Closed', quoteCurrency: 'USDT', settleCurrency: 'USDT', turnoverOf24h: 9999 },
+    { symbol: 'ZEROUSDTM', status: 'Open', quoteCurrency: 'USDT', settleCurrency: 'USDT', turnoverOf24h: 0 },
+  ];
+  assert.deepEqual(selectTopUsdtmContracts(contracts, 2).map(x => x.symbol), ['ETHUSDTM', 'XBTUSDTM']);
+  assert.throws(() => selectTopUsdtmContracts({}, 5), /invalid active contracts/);
+});

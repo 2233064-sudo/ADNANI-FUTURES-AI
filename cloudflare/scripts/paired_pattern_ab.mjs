@@ -1,12 +1,12 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { KuCoin, tfMs, findGaps } from "../src/kucoin.js";
+import { KuCoin, tfMs, findGaps, selectTopUsdtmContracts } from "../src/kucoin.js";
 import { DEFAULT_LINE_PATTERN_CONFIG, validateLinePatternConfig } from "../src/line_pattern_strategy.js";
 import { patternWalkForward } from "../src/line_pattern_backtest.js";
 import { metrics, MIN_SAMPLE_TRADES } from "../src/metrics.js";
 
-const SYMBOLS = (process.env.AB_SYMBOLS || "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,BNBUSDTM,ZECUSDTM,DOTUSDTM,LINKUSDTM,ADAUSDTM,DOGEUSDTM,SUIUSDTM,XMRUSDTM,HBARUSDTM,JASMYUSDTM,FILUSDTM,LTCUSDTM,TAOUSDTM,APTUSDTM,NEARUSDTM,RENDERUSDTM,LDOUSDTM,TIAUSDTM,CAKEUSDTM,AAVEUSDTM,APEUSDTM,VETUSDTM,WLDUSDTM,JUPUSDTM,SEIUSDTM")
-  .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+const SYMBOL_OVERRIDE = process.env.AB_SYMBOLS ? process.env.AB_SYMBOLS.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) : null;
+const UNIVERSE_LIMIT = Number(process.env.AB_UNIVERSE_LIMIT || 65);
 const TIMEFRAME = process.env.AB_TIMEFRAME || "1h";
 const BARS = Number(process.env.AB_BARS || 5500);
 const FOLDS = Number(process.env.AB_FOLDS || 4);
@@ -18,6 +18,10 @@ const end = Number.isFinite(requestedEnd) && requestedEnd > 0
   : Math.floor(now / interval) * interval - interval;
 const start = end - (BARS - 1) * interval;
 const kucoin = new KuCoin();
+const contractSnapshot = SYMBOL_OVERRIDE ? [] : await kucoin.activeContracts();
+const selectedContracts = SYMBOL_OVERRIDE ? [] : selectTopUsdtmContracts(contractSnapshot, UNIVERSE_LIMIT);
+const SYMBOLS = SYMBOL_OVERRIDE || selectedContracts.map((x) => x.symbol);
+if (!SYMBOLS.length) throw new Error("no eligible KuCoin USDT-M contracts found");
 
 function statusCounts(trades) {
   const count = (fn) => trades.filter(fn).length;
@@ -100,6 +104,10 @@ const report = {
   created_at: new Date().toISOString(),
   methodology: {
     symbols: SYMBOLS, timeframe: TIMEFRAME, bars: BARS, folds: FOLDS,
+    universe_limit: UNIVERSE_LIMIT,
+    universe_selection: SYMBOL_OVERRIDE ? "explicit AB_SYMBOLS override" : "current active USDT-settled perpetuals ranked by 24h turnover",
+    universe_snapshot: SYMBOL_OVERRIDE ? null : selectedContracts,
+    survivorship_bias_warning: SYMBOL_OVERRIDE ? null : "Current active-contract snapshot is not survivorship-bias-free for historical backtests; exploratory only.",
     decision_step_bars: STEP, warmup_bars: baseConfig.historyBars,
     window_start_ts: start, window_end_ts_inclusive: end, window_end_exclusive: end + interval,
     baseline_mode: "legacy_best_match", candidate_mode: "robust_quantile",
@@ -286,11 +294,14 @@ for (const [candidate, trades] of Object.entries(tuned)) {
 const eligibleCandidates = Object.entries(report.tuning.candidates).filter(([, v]) => v.eligible_on_training_only && v.training_folds_consistent).sort((a, b) => b[1].training.metrics.expectancy_r - a[1].training.metrics.expectancy_r || b[1].training.metrics.profit_factor - a[1].training.metrics.profit_factor || a[1].training.metrics.max_drawdown_r - b[1].training.metrics.max_drawdown_r);
 if (eligibleCandidates.length) report.tuning.selected_candidate = eligibleCandidates[0][0];
 const coveredSymbols = Object.keys(report.datasets).length;
+const universeSelectionComplete = SYMBOL_OVERRIDE ? true : selectedContracts.length === UNIVERSE_LIMIT;
 const coverage = coveredSymbols / SYMBOLS.length;
 const datasetComplete = coveredSymbols === SYMBOLS.length;
 const complete = datasetComplete;
 report.verdict = {
   dataset_complete: datasetComplete,
+  requested_universe_size: SYMBOLS.length,
+  universe_selection_complete: universeSelectionComplete,
   dataset_coverage_sufficient: complete,
   dataset_coverage: `${coveredSymbols}/${SYMBOLS.length} (${(coverage * 100).toFixed(1)}%)`,
   same_dataset_for_both_modes: complete && SYMBOLS.every((s) => report.datasets[s]?.sha256),
@@ -329,4 +340,4 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   if (Object.keys(report.errors).length) lines.push("", "## Data errors", ...Object.entries(report.errors).map(([s, e]) => `- ${s}: ${e}`));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
 }
-if (!complete) process.exitCode = 2;
+if (!complete || !universeSelectionComplete) process.exitCode = 2;

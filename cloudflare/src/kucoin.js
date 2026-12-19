@@ -6,6 +6,21 @@ export const TIMEFRAMES = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2
 export function tfMs(tf) { if (!Object.hasOwn(TIMEFRAMES, tf)) throw new Error(`unsupported timeframe ${tf}`); return TIMEFRAMES[tf] * 60000; }
 export class ExchangeError extends Error {}
 
+export function selectTopUsdtmContracts(contracts, limit = 65) {
+  if (!Array.isArray(contracts)) throw new ExchangeError('invalid active contracts response');
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new RangeError('contract universe limit must be 1..200');
+  const unique = new Map();
+  for (const contract of contracts) {
+    const symbol = String(contract?.symbol || '').toUpperCase();
+    const turnover = Number(contract?.turnoverOf24h);
+    if (contract?.status !== 'Open' || contract?.quoteCurrency !== 'USDT' || contract?.settleCurrency !== 'USDT' || !symbol.endsWith('USDTM') || !Number.isFinite(turnover) || turnover <= 0) continue;
+    const previous = unique.get(symbol);
+    if (!previous || turnover > previous.turnoverOf24h) unique.set(symbol, { symbol, turnoverOf24h: turnover });
+  }
+  return [...unique.values()].sort((a, b) => b.turnoverOf24h - a.turnoverOf24h || a.symbol.localeCompare(b.symbol)).slice(0, limit);
+}
+
+
 export function parseKline(row) {
   if (!Array.isArray(row) || row.length < 6) return null;
   const [ts, o, h, l, c, v] = [Number(row[0]), Number(row[1]), Number(row[2]), Number(row[3]), Number(row[4]), Number(row[5])];
