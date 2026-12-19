@@ -145,7 +145,7 @@ export async function coinView(env, symInput) {
   }
   const act = await activeSignals(db, sym);
   if (act.length) L.push(`📌 سیگنال فعال روی این ارز: ${act.map((s) => `${s.direction === "LONG" ? "🟢" : "🔴"} ${esc(s.timeframe.toUpperCase())}`).join(" ، ")}`);
-  L.push("<i>این تحلیل وضعیت فیلترها روی آخرین کندل بسته‌شده است، نه توصیه معامله.</i>");
+  L.push(mode.active ? "<i>این خروجی ارزیابی استراتژی الگو روی آخرین کندل بسته‌شده است؛ کاندیدا با سیگنال ثبت‌شده تفاوت دارد.</i>" : "<i>این تحلیل وضعیت فیلترها روی آخرین کندل بسته‌شده است، نه توصیه معامله.</i>");
   const markup = { inline_keyboard: [[{ text: "🔄 به‌روزرسانی", callback_data: "af:c:" + sym }, { text: "🔔 هشدار قیمت", callback_data: "af:ah:" + sym }], ...act.slice(0, 2).map((s) => [{ text: `📡 رصد ${s.direction === "LONG" ? "🟢" : "🔴"} ${s.timeframe.toUpperCase()}`, callback_data: "af:l:" + s.id }])] };
   return { html: L.join("\n"), markup };
 }
