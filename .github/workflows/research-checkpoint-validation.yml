@@ -38,7 +38,7 @@ jobs:
         timeout-minutes: 20
         env:
           AB_PROFILE: "paired_core"
-          AB_SYMBOLS: "BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT,DOGE-USDT"
+          AB_SYMBOLS: "XBTUSDTM,ETHUSDTM,SOLUSDTM,XRPUSDTM,DOGEUSDTM"
           AB_UNIVERSE_LIMIT: "5"
           AB_CANDIDATE_POOL: "5"
           AB_BARS: "3400"
