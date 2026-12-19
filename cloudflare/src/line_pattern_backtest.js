@@ -53,6 +53,7 @@ export function entryQualityRejections(features, filter = {}) {
   if (Number.isFinite(filter.maxExtensionAtr) && features.extensionAtr > filter.maxExtensionAtr) rejected.push("entry_overextended_from_ema20");
   if (Number.isFinite(filter.minVolumeRatio) && (features.volumeRatio === null || features.volumeRatio < filter.minVolumeRatio)) rejected.push("volume_confirmation_missing");
   if (Number.isFinite(filter.minMomentumAtr) && features.momentum3Atr < filter.minMomentumAtr) rejected.push("momentum_not_confirmed");
+  if (Number.isFinite(filter.maxMomentumAtr) && features.momentum3Atr > filter.maxMomentumAtr) rejected.push("momentum_too_positive_for_fade");
   return rejected;
 }
 
