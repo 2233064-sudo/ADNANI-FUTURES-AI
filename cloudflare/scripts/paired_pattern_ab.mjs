@@ -48,6 +48,23 @@ const TUNING_CANDIDATES = {
   relaxed: { minSimilarity: 0.55, dominancePct: 0.50, minMatches: 6, minNetRR: 1.5, minScore: 55 },
   exploratory: { minSimilarity: 0.50, dominancePct: 0.45, minMatches: 5, minNetRR: 1.25, minScore: 50 },
 };
+const QUALITY_FILTERS = {
+  trend_momentum: {
+    requireTrendAlignment: true, minBodyFraction: 0.35,
+    minDirectionalCloseLocation: 0.55, maxExtensionAtr: 2.0, minMomentumAtr: 0.10,
+  },
+  strong_confirmation: {
+    requireTrendAlignment: true, minBodyFraction: 0.45,
+    minDirectionalCloseLocation: 0.65, maxOpposingWickFraction: 0.30,
+    maxExtensionAtr: 1.5, minVolumeRatio: 0.80, minMomentumAtr: 0.20,
+  },
+  anti_chase: {
+    requireTrendAlignment: true, minBodyFraction: 0.35,
+    minDirectionalCloseLocation: 0.55, maxExtensionAtr: 1.0,
+    minMomentumAtr: 0.10,
+  },
+};
+
 const baseConfig = validateLinePatternConfig({
   ...DEFAULT_LINE_PATTERN_CONFIG,
   timeframe: TIMEFRAME,
@@ -75,6 +92,7 @@ const report = {
 };
 
 const tuned = Object.fromEntries(Object.keys(TUNING_CANDIDATES).map((key) => [key, []]));
+const qualityFiltered = Object.fromEntries(Object.keys(QUALITY_FILTERS).map((key) => [key, []]));
 const all = { legacy_best_match: [], robust_quantile: [] };
 for (const symbol of SYMBOLS) {
   process.stdout.write(`Downloading ${symbol} ${TIMEFRAME} candles and funding...\n`);
@@ -112,6 +130,17 @@ for (const symbol of SYMBOLS) {
       tuned[candidate].push(...result.trades);
       process.stdout.write(`${symbol} tuned_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
     }
+    for (const [candidate, filter] of Object.entries(QUALITY_FILTERS)) {
+      const config = validateLinePatternConfig({ ...baseConfig, targetProjectionMode: "robust_quantile" });
+      const result = patternWalkForward(symbol, candles, funding, config, {
+        folds: FOLDS, decisionStepBars: STEP, equity: 10000, riskPct: 1, cooldownBars: 3,
+        entryQualityFilter: filter,
+      });
+      report.by_symbol[symbol][`quality_${candidate}`] = compact(result);
+      qualityFiltered[candidate].push(...result.trades);
+      report.by_symbol[symbol][`quality_${candidate}`].rejection_diagnostics = result.rejection_diagnostics;
+      process.stdout.write(`${symbol} quality_${candidate}: ${result.metrics.total_trades} trades, PF ${result.metrics.profit_factor}\n`);
+    }
   } catch (error) {
     report.errors[symbol] = String(error?.message || error);
   }
@@ -129,6 +158,49 @@ for (const mode of ["legacy_best_match", "robust_quantile"]) {
       const trades = all[mode].filter((t) => t.fold === index + 1);
       return { fold: index + 1, outcomes: statusCounts(trades), metrics: metrics(trades, 10000, 1) };
     }),
+  };
+}
+
+function bucket(value, edges) {
+  if (!Number.isFinite(value)) return "missing";
+  for (let i = 0; i < edges.length; i++) if (value < edges[i]) return `<${edges[i]}`;
+  return `>=${edges.at(-1)}`;
+}
+function featureOutcomeDiagnostics(trades) {
+  const dimensions = {
+    trendAligned: (t) => t.quality_features?.trendAligned ? "aligned" : "not_aligned",
+    bodyFraction: (t) => bucket(t.quality_features?.bodyFraction, [0.35, 0.55]),
+    directionalCloseLocation: (t) => bucket(t.quality_features?.directionalCloseLocation, [0.45, 0.65]),
+    opposingWickFraction: (t) => bucket(t.quality_features?.opposingWickFraction, [0.30, 0.50]),
+    extensionAtr: (t) => bucket(t.quality_features?.extensionAtr, [1.0, 2.0]),
+    volumeRatio: (t) => bucket(t.quality_features?.volumeRatio, [0.8, 1.2]),
+    momentum3Atr: (t) => bucket(t.quality_features?.momentum3Atr, [0.0, 0.2]),
+  };
+  const out = {};
+  for (const [dimension, classify] of Object.entries(dimensions)) {
+    const groups = {};
+    for (const trade of trades) {
+      const key = classify(trade);
+      (groups[key] ||= []).push(trade);
+    }
+    out[dimension] = Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, {
+      outcomes: statusCounts(rows), metrics: metrics(rows, 10000, 1),
+    }]));
+  }
+  return out;
+}
+report.failure_diagnostics = {
+  legacy_best_match: featureOutcomeDiagnostics(all.legacy_best_match),
+  robust_quantile: featureOutcomeDiagnostics(all.robust_quantile),
+};
+report.quality_filter_tests = {};
+for (const [candidate, trades] of Object.entries(qualityFiltered)) {
+  const training = trades.filter((t) => t.fold <= 3), holdout = trades.filter((t) => t.fold === 4);
+  report.quality_filter_tests[candidate] = {
+    parameters: QUALITY_FILTERS[candidate],
+    training: { metrics: metrics(training, 10000, 1), outcomes: statusCounts(training) },
+    untouched_holdout_fold_4: { metrics: metrics(holdout, 10000, 1), outcomes: statusCounts(holdout) },
+    training_rejection_count: Object.values(report.by_symbol).reduce((sum, row) => sum + Number(row[`quality_${candidate}`]?.rejection_diagnostics?.quality_filter_rejected || 0), 0),
   };
 }
 
