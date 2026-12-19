@@ -339,7 +339,8 @@ export function projectedTargetFromMatches(matches, price, direction, percentile
       return direction === "LONG" ? Math.max(...path) : Math.min(...path);
     })
     .filter((value) => Number.isFinite(value) && (direction === "LONG" ? value > 1 : value < 1));
-  const factor = quantile(excursions, percentile);
+  // For shorts, a higher price is the less ambitious target, so invert the quantile.
+  const factor = quantile(excursions, direction === "LONG" ? percentile : 1 - percentile);
   return factor === null ? null : price * factor;
 }
 
