@@ -37,6 +37,17 @@ test('dynamic universe selects only open USDT-settled perpetuals by turnover', (
   ];
   assert.deepEqual(selectTopUsdtmContracts(contracts, 2).map(x => x.symbol), ['ETHUSDTM', 'XBTUSDTM']);
   assert.throws(() => selectTopUsdtmContracts({}, 5), /invalid active contracts/);
+test("historical candidate selection excludes contracts listed after the backtest start and unknown dates", () => {
+  const start = 1_700_000_000_000;
+  const rows = [
+    { symbol: "OLDERUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 100, firstOpenDate: start - 1 },
+    { symbol: "NEWERUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 999, firstOpenDate: start + 1 },
+    { symbol: "UNKNOWNUSDTM", status: "Open", quoteCurrency: "USDT", settleCurrency: "USDT", turnoverOf24h: 500 },
+  ];
+  assert.deepEqual(selectTopUsdtmContracts(rows, 10, start).map(x => x.symbol), ["OLDERUSDTM"]);
+  assert.throws(() => selectTopUsdtmContracts(rows, 10, NaN), /earliestStartMs/);
+});
+
 });
 
 
