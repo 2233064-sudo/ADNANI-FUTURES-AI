@@ -122,7 +122,13 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
   let job = await patternBacktestStatus(db);
   if (!job.active) return { active: false, completed: !!job.completed, job };
   if (Array.isArray(universeSymbols) && universeSymbols.length) job = await extendPatternBacktestUniverse(db, universeSymbols);
-  const config = validateLinePatternConfig(job.config || await patternConfig(db));
+  const storedConfig = job.config || await patternConfig(db);
+  // Jobs created before the independent backtest timeframe was introduced keep
+  // their saved timeframe so an in-flight walk-forward fingerprint is not invalidated.
+  const legacyBacktestTimeframe = !Object.hasOwn(storedConfig, "backtestTimeframe");
+  const config = validateLinePatternConfig(legacyBacktestTimeframe
+    ? { ...storedConfig, backtestTimeframe: job.timeframe || storedConfig.timeframe || "1m" }
+    : storedConfig);
   const backtestConfig = validateLinePatternConfig({ ...config, timeframe: config.backtestTimeframe || config.timeframe });
   if (job.index >= job.symbols.length) {
     job.active = false; job.completed = true; job.updated_at = now;
