@@ -113,6 +113,11 @@ test("target projection percentile is bounded and defaults to a conservative low
   assert.throws(() => validateLinePatternConfig({ targetProjectionMode: "optimistic" }), /targetProjectionMode/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.01 }), /percentage/);
   assert.throws(() => validateLinePatternConfig({ targetProjectionPercentile: 0.99 }), /percentage/);
+  assert.equal(DEFAULT_LINE_PATTERN_CONFIG.maxTargetRR, null);
+  assert.equal(validateLinePatternConfig({ maxTargetRR: 3 }).maxTargetRR, 3);
+  assert.equal(validateLinePatternConfig({ maxTargetRR: 4.5 }).maxTargetRR, 4.5);
+  assert.throws(() => validateLinePatternConfig({ maxTargetRR: 2 }), /maxTargetRR/);
+  assert.throws(() => validateLinePatternConfig({ maxTargetRR: 21 }), /maxTargetRR/);
 });
 
 test("all setup target fallbacks use the current robust projection helper", () => {
