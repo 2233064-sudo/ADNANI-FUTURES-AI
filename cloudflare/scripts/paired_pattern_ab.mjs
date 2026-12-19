@@ -180,6 +180,14 @@ function bucket(value, edges) {
 }
 function featureOutcomeDiagnostics(trades) {
   const dimensions = {
+    setup: (t) => t.setup || "missing",
+    setupReference: (t) => t.setup_reference || "missing",
+    direction: (t) => t.direction || "missing",
+    similarity: (t) => bucket(t.similarity, [0.65, 0.70, 0.75, 0.80]),
+    dominance: (t) => bucket(t.dominance, [0.60, 0.65, 0.70, 0.80]),
+    score: (t) => bucket(t.score, [70, 75, 80, 85]),
+    netRR: (t) => bucket(t.net_rr, [2.5, 3, 4, 5]),
+    entryDriftAtr: (t) => bucket(t.entry_drift_atr, [0.05, 0.10, 0.25, 0.50]),
     trendAligned: (t) => t.quality_features?.trendAligned ? "aligned" : "not_aligned",
     bodyFraction: (t) => bucket(t.quality_features?.bodyFraction, [0.35, 0.55]),
     directionalCloseLocation: (t) => bucket(t.quality_features?.directionalCloseLocation, [0.45, 0.65]),
@@ -215,7 +223,7 @@ for (const [candidate, trades] of Object.entries(qualityFiltered)) {
     parameters: QUALITY_FILTERS[candidate],
     training: { metrics: tm, outcomes: statusCounts(training) },
     untouched_holdout_fold_4: { metrics: hm, outcomes: statusCounts(holdout) },
-    training_rejection_count: Object.values(report.by_symbol).reduce((sum, row) => sum + Number(row[`quality_${candidate}`]?.rejection_diagnostics?.quality_filter_rejected || 0), 0),
+    total_rejection_count: Object.values(report.by_symbol).reduce((sum, row) => sum + Number(row[`quality_${candidate}`]?.rejection_diagnostics?.quality_filter_rejected || 0), 0),
     eligible_on_training_only: trainPass,
     untouched_holdout_confirms_edge: holdoutPass,
     promotion_eligible: trainPass && holdoutPass,
