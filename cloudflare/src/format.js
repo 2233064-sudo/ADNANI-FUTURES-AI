@@ -121,12 +121,17 @@ function bar(pos, n = 12) { const k = Math.max(0, Math.min(n, Math.round(pos * n
 function dur(ms) { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? `${d} روز و ${h % 24} ساعت` : h ? `${h} ساعت و ${m % 60} دقیقه` : `${m} دقیقه`; }
 const PROV_FA = { SL: "🛑 قیمت در کندل جاری به حد ضرر رسیده است", TP1_BE: "↩️ پس از هدف ۱، قیمت به نقطه ورود (سربه‌سر) برگشته است", TP1_TP2: "🏆 قیمت به هدف ۲ رسیده است", TP1: "🎯 قیمت به هدف ۱ رسیده است", TP1_OPEN: "🎯 هدف ۱ لمس شده است؛ حد ضرر باقی‌مانده = نقطه ورود" };
 
-function gaugeDial(value, min, max, label, valueText) {
-  const arc = "▁▂▃▄▅▆▇█▇▆▅▄▃▂";
-  const n = Number(value);
-  const ratio = Number.isFinite(n) && max > min ? Math.max(0, Math.min(1, (n - min) / (max - min))) : 0;
-  const pointer = " ".repeat(Math.round(ratio * (arc.length - 1))) + "▲";
-  return "🎛️ <b>" + label + ": " + esc(valueText) + "</b>\n<code>" + arc + "</code>\n<code>" + pointer + "</code>";
+export function livePriceTrack(v) {
+  const a = v.signal, long = a.direction === "LONG";
+  const signed = (value) => (long ? 1 : -1) * ((Number(value) - Number(a.entry)) / Number(a.entry)) * 100;
+  const sl = -Math.abs(Number(v.dist.sl) || Math.abs(signed(v.stop_now)));
+  const tp1 = Math.abs(Number(v.dist.tp1) || Math.abs(signed(a.tp1)));
+  const tp2 = a.tp2 ? Math.abs(Number(v.dist.tp2) || Math.abs(signed(a.tp2))) : null;
+  const current = signed(v.price);
+  const pct = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + fixed(Math.abs(n), 2) + "%";
+  return "🛑 SL " + pct(sl) + "  ━━━  📍 ورود 0%  ━━━  🎯 TP1 +" + fixed(tp1, 2) + "%" +
+    (tp2 === null ? "" : "  ━━━  🎯 TP2 +" + fixed(tp2, 2) + "%") +
+    "  |  ▲ قیمت " + pct(current);
 }
 
 const CLOSE_EVENT_FA = {
@@ -204,7 +209,7 @@ export function signalClosureReport(s, rows = []) {
 }
 
 /** Live monitoring card (HTML). v = service.liveView(). */
-export function liveCard(v) {
+export function liveCard(v, { admin = false } = {}) {
   const a = v.signal, long = a.direction === "LONG";
   const provisionalLabels = { SL: "🛑 حد ضرر لمس شده، در انتظار ثبت رسمی خروج", TP1_BE: "↩️ حد سربه‌سر لمس شده، در انتظار ثبت رسمی خروج", TP1_TP2: "🎯 اهداف لمس شده، در انتظار ثبت رسمی خروج", TP1: "🎯 هدف اول لمس شده، در انتظار ثبت رسمی خروج" };
   const liveStatus = provisionalLabels[v.provisional] || STATUS_FA[a.status] || a.status;
@@ -221,22 +226,23 @@ export function liveCard(v) {
   const L = [head, "━━━━━━━━━━━━━━"];
   L.push(`💲 قیمت فعلی: <b><code>${esc(fmtPrice(v.price))}</code></b>${v.mark ? `  (Mark ${esc(fmtPrice(v.mark))})` : ""}`);
   L.push(`📍 ورود: <code>${esc(fmtPrice(a.entry))}</code> → ${good ? "✅ به نفع معامله" : "🔻 خلاف معامله"} ${pc((v.price - a.entry) / a.entry)}`);
-  if (v.structure) {
-    const biasFa = { BULLISH: "صعودی", BEARISH: "نزولی", EXPANDING: "گسترشی", CONTRACTING: "فشرده", RANGE: "خنثی/رنج" }[v.structure.bias] || "نامشخص";
-    L.push("🧭 ساختار بازار (" + esc(v.structure.timeframe.toUpperCase()) + "): <b>" + biasFa + "</b> · " + v.structure.highTag + "/" + v.structure.lowTag);
-  } else {
-    L.push("🧭 ساختار بازار: داده کافی برای دو سقف و دو کف تأییدشده وجود ندارد.");
+  if (admin) {
+    if (v.structure) {
+      const biasFa = { BULLISH: "صعودی", BEARISH: "نزولی", EXPANDING: "گسترشی", CONTRACTING: "فشرده", RANGE: "خنثی/رنج" }[v.structure.bias] || "نامشخص";
+      L.push("🧭 ساختار بازار (" + esc(v.structure.timeframe.toUpperCase()) + "): <b>" + biasFa + "</b> · " + v.structure.highTag + "/" + v.structure.lowTag);
+    } else {
+      L.push("🧭 ساختار بازار: داده کافی برای دو سقف و دو کف تأییدشده وجود ندارد.");
+    }
   }
   L.push(`💰 سود/زیان شناور: <b>${sgn(v.floating_r)}R</b>${v.risk_amount ? ` (≈ ${sgn(v.floating_r * v.risk_amount, 1)} USDT روی ریسک ${fixed(v.risk_amount, 0)} USDT)` : ""}  <i>قبل از کارمزد</i>`);
   L.push("━━━━━━━━━━━━━━");
   L.push(`🛑 ${v.tp1_done ? "حد ضرر (سربه‌سر)" : "حد ضرر"}: <code>${esc(fmtPrice(v.stop_now))}</code> — فاصله ${pc(v.dist.sl)}${v.dist.sl < 0 ? " ⚠️ عبور کرده" : ""}`);
   L.push(`🎯 هدف ۱: <code>${esc(fmtPrice(a.tp1))}</code> — ${v.tp1_done || v.dist.tp1 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp1)}`);
   if (a.tp2) L.push(`🎯 هدف ۲: <code>${esc(fmtPrice(a.tp2))}</code> — ${v.dist.tp2 <= 0 ? "✅ رسیده" : "فاصله " + pc(v.dist.tp2)}`);
-  L.push(gaugeDial(v.floating_r, -1, 2.5, "سود/زیان شناور", sgn(v.floating_r) + "R"));
-  L.push(gaugeDial(pos, 0, 1, "موقعیت قیمت از SL تا " + (a.tp2 ? "TP2" : "TP1"), fixed(Math.max(0, Math.min(1, pos)) * 100, 1) + "٪"));
-  L.push(gaugeDial(Number(a.setup_score) || 0, 0, 100, "امتیاز ستاپ ثبت‌شده", fixed(Number(a.setup_score) || 0, 1) + "/100"));
+  L.push("<code>" + esc(livePriceTrack(v)) + "</code>");
+  if (admin) L.push("🎛️ امتیاز ستاپ ثبت‌شده: <b>" + fixed(Number(a.setup_score) || 0, 1) + "/100</b>");
   L.push("━━━━━━━━━━━━━━");
-  L.push(`📈 بیشترین سود از ورود: ${sgn(v.mfe_r)}R | 📉 بیشترین افت: ${sgn(v.mae_r)}R`);
+  if (admin) L.push(`📈 بیشترین سود از ورود: ${sgn(v.mfe_r)}R | 📉 بیشترین افت: ${sgn(v.mae_r)}R`);
   L.push(`⏱ مدت باز بودن: ${dur(v.now - (a.bar_time + (TF_MS[a.timeframe] || 0)))} | وضعیت زمان: بدون انقضای زمانی پس از ورود`);
   if (v.provisional && PROV_FA[v.provisional] && v.provisional !== a.status) L.push(`${PROV_FA[v.provisional]}\n<i>ثبت رسمی نتیجه پس از بسته‌شدن کندل انجام می‌شود.</i>`);
   L.push(`🕐 زمان رصد: ${tsTehran(v.now)}:${String(new Date(v.now).getUTCSeconds()).padStart(2, "0")} تهران`);
