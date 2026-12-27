@@ -4,6 +4,7 @@ import { MTF_PRESETS, validateMtfProfile, evaluateMtf } from "../src/mtf_strateg
 
 test("MTF presets use higher timeframe for trend and lower timeframe for entry", () => {
   assert.deepEqual([MTF_PRESETS.scalp.trendTf, MTF_PRESETS.scalp.entryTf], ["4h", "15m"]);
+  assert.deepEqual([MTF_PRESETS.scalp5.trendTf, MTF_PRESETS.scalp5.entryTf], ["4h", "5m"]);
   assert.deepEqual([MTF_PRESETS.day.trendTf, MTF_PRESETS.day.entryTf], ["1d", "1h"]);
   assert.deepEqual([MTF_PRESETS.swing.trendTf, MTF_PRESETS.swing.entryTf], ["1w", "1d"]);
   assert.throws(() => validateMtfProfile("fastest"));
