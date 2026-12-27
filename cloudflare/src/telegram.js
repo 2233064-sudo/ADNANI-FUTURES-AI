@@ -57,7 +57,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
-/pattern – استراتژی خطوط + کپی الگو | /pattern set KEY VALUE – تنظیم پارامترها
+/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی (Scalp/Day/Swing)
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /pause   /resume – توقف/ادامه صدور سیگنال
@@ -362,9 +362,13 @@ async function doAdmin(env, cmd, args, actor) {
         ? [[{ text: "↩️ بازگشت به حالت قبل", callback_data: "af:pattern:off:confirm" }]]
         : [[{ text: "✅ تأیید و فعال‌سازی", callback_data: "af:pattern:on:confirm" }]] } };
     }
-    case "pattern_restore":
-      return { html: "⚠️ <b>بازگشت به حالت قبل</b>\nوضعیت تک‌تک فیلترها و پارامترهای ذخیره‌شده دقیقاً بازیابی می‌شود.\n\nتأیید می‌کنید؟",
+    case "pattern_restore": {
+      const mtf = await mtfMode(db);
+      if (mtf.active) return { html: "⚠️ <b>بازگشت به حالت قبل</b>\\nموتور MTF خاموش و وضعیت قبلی همه فیلترها و پارامترها دقیقاً بازیابی می‌شود.\\n\\nتأیید می‌کنید؟",
+        markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی MTF", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
+      return { html: "⚠️ <b>بازگشت به حالت قبل</b>\\nوضعیت تک‌تک فیلترها و پارامترهای ذخیره‌شده دقیقاً بازیابی می‌شود.\\n\\nتأیید می‌کنید؟",
         markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگشت", callback_data: "af:pattern:off:confirm" }, { text: "انصراف", callback_data: "af:pattern:cancel" }]] } };
+    }
     case "settings": if (args[0] === "set" && args.length >= 3) return `✅ ${args[1]} = ${JSON.stringify(await store.setSetting(db, args[1], args.slice(2).join(" "), actor))}`; return settingsText(env);
     case "filters": return filtersText(env);
     case "filter": return filterText(env, args[0]);
