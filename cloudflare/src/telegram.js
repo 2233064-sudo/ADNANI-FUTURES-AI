@@ -364,9 +364,9 @@ async function doAdmin(env, cmd, args, actor) {
     }
     case "pattern_restore": {
       const mtf = await mtfMode(db);
-      if (mtf.active) return { html: "⚠️ <b>بازگشت به حالت قبل</b>\\nموتور MTF خاموش و وضعیت قبلی همه فیلترها و پارامترها دقیقاً بازیابی می‌شود.\\n\\nتأیید می‌کنید؟",
+      if (mtf.active) return { html: "⚠️ <b>بازگشت به حالت قبل</b>\nموتور MTF خاموش و وضعیت قبلی همه فیلترها و پارامترها دقیقاً بازیابی می‌شود.\n\nتأیید می‌کنید؟",
         markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی MTF", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
-      return { html: "⚠️ <b>بازگشت به حالت قبل</b>\\nوضعیت تک‌تک فیلترها و پارامترهای ذخیره‌شده دقیقاً بازیابی می‌شود.\\n\\nتأیید می‌کنید؟",
+      return { html: "⚠️ <b>بازگشت به حالت قبل</b>\nوضعیت تک‌تک فیلترها و پارامترهای ذخیره‌شده دقیقاً بازیابی می‌شود.\n\nتأیید می‌کنید؟",
         markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگشت", callback_data: "af:pattern:off:confirm" }, { text: "انصراف", callback_data: "af:pattern:cancel" }]] } };
     }
     case "settings": if (args[0] === "set" && args.length >= 3) return `✅ ${args[1]} = ${JSON.stringify(await store.setSetting(db, args[1], args.slice(2).join(" "), actor))}`; return settingsText(env);
