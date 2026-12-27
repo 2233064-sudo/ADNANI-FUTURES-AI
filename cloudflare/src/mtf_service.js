@@ -48,7 +48,8 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         [signal, issueReason] = await issue(db, draft, s, contract, Number(funding?.value) || 0);
         if (signal) { out.issued.push(signal.id); await notify("signal", signal); }
       } else out.waiting++;
-      await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);\n      await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
+      await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
+      await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
           JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps }),
           0).run();
