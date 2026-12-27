@@ -124,13 +124,13 @@ const PROV_FA = { SL: "🛑 قیمت در کندل جاری به حد ضرر ر�
 export function livePriceTrack(v) {
   const a = v.signal, long = a.direction === "LONG";
   const signed = (value) => (long ? 1 : -1) * ((Number(value) - Number(a.entry)) / Number(a.entry)) * 100;
-  const sl = -Math.abs(Number(v.dist.sl) || Math.abs(signed(v.stop_now)));
-  const tp1 = Math.abs(Number(v.dist.tp1) || Math.abs(signed(a.tp1)));
-  const tp2 = a.tp2 ? Math.abs(Number(v.dist.tp2) || Math.abs(signed(a.tp2))) : null;
+  const sl = signed(v.stop_now);
+  const tp1 = signed(a.tp1);
+  const tp2 = a.tp2 ? signed(a.tp2) : null;
   const current = signed(v.price);
   const pct = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + fixed(Math.abs(n), 2) + "%";
-  return "🛑 SL " + pct(sl) + "  ━━━  📍 ورود 0%  ━━━  🎯 TP1 +" + fixed(tp1, 2) + "%" +
-    (tp2 === null ? "" : "  ━━━  🎯 TP2 +" + fixed(tp2, 2) + "%") +
+  return "🛑 SL " + pct(sl) + "  ━━━  📍 ورود 0%  ━━━  🎯 TP1 " + pct(tp1) +
+    (tp2 === null ? "" : "  ━━━  🎯 TP2 " + pct(tp2)) +
     "  |  ▲ قیمت " + pct(current);
 }
 
