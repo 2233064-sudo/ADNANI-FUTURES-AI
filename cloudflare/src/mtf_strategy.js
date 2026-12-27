@@ -12,7 +12,7 @@ export const MTF_PRESETS = Object.freeze({
 });
 
 export function validateMtfProfile(profile) {
-  if (!Object.hasOwn(MTF_PRESETS, profile)) throw new Error("سبک نامعتبر است؛ scalp/day/swing مجاز است.");
+  if (!Object.hasOwn(MTF_PRESETS, profile)) throw new Error("سبک نامعتبر است؛ scalp/scalp5/day/swing مجاز است.");
   return profile;
 }
 
