@@ -121,7 +121,7 @@ async function statusText(env) {
     const universe = await store.kvGet(db, "universe:active", null);
     const hb = await store.kvGet(db, "heartbeat:cron", null);
     const last = hb?.mtf || null;
-    return [mtfStatusText(mtf), "", `یونیورس آخرین دریافت: ${universe?.symbols?.length || 0} قرارداد`, `آخرین دور: ${last ? `${last.scanned || 0} بررسی، ${last.waiting || 0} انتظار، ${(last.issued || []).length} سیگنال` : "هنوز ثبت نشده"}`, "برای بازگشت دقیق فیلترها از دکمه «↩️ بازگشت به حالت قبل» استفاده کنید."].join("\n");
+    return [mtfStatusText(mtf), "", `یونیورس آخرین دریافت: ${universe?.symbols?.length || 0} قرارداد`, `آخرین دور: ${last ? `${last.scanned || 0} بررسی، ${last.waiting || 0} انتظار، ${(last.issued || []).length} سیگنال` : "هنوز ثبت نشده"}`, `زمان تقریبی یک دور کامل: ${last?.estimated_cycle_minutes || "در انتظار اولین اسکن"} دقیقه`, "برای بازگشت دقیق فیلترها از دکمه «↩️ بازگشت به حالت قبل» استفاده کنید."].join("\n");
   }
   const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
   const age = hb ? Math.round((Date.now() - JSON.parse(hb.value).at) / 1000) : null;
