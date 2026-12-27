@@ -385,7 +385,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     const mtfActive = (await mtfModeModule.mtfMode(db)).active;
     const runPlan = scannerRunPlan(patternActive || mtfActive, s.paused);
     if (mtfActive) {
-      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 4 }); }
+      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 }); }
       catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
     }
 
@@ -478,7 +478,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   try {
   if ((await mtfModeModule.mtfMode(db)).active) {
     const mtfService = await import("./mtf_service.js");
-    const result = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 6 });
+    const result = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 });
     const preset = (await import("./mtf_strategy.js")).MTF_PRESETS[result.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
     return [{ symbol: "ALL", timeframe: preset.entryTf, mtf: result }];
   }
