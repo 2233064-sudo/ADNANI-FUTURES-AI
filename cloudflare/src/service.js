@@ -76,8 +76,10 @@ export async function effectiveScanSettings(db, kc, settings) {
 }
 
 // Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
-export function scannerRunPlan(patternActive, paused) {
-  return { runPattern: Boolean(patternActive), runLegacy: !paused };
+export function scannerRunPlan(patternActive, paused, mtfActive = false) {
+  // MTF owns the signal scanner exclusively; keep the legacy engine and pattern engine
+  // from issuing competing decisions while the reversible MTF mode is selected.
+  return { runPattern: Boolean(patternActive) && !mtfActive, runLegacy: !paused && !mtfActive };
 }
 
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
@@ -383,7 +385,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     }
     const mtfModeModule = await import("./mtf_mode.js");
     const mtfActive = (await mtfModeModule.mtfMode(db)).active;
-    const runPlan = scannerRunPlan(patternActive || mtfActive, s.paused);
+    const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive);
     if (mtfActive) {
       try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 }); }
       catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
