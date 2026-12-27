@@ -5,7 +5,8 @@ import { strongCandle, reversalPattern } from "./price_action.js";
 import { tfMs } from "./kucoin.js";
 
 export const MTF_PRESETS = Object.freeze({
-  scalp: Object.freeze({ label: "اسکالپ", trendTf: "4h", entryTf: "15m", holding: "چند دقیقه تا چند ساعت", scanBars: 240 }),
+  scalp: Object.freeze({ label: "اسکالپ", trendTf: "4h", entryTf: "15m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),
+  scalp5: Object.freeze({ label: "اسکالپ سریع", trendTf: "4h", entryTf: "5m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),
   day: Object.freeze({ label: "معاملاتی روزانه", trendTf: "1d", entryTf: "1h", holding: "حداکثر حدود ۲۴ ساعت", scanBars: 240 }),
   swing: Object.freeze({ label: "سوئینگ", trendTf: "1w", entryTf: "1d", holding: "چند روز تا چند هفته", scanBars: 240 }),
 });
