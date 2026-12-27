@@ -186,7 +186,24 @@ async function statusText(env) {
 }
 
 async function watchlistText(env) {
-  const db = env.DB, s = (await store.snapshot(db)).settings, lines = ["🎯 فهرست پایش | Watchlist", "━━━━━━━━━━━━━━"];
+  const db = env.DB, mtf = await mtfMode(db);
+  if (mtf.active) {
+    const preset = MTF_PRESETS[mtf.profile] || MTF_PRESETS.scalp;
+    const rows = (await db.prepare("SELECT symbol,decision,score,details,bar_time FROM af_scan_log WHERE timeframe=? AND details LIKE '%\\"source\\":\\"mtf\\"%' ORDER BY id DESC LIMIT 100").bind(preset.entryTf).all()).results;
+    const seen = new Set(), lines = ["🎯 فهرست پایش MTF | " + preset.trendTf.toUpperCase() + " → " + preset.entryTf.toUpperCase(), "━━━━━━━━━━━━━━"];
+    for (const r of rows) {
+      if (seen.has(r.symbol)) continue;
+      seen.add(r.symbol);
+      let d = {}; try { d = JSON.parse(r.details || "{}"); } catch {}
+      const dir = d.decision === "LONG" ? "🟢 LONG" : d.decision === "SHORT" ? "🔴 SHORT" : "⏳ WAIT";
+      const suffix = r.decision === "NO_TRADE" && (d.decision === "LONG" || d.decision === "SHORT") ? " | رد در گیت صدور: " + String(d.issue || "-").slice(0, 70) : d.reason ? " | " + String(d.reason).slice(0, 90) : "";
+      lines.push(`• ${displaySymbol(r.symbol)}: ${dir}${suffix}`);
+      if (seen.size >= 20) break;
+    }
+    lines.push("━━━━━━━━━━━━━━", `نمایش ${seen.size} نماد از آخرین ارزیابی‌های ثبت‌شده؛ یونیورس فعال به‌صورت پویا دریافت می‌شود.`);
+    return lines.join("\\n");
+  }
+  const s = (await store.snapshot(db)).settings, lines = ["🎯 فهرست پایش | Watchlist", "━━━━━━━━━━━━━━"];
   for (const [sym, tf] of pairs(s)) {
     const r = await db.prepare("SELECT decision,score,details,bar_time FROM af_scan_log WHERE symbol=? AND timeframe=? ORDER BY id DESC LIMIT 1").bind(sym, tf).first();
     if (!r) { lines.push(`⏳ ${displaySymbol(sym)} ${tf.toUpperCase()}: هنوز ارزیابی نشده`); continue; }
