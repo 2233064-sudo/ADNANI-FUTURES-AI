@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 jobs:
-  test-only:
+  python-regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -19,12 +19,17 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+  node-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: node build.mjs
-        working-directory: cloudflare
       - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
-        working-directory: cloudflare
       - run: node --test test/*.test.js
-        working-directory: cloudflare
