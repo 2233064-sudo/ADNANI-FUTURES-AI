@@ -121,7 +121,7 @@ async function statusText(env) {
     const universe = await store.kvGet(db, "universe:active", null);
     const hb = await store.kvGet(db, "heartbeat:cron", null);
     const last = hb?.mtf || null;
-    return [mtfStatusText(mtf), "", `یونیورس آخرین دریافت: ${universe?.symbols?.length || 0} قرارداد`, `آخرین دور: ${last ? `${last.scanned || 0} بررسی، ${last.waiting || 0} انتظار، ${(last.issued || []).length} سیگنال` : "هنوز ثبت نشده"}`, "برای بازگشت دقیق فیلترها از دکمه «↩️ بازگشت به حالت قبل» استفاده کنید."].join("\\n");
+    return [mtfStatusText(mtf), "", `یونیورس آخرین دریافت: ${universe?.symbols?.length || 0} قرارداد`, `آخرین دور: ${last ? `${last.scanned || 0} بررسی، ${last.waiting || 0} انتظار، ${(last.issued || []).length} سیگنال` : "هنوز ثبت نشده"}`, "برای بازگشت دقیق فیلترها از دکمه «↩️ بازگشت به حالت قبل» استفاده کنید."].join("\n");
   }
   const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
   const age = hb ? Math.round((Date.now() - JSON.parse(hb.value).at) / 1000) : null;
@@ -720,7 +720,7 @@ export function scanSummary(res) {
   let pend = 0;
   for (const [sym, rs] of by) {
     const cells = rs.map((r) => {
-      if (r.pattern) {
+      if (r.mtf) { const m = r.mtf; return `MTF ${String(m.profile || "").toUpperCase()} | ${m.scanned || 0}/${m.symbols || 0} بررسی | ${m.waiting || 0} انتظار | ${(m.issued || []).length} سیگنال | ${(m.errors || []).length} خطا`; }\n      if (r.pattern) {
         const p = r.pattern;
         if (p.pending || p.locked) return "1M 🎯 استراتژی الگو فعال | اسکن زمان‌بندی‌شده در حال اجراست؛ درخواست جدید اجرا نشد";
         return `1M 🎯 ${p.active ? "استراتژی فعال" : "غیرفعال"} | ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "ارسال شد " + p.issued : "بدون سیگنال"}`;
