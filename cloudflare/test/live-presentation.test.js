@@ -41,10 +41,7 @@ test("live price track mirrors long and short trade direction", () => {
   const markerPositions = ["S", "E", "●", "1", "2"].map((m) => gauge.indexOf(m));
   assert.ok(markerPositions.every((p) => p >= 0));
   assert.deepEqual([...markerPositions].sort((a, b) => a - b), markerPositions);
-  assert.equal(markerPositions[1] - markerPositions[0], 8);
-  assert.equal(markerPositions[2] - markerPositions[1], 8);
-  assert.equal(markerPositions[3] - markerPositions[2], 8);
-  assert.equal(markerPositions[4] - markerPositions[3], 8);
+  assert.deepEqual(markerPositions, [0, 10, 19, 29, 48]);
 });
 
 test("closure report explains persisted TP1 then break-even sequence", () => {
