@@ -123,15 +123,39 @@ const PROV_FA = { SL: "🛑 قیمت در کندل جاری به حد ضرر ر�
 
 export function livePriceTrack(v) {
   const a = v.signal, long = a.direction === "LONG";
-  const signed = (value) => (long ? 1 : -1) * ((Number(value) - Number(a.entry)) / Number(a.entry)) * 100;
-  const sl = signed(v.stop_now);
-  const tp1 = signed(a.tp1);
-  const tp2 = a.tp2 ? signed(a.tp2) : null;
-  const current = signed(v.price);
-  const pct = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + fixed(Math.abs(n), 2) + "%";
-  return "🛑 SL " + pct(sl) + "  ━━━  📍 ورود 0%  ━━━  🎯 TP1 " + pct(tp1) +
-    (tp2 === null ? "" : "  ━━━  🎯 TP2 " + pct(tp2)) +
-    "  |  ▲ قیمت " + pct(current);
+  const entry = Number(a.entry), stop = Number(v.stop_now), price = Number(v.price);
+  const tp1Price = Number(a.tp1), tp2Price = a.tp2 === null || a.tp2 === undefined ? null : Number(a.tp2);
+  if (![entry, stop, price, tp1Price].every(Number.isFinite) || entry === 0 ||
+      (tp2Price !== null && !Number.isFinite(tp2Price))) return "گیج قیمت: داده کافی نیست";
+  // Orient both directions from stop (left) toward profit targets (right).
+  const orient = (x) => long ? x : -x;
+  const levels = [
+    { key: "S", price: stop },
+    { key: "E", price: entry },
+    { key: "1", price: tp1Price },
+    ...(tp2Price === null ? [] : [{ key: "2", price: tp2Price }]),
+  ];
+  const coords = levels.map((x) => orient(x.price));
+  const min = Math.min(...coords), max = Math.max(...coords);
+  const width = 49, span = max - min;
+  if (!(span > 0)) return "گیج قیمت: فاصله سطوح معتبر نیست";
+  const slot = (x) => Math.max(0, Math.min(width - 1, Math.round(((orient(x) - min) / span) * (width - 1))));
+  const cells = Array(width).fill("─");
+  // Draw target/entry/stop anchors first; the live-price marker takes precedence on overlap.
+  for (const x of levels) cells[slot(x.price)] = x.key;
+  const currentSlot = slot(price);
+  cells[currentSlot] = "●";
+  const signedPct = (x) => (long ? 1 : -1) * ((x - entry) / entry) * 100;
+  const pct = (x) => (signedPct(x) > 0 ? "+" : signedPct(x) < 0 ? "−" : "") + fixed(Math.abs(signedPct(x)), 2) + "%";
+  const labels = [
+    "S " + pct(stop),
+    "E 0.00%",
+    "● " + pct(price),
+    "1 " + pct(tp1Price),
+    ...(tp2Price === null ? [] : ["2 " + pct(tp2Price)]),
+  ];
+  const outside = orient(price) < min ? " · قیمت پایین‌تر از SL" : orient(price) > max ? " · قیمت فراتر از آخرین هدف" : "";
+  return cells.join("") + "  |  " + labels.join("  ·  ") + outside;
 }
 
 const CLOSE_EVENT_FA = {
