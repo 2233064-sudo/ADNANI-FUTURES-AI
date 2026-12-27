@@ -21,13 +21,19 @@ function deepClose(a, b, path = "") {
 
 test("backtest matches Python reference exactly", () => {
   const t0 = performance.now();
-  const r = backtest("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot);
+  const r = backtest("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { start: MIN_BARS });
   console.log(`backtest ${r.metrics.bars_evaluated} bars in ${(performance.now() - t0).toFixed(0)} ms, trades ${r.metrics.total_trades}`);
   deepClose(r, exp.backtest, "bt");
 });
 
 test("backtest excludes the first 300 warm-up candles from evaluation", () => {
   const r = backtest("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot, { window: 300, start: 300 });
+  assert.equal(r.metrics.bars_evaluated, c1.length - 301);
+  assert.ok(r.trades.every((trade) => trade.bar_index >= 300));
+});
+
+test("default backtest excludes its full 300-candle warm-up", () => {
+  const r = backtest("XBTUSDTM", "1h", c1, { "4h": c4 }, exp.funding, exp.snapshot);
   assert.equal(r.metrics.bars_evaluated, c1.length - 301);
   assert.ok(r.trades.every((trade) => trade.bar_index >= 300));
 });
