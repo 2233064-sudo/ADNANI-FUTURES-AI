@@ -18,7 +18,7 @@ test("live monitor shows a compact one-line price track to regular users", () =>
   };
   const html = liveCard(view);
   assert.match(html, /SL −5\.00%/);
-  assert.match(html, /ورود 0%/);
+  assert.match(html, /E 0\\.00%/);
   assert.match(html, /TP1 \+10\.00%/);
   assert.match(html, /TP2 \+20\.00%/);
   assert.match(html, /قیمت \+5\.00%/);
