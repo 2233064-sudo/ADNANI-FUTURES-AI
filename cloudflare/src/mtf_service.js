@@ -47,6 +47,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
           d.reason = "اطلاعات قرارداد یا نرخ فاندینگ برای محاسبه ریسک/هزینه کامل نیست.";
           issueReason = d.reason;
           completeEvaluation = false;
+          out.waiting++;
         } else {
         const draft = {
           decision: d.decision, symbol, timeframe: preset.entryTf, bar_time: d.bar_time, setup_score: d.setup_score,
