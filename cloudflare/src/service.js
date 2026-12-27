@@ -469,7 +469,9 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     // a legacy 1h/4h scan. The scheduled invocation already owns the scan slot.
     if (mtfAtRequest.active) {
       const p = (await import("./mtf_strategy.js")).MTF_PRESETS[mtfAtRequest.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
-      return [{ symbol: "ALL", timeframe: p.entryTf, pending: true, locked: true, mtf: { active: true, profile: mtfAtRequest.profile, scanned: 0, symbols: 50, waiting: 0, issued: [], errors: [] } }];
+      const universe = await kvGet(db, "universe:active", null);
+      const symbolCount = Array.isArray(universe?.symbols) ? universe.symbols.length : 0;
+      return [{ symbol: "ALL", timeframe: p.entryTf, pending: true, locked: true, mtf: { active: true, profile: mtfAtRequest.profile, scanned: 0, symbols: symbolCount, waiting: 0, issued: [], errors: [] } }];
     }
     if (modeAtRequest.active) {
       const config = await patternModeModule.patternConfig(db);
