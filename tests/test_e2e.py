@@ -30,7 +30,17 @@ def test_pause(dbp, real):
     assert Scanner(dbp, FakeClient(real)).run_once()["paused"] is True
 
 
-def test_source_failures_are_isolated(dbp, real):
+def test_source_failures_are_isolated(dbp, real, monkeypatch):
+    # Keep this recorded-market fixture deterministic as wall-clock time advances.
+    # sync_candles otherwise requests the last 400 bars relative to today's date,
+    # which can leave fewer than the 202 bars needed by the long EMA warm-up.
+    from adnani import marketdata as md
+    from adnani.exchange.kucoin import tf_ms
+    original_sync = md.sync_candles
+    fixture_now = real["1h"][-1].ts + 2 * tf_ms("1h")
+    def sync_at_fixture_time(client, db_path, symbol, tf, bars=500, now_ms=None):
+        return original_sync(client, db_path, symbol, tf, bars, now_ms=fixture_now)
+    monkeypatch.setattr(md, "sync_candles", sync_at_fixture_time)
     st = SettingsStore(dbp)
     st.set("symbols", ["XBTUSDTM"], "t")
     st.set("timeframes", ["1h"], "t")

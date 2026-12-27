@@ -59,3 +59,10 @@ test("supports KuCoin active-list records with omitted status and derived turnov
   const row = contract("BTCUSDTM", 0, { status: undefined, turnoverOf24h: undefined, volumeOf24h: 250, markPrice: 40000 });
   assert.deepEqual(selectUniverse([row], [], 50), ["BTCUSDTM"]);
 });
+
+test("MTF can select every eligible active contract instead of a fixed 50-symbol cap", () => {
+  const rows = Array.from({ length: 137 }, (_, i) => contract(`ASSET${String(i).padStart(3, "0")}USDTM`, i + 1));
+  const selected = selectUniverse(rows, [], rows.length);
+  assert.equal(selected.length, 137);
+  assert.equal(new Set(selected).size, 137);
+});

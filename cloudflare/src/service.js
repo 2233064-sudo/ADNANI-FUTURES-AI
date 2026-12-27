@@ -76,8 +76,10 @@ export async function effectiveScanSettings(db, kc, settings) {
 }
 
 // Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
-export function scannerRunPlan(patternActive, paused) {
-  return { runPattern: Boolean(patternActive), runLegacy: !paused };
+export function scannerRunPlan(patternActive, paused, mtfActive = false) {
+  // MTF owns the signal scanner exclusively; keep the legacy engine and pattern engine
+  // from issuing competing decisions while the reversible MTF mode is selected.
+  return { runPattern: Boolean(patternActive) && !mtfActive, runLegacy: !paused && !mtfActive };
 }
 
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
@@ -381,7 +383,13 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       out.pattern_mode_error = e.message;
       await log(db, "WARN", "pattern-mode", `mode lookup failed; primary scanner continues: ${e.message}`);
     }
-    const runPlan = scannerRunPlan(patternActive, s.paused);
+    const mtfModeModule = await import("./mtf_mode.js");
+    const mtfActive = (await mtfModeModule.mtfMode(db)).active;
+    const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive);
+    if (mtfActive) {
+      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 }); }
+      catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
+    }
 
     // Run the primary 1h/4h scanner first so pattern bootstrapping/rate limits cannot starve it.
     // Each engine is isolated: an exception in one is recorded without suppressing the other.
@@ -406,7 +414,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       }
     }
 
-    if (runPlan.runPattern) {
+    if (runPlan.runPattern && !mtfActive) {
       try {
         const patternService = await import("./pattern_service.js");
         out.pattern = await patternService.tickPattern(env, { kc, now, notify, symbols: scanSettings.symbols });
@@ -416,7 +424,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       }
     }
     // Walk-forward jobs also progress while the legacy strategy mode is selected.
-    if (!out.pattern) {
+    if (!out.pattern && !mtfActive) {
       try {
         const job = await import("./pattern_backtest_job.js");
         const status = await job.patternBacktestStatus(db);
@@ -453,10 +461,18 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const db = env.DB, snap = await snapshot(db);
   const patternModeModule = await import("./pattern_mode.js");
   const modeAtRequest = await patternModeModule.patternMode(db);
+  const mtfModeModule = await import("./mtf_mode.js");
+  const mtfAtRequest = await mtfModeModule.mtfMode(db);
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) {
     // A busy cron lease must never make an active pattern-mode request look like
     // a legacy 1h/4h scan. The scheduled invocation already owns the scan slot.
+    if (mtfAtRequest.active) {
+      const p = (await import("./mtf_strategy.js")).MTF_PRESETS[mtfAtRequest.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
+      const universe = await kvGet(db, "universe:active", null);
+      const symbolCount = Array.isArray(universe?.symbols) ? universe.symbols.length : 0;
+      return [{ symbol: "ALL", timeframe: p.entryTf, pending: true, locked: true, mtf: { active: true, profile: mtfAtRequest.profile, scanned: 0, symbols: symbolCount, waiting: 0, issued: [], errors: [] } }];
+    }
     if (modeAtRequest.active) {
       const config = await patternModeModule.patternConfig(db);
       const universe = await kvGet(db, "universe:active", null);
@@ -466,6 +482,12 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
   }
   try {
+  if ((await mtfModeModule.mtfMode(db)).active) {
+    const mtfService = await import("./mtf_service.js");
+    const result = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 });
+    const preset = (await import("./mtf_strategy.js")).MTF_PRESETS[result.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
+    return [{ symbol: "ALL", timeframe: preset.entryTf, mtf: result }];
+  }
   if ((await patternModeModule.patternMode(db)).active) {
     const patternService = await import("./pattern_service.js");
     const patternSettings = await effectiveScanSettings(db, kc, snap.settings);

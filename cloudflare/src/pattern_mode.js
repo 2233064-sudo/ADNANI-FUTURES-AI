@@ -33,6 +33,8 @@ export async function updatePatternConfig(db, key, raw, actor) {
 }
 
 export async function activatePatternMode(db, actor) {
+  const mtf = await store.kvGet(db, "mtf:mode", { active: false });
+  if (mtf.active) throw new Error("ابتدا موتور MTF را خاموش و فیلترهای قبلی را بازگردانی کنید.");
   const mode = await patternMode(db);
   if (mode.active) return { changed: false, mode };
   const snap = await store.snapshot(db);
