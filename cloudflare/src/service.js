@@ -461,6 +461,8 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const db = env.DB, snap = await snapshot(db);
   const patternModeModule = await import("./pattern_mode.js");
   const modeAtRequest = await patternModeModule.patternMode(db);
+  const mtfModeModule = await import("./mtf_mode.js");
+  const mtfAtRequest = await mtfModeModule.mtfMode(db);
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) {
     // A busy cron lease must never make an active pattern-mode request look like
