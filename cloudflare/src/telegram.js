@@ -22,16 +22,18 @@ import { ENGINES } from "./engines.js";
 import { liveStats } from "./api_engines.js";
 import { marketView, coinView, coinPicker, marketSymbols, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
+import { mtfMode, mtfStatusText, activateMtfMode, restoreMtfFilters } from "./mtf_mode.js";
+import { MTF_PRESETS } from "./mtf_strategy.js";
 
 export const FA_ALIASES = {
   "شروع": "start", "راهنما": "help", "کمک": "help", "وضعیت": "status", "سیگنال": "signals", "سیگنال‌ها": "signals", "سیگنالها": "signals",
   "فعال": "active", "عملکرد": "performance", "بکتست": "backtest", "بک‌تست": "backtest", "تنظیمات": "settings", "فیلترها": "filters",
   "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
-  "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan", "استراتژی الگو": "pattern", "بازگشت فیلترها": "pattern_restore",
+  "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan", "استراتژی الگو": "pattern", "موتور چندتایم‌فریمی": "mtf", "بازگشت فیلترها": "pattern_restore",
   "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "engines"]);
+const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "mtf", "mtf_restore", "engines"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -114,6 +116,13 @@ export function visualMeter(value, total, width = 10) {
 
 async function statusText(env) {
   const db = env.DB, snap = await store.snapshot(db), s = snap.settings;
+  const mtf = await mtfMode(db);
+  if (mtf.active) {
+    const universe = await store.kvGet(db, "universe:active", null);
+    const hb = await store.kvGet(db, "heartbeat:cron", null);
+    const last = hb?.mtf || null;
+    return [mtfStatusText(mtf), "", `یونیورس آخرین دریافت: ${universe?.symbols?.length || 0} قرارداد`, `آخرین دور: ${last ? `${last.scanned || 0} بررسی، ${last.waiting || 0} انتظار، ${(last.issued || []).length} سیگنال` : "هنوز ثبت نشده"}`, "برای بازگشت دقیق فیلترها از دکمه «↩️ بازگشت به حالت قبل» استفاده کنید."].join("\\n");
+  }
   const hb = await db.prepare("SELECT value,updated_at FROM af_kv WHERE key='heartbeat:cron'").first();
   const age = hb ? Math.round((Date.now() - JSON.parse(hb.value).at) / 1000) : null;
   const st = (await db.prepare("SELECT * FROM af_pair_state").all()).results;
@@ -312,7 +321,7 @@ export async function enginesText(env) {
 async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
-    case "engines": return enginesText(env);
+    case "engines": return enginesText(env);\n    case "mtf": {\n      const mode = await mtfMode(db);\n      const buttons = mode.active\n        ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]\n        : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];\n      return { html: mtfStatusText(mode) + (mode.active ? "" : "\\n\\nبا انتخاب سبک، فیلترهای فعلی ابتدا ذخیره و سپس خاموش می‌شوند. تأیید نهایی در همین دکمه انجام می‌شود."), markup: { inline_keyboard: buttons } };\n    }\n    case "mtf_restore": return { html: "⚠️ موتور MTF خاموش و تمام وضعیت قبلی فیلترها و پارامترها بازیابی شود؟", markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
     case "pattern": {
       if (args[0] === "backtest" && args[1] === "start") {
         const requestedTimeframe = args[2] || null;
@@ -472,6 +481,25 @@ export async function handleUpdate(update, env, ctx) {
       } catch (e) {
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: e.message.slice(0, 180), show_alert: true });
       }
+      return true;
+    }
+    if (data.startsWith("af:mtf:")) {
+      if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true }); return true; }
+      if (!(await store.rateLimit(db, `mtf-mode:${uid}`, 3, 60000))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "درخواست تکراری است؛ کمی صبر کنید.", show_alert: true }); return true; }
+      const chatId = String(q.message.chat.id);
+      if (data === "af:mtf:cancel") { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "لغو شد." }); return true; }
+      try {
+        if (data.startsWith("af:mtf:on:")) {
+          const profile = data.slice("af:mtf:on:".length);
+          await activateMtfMode(db, uid, profile);
+        } else if (data === "af:mtf:off:confirm") await restoreMtfFilters(db, uid);
+        const mode = await mtfMode(db);
+        const buttons = mode.active
+          ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
+          : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "تنظیمات MTF ذخیره شد." });
+        await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: mtfStatusText(mode), reply_markup: { inline_keyboard: buttons } });
+      } catch (e) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: String(e.message).slice(0, 180), show_alert: true }); }
       return true;
     }
     if (data.startsWith("af:cl:")) {
