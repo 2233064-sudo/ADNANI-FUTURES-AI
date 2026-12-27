@@ -949,7 +949,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>به‌روزرسانی منوی مدیر فعال شد</b>\n\n🎯 <b>استراتژی خطوط + کپی الگو</b>: مشاهده وضعیت و فعال‌سازی فقط با تأیید مدیر\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای قبلی\n🧪 <b>بک‌تست پژوهشی</b>: دکمه‌های شروع بک‌تست ۵m و مشاهده وضعیت به منو اضافه شدند؛ اجرای تایم‌فریم فعال و گزارش وضعیت نیز از دستورها در دسترس است\n\nسایر ابزارهای بازار، تحلیل ارز، هشدار قیمت و مدیریت ریسک بدون تغییر باقی مانده‌اند. این سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {
