@@ -30,3 +30,9 @@ test("manual scan keeps legacy pending pairs when pattern mode is inactive", asy
   const { manualScanLockResult } = await import("../src/service.js");
   assert.equal(manualScanLockResult(false, "1m", 50), null);
 });
+
+test("MTF mode exclusively disables legacy and pattern signal scanners", () => {
+  assert.deepEqual(scannerRunPlan(false, false, true), { runPattern: false, runLegacy: false });
+  assert.deepEqual(scannerRunPlan(true, false, true), { runPattern: false, runLegacy: false });
+  assert.deepEqual(scannerRunPlan(false, true, true), { runPattern: false, runLegacy: false });
+});
