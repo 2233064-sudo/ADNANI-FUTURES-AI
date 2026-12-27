@@ -90,7 +90,7 @@ def test_backtest_runs_on_real_data(real):
     snap["settings"].update(min_score=15, min_agree=2)
     rep = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap)
     m = rep["metrics"]
-    assert m["bars_evaluated"] > 400
+    assert m["bars_evaluated"] == len(real["1h"]) - 301
     for t in rep["trades"]:
         assert t["entry_ts"] < t["exit_ts"]
         assert (t["stop_loss"] < t["entry"]) if t["direction"] == "LONG" else (t["stop_loss"] > t["entry"])
