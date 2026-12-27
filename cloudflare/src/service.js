@@ -381,7 +381,13 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       out.pattern_mode_error = e.message;
       await log(db, "WARN", "pattern-mode", `mode lookup failed; primary scanner continues: ${e.message}`);
     }
-    const mtfModeModule = await import("./mtf_mode.js");\n    const mtfActive = (await mtfModeModule.mtfMode(db)).active;\n    const runPlan = scannerRunPlan(patternActive || mtfActive, s.paused);\n    if (mtfActive) {\n      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 3 }); }\n      catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }\n    }
+    const mtfModeModule = await import("./mtf_mode.js");
+    const mtfActive = (await mtfModeModule.mtfMode(db)).active;
+    const runPlan = scannerRunPlan(patternActive || mtfActive, s.paused);
+    if (mtfActive) {
+      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 3 }); }
+      catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
+    }
 
     // Run the primary 1h/4h scanner first so pattern bootstrapping/rate limits cannot starve it.
     // Each engine is isolated: an exception in one is recorded without suppressing the other.
@@ -457,7 +463,11 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   if (!leaseToken) {
     // A busy cron lease must never make an active pattern-mode request look like
     // a legacy 1h/4h scan. The scheduled invocation already owns the scan slot.
-    if (mtfAtRequest.active) {\n      const p = (await import("./mtf_strategy.js")).MTF_PRESETS[mtfAtRequest.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;\n      return [{ symbol: "ALL", timeframe: p.entryTf, pending: true, locked: true, mtf: { active: true, profile: mtfAtRequest.profile, scanned: 0, symbols: 50, waiting: 0, issued: [], errors: [] } }];\n    }\n    if (modeAtRequest.active) {
+    if (mtfAtRequest.active) {
+      const p = (await import("./mtf_strategy.js")).MTF_PRESETS[mtfAtRequest.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
+      return [{ symbol: "ALL", timeframe: p.entryTf, pending: true, locked: true, mtf: { active: true, profile: mtfAtRequest.profile, scanned: 0, symbols: 50, waiting: 0, issued: [], errors: [] } }];
+    }
+    if (modeAtRequest.active) {
       const config = await patternModeModule.patternConfig(db);
       const universe = await kvGet(db, "universe:active", null);
       const symbolCount = Array.isArray(universe?.symbols) && universe.symbols.length ? universe.symbols.length : 50;
@@ -466,7 +476,13 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
     return pairs(snap.settings).map(([symbol, timeframe]) => ({ symbol, timeframe, pending: true, locked: true }));
   }
   try {
-  if ((await mtfModeModule.mtfMode(db)).active) {\n    const mtfService = await import("./mtf_service.js");\n    const result = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 6 });\n    const preset = (await import("./mtf_strategy.js")).MTF_PRESETS[result.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;\n    return [{ symbol: "ALL", timeframe: preset.entryTf, mtf: result }];\n  }\n  if ((await patternModeModule.patternMode(db)).active) {
+  if ((await mtfModeModule.mtfMode(db)).active) {
+    const mtfService = await import("./mtf_service.js");
+    const result = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 6 });
+    const preset = (await import("./mtf_strategy.js")).MTF_PRESETS[result.profile] || (await import("./mtf_strategy.js")).MTF_PRESETS.scalp;
+    return [{ symbol: "ALL", timeframe: preset.entryTf, mtf: result }];
+  }
+  if ((await patternModeModule.patternMode(db)).active) {
     const patternService = await import("./pattern_service.js");
     const patternSettings = await effectiveScanSettings(db, kc, snap.settings);
     const result = await patternService.tickPattern(env, { kc, now, notify, symbols: patternSettings.symbols });
