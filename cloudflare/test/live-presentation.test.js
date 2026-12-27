@@ -17,11 +17,11 @@ test("live monitor shows a compact one-line price track to regular users", () =>
     provisional: null, bars_held: 2, bars_left: 5, risk_amount: null,
   };
   const html = liveCard(view);
-  assert.match(html, /SL −5\.00%/);
-  assert.match(html, /E 0\\.00%/);
-  assert.match(html, /TP1 \+10\.00%/);
-  assert.match(html, /TP2 \+20\.00%/);
-  assert.match(html, /قیمت \+5\.00%/);
+  assert.match(html, /S −5\.00%/);
+  assert.match(html, /E 0\.00%/);
+  assert.match(html, /1 \+10\.00%/);
+  assert.match(html, /2 \+20\.00%/);
+  assert.match(html, /● \+5\.00%/);
   assert.doesNotMatch(html, /ساختار بازار|امتیاز ستاپ|بیشترین سود از ورود/);
   assert.match(html, /سود\/زیان شناور/);
   assert.match(html, /بدون انقضای زمانی پس از ورود/);
@@ -33,10 +33,10 @@ test("live monitor shows a compact one-line price track to regular users", () =>
 test("live price track mirrors long and short trade direction", () => {
   const base = { signal: { direction: "SHORT", entry: 100, tp1: 90, tp2: 80 }, stop_now: 105, price: 95 };
   const track = livePriceTrack(base);
-  assert.match(track, /SL −5\.00%/);
-  assert.match(track, /TP1 \+10\.00%/);
-  assert.match(track, /TP2 \+20\.00%/);
-  assert.match(track, /قیمت \+5\.00%/);
+  assert.match(track, /S −5\.00%/);
+  assert.match(track, /1 \+10\.00%/);
+  assert.match(track, /2 \+20\.00%/);
+  assert.match(track, /● \+5\.00%/);
   const gauge = track.split("  |  ")[0];
   const markerPositions = ["S", "E", "●", "1", "2"].map((m) => gauge.indexOf(m));
   assert.ok(markerPositions.every((p) => p >= 0));
