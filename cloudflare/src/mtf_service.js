@@ -5,24 +5,24 @@ import { lastClosedBar, selectUniverse, issue } from "./service.js";
 import { MTF_PRESETS, evaluateMtf } from "./mtf_strategy.js";
 import { mtfMode } from "./mtf_mode.js";
 
-export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSymbols = 3, notify = async () => {} } = {}) {
+export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSymbols = 10, notify = async () => {} } = {}) {
   const db = env.DB, mode = await mtfMode(db);
   if (!mode.active) return { active: false, scanned: 0, symbols: 0 };
   const profile = mode.profile || "scalp", preset = MTF_PRESETS[profile] || MTF_PRESETS.scalp;
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
   const contracts = await kc.activeContracts();
-  const symbols = selectUniverse(contracts, s.symbols, 50);
+  const symbols = selectUniverse(contracts, s.symbols, contracts.length);
   if (!symbols.length) throw new Error("هیچ قرارداد فعال USDT-M برای اسکن معتبر نیست.");
   await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
   const cursor = Number(await kvGet(db, "mtf:cursor", 0)) || 0;
   const batch = Array.from({ length: Math.min(maxSymbols, symbols.length) }, (_, i) => symbols[(cursor + i) % symbols.length]);
-  const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [] };
+  const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {
     try {
       const [trendCandles, entryCandles, contract, funding] = await Promise.all([
-        kc.klines(symbol, preset.trendTf, lastClosedBar(preset.trendTf, now) - 239 * tfMs(preset.trendTf), lastClosedBar(preset.trendTf, now), { nowMs: now }),
-        kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 239 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
+        kc.klines(symbol, preset.trendTf, lastClosedBar(preset.trendTf, now) - 179 * tfMs(preset.trendTf), lastClosedBar(preset.trendTf, now), { nowMs: now }),
+        kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
         kc.contract(symbol).catch(() => null),
         kc.fundingCurrent(symbol).catch(() => null),
       ]);
