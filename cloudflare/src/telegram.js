@@ -344,7 +344,7 @@ async function doAdmin(env, cmd, args, actor) {
       const mode = await mtfMode(db);
       const buttons = mode.active
         ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
-        : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
+        : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "⚡ اسکالپ سریع 4H → 5m", callback_data: "af:mtf:on:scalp5" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
       return { html: mtfStatusText(mode) + (mode.active ? "" : "\n\nبا انتخاب سبک، فیلترهای فعلی ابتدا ذخیره و سپس خاموش می‌شوند. تأیید نهایی در همین دکمه انجام می‌شود."), markup: { inline_keyboard: buttons } };
     }
     case "mtf_restore": return { html: "⚠️ موتور MTF خاموش و تمام وضعیت قبلی فیلترها و پارامترها بازیابی شود؟", markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
