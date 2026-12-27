@@ -593,7 +593,8 @@ export async function handleUpdate(update, env, ctx) {
       try {
         const v = await liveView(db, id);
         if (!v) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "سیگنال پیدا نشد." }); return true; }
-        const adminView = await isAdmin(env, uid);\n        html = liveCard(v, { admin: adminView });
+        const adminView = await isAdmin(env, uid);
+        html = liveCard(v, { admin: adminView });
         if (v.closed && adminView) {
           const events = (await db.prepare("SELECT event,created_at,details,price,reason FROM af_signal_events WHERE signal_id=? ORDER BY id").bind(id).all()).results;
           html += "\n\n" + signalClosureReport(v.signal, events);
