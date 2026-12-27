@@ -526,7 +526,7 @@ export async function handleUpdate(update, env, ctx) {
         const mode = await mtfMode(db);
         const buttons = mode.active
           ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
-          : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
+          : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "⚡ اسکالپ سریع 4H → 5m", callback_data: "af:mtf:on:scalp5" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "تنظیمات MTF ذخیره شد." });
         await tg(env, "editMessageText", { chat_id: chatId, message_id: q.message.message_id, text: mtfStatusText(mode), reply_markup: { inline_keyboard: buttons } });
       } catch (e) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: String(e.message).slice(0, 180), show_alert: true }); }
