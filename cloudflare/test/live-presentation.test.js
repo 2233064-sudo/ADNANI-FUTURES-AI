@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { liveCard, signalClosureReport } from "../src/format.js";
+import { liveCard, livePriceTrack, signalClosureReport } from "../src/format.js";
 import { deriveMarketStructure } from "../src/service.js";
 
-test("live monitor renders three gauge dials without changing signal levels", () => {
+test("live monitor shows a compact one-line price track to regular users", () => {
   const view = {
     signal: {
       id: "ADN-BTC-1H-TEST", symbol: "XBTUSDTM", timeframe: "1h",
@@ -12,16 +12,31 @@ test("live monitor renders three gauge dials without changing signal levels", ()
     },
     closed: false, now: Date.now(), price: 105, mark: 105, r_now: 0.5,
     floating_r: 0.5, mfe_r: 1.1, mae_r: -0.2, tp1_done: false,
-    stop_now: 95, dist: { sl: 0.095, tp1: 0.047, tp2: 0.143 },
+    stop_now: 95, dist: { sl: 0.05, tp1: 0.10, tp2: 0.20 },
+    structure: { timeframe: "4h", bias: "BULLISH", highTag: "HH", lowTag: "HL" },
     provisional: null, bars_held: 2, bars_left: 5, risk_amount: null,
   };
   const html = liveCard(view);
-  assert.equal((html.match(/🎛️/g) || []).length, 3);
+  assert.match(html, /SL −5\.00%/);
+  assert.match(html, /ورود 0%/);
+  assert.match(html, /TP1 \+10\.00%/);
+  assert.match(html, /TP2 \+20\.00%/);
+  assert.match(html, /قیمت \+5\.00%/);
+  assert.doesNotMatch(html, /ساختار بازار|امتیاز ستاپ|بیشترین سود از ورود/);
   assert.match(html, /سود\/زیان شناور/);
-  assert.match(html, /موقعیت قیمت از SL تا TP2/);
-  assert.match(html, /امتیاز ستاپ ثبت‌شده/);
   assert.match(html, /بدون انقضای زمانی پس از ورود/);
-  assert.match(html, /<code>100<\/code>/);
+  assert.match(liveCard(view, { admin: true }), /ساختار بازار/);
+  assert.match(liveCard(view, { admin: true }), /امتیاز ستاپ ثبت‌شده/);
+  assert.match(liveCard(view, { admin: true }), /بیشترین سود از ورود/);
+});
+
+test("live price track mirrors long and short trade direction", () => {
+  const base = { signal: { direction: "SHORT", entry: 100, tp1: 90, tp2: 80 }, stop_now: 105, price: 95 };
+  const track = livePriceTrack(base);
+  assert.match(track, /SL −5\.00%/);
+  assert.match(track, /TP1 \+10\.00%/);
+  assert.match(track, /TP2 \+20\.00%/);
+  assert.match(track, /قیمت \+5\.00%/);
 });
 
 test("closure report explains persisted TP1 then break-even sequence", () => {
