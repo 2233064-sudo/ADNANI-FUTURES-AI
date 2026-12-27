@@ -202,7 +202,7 @@ async function watchlistText(env) {
       if (seen.size >= 20) break;
     }
     lines.push("━━━━━━━━━━━━━━", `نمایش ${seen.size} نماد از آخرین ارزیابی‌های ثبت‌شده؛ یونیورس فعال به‌صورت پویا دریافت می‌شود.`);
-    return lines.join("\\n");
+    return lines.join("\n");
   }
   const s = (await store.snapshot(db)).settings, lines = ["🎯 فهرست پایش | Watchlist", "━━━━━━━━━━━━━━"];
   for (const [sym, tf] of pairs(s)) {
