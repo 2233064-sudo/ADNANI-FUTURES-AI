@@ -20,11 +20,9 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {
     try {
-      const [trendCandles, entryCandles, contract, funding] = await Promise.all([
+      const [trendCandles, entryCandles] = await Promise.all([
         kc.klines(symbol, preset.trendTf, lastClosedBar(preset.trendTf, now) - 179 * tfMs(preset.trendTf), lastClosedBar(preset.trendTf, now), { nowMs: now }),
         kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
-        kc.contract(symbol).catch(() => null),
-        kc.fundingCurrent(symbol).catch(() => null),
       ]);
       const trendEnd = lastClosedBar(preset.trendTf, now), entryEnd = lastClosedBar(preset.entryTf, now);
       const lastDone = await kvGet(db, `mtf:lastbar:${profile}:${symbol}`, null);
@@ -34,21 +32,32 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       const staleLimit = Math.max(1, Number(s.max_signal_delay_min) || 15);
       let d = gaps ? { decision: "WAIT", reason: "شکاف در داده کندل؛ تحلیل متوقف شد." } :
         lateMin > staleLimit ? { decision: "WAIT", reason: `کندل ورود ${Math.round(lateMin)} دقیقه قدیمی است.` } :
-        !contract ? { decision: "WAIT", reason: "اطلاعات قرارداد برای محاسبه ریسک در دسترس نیست." } :
         evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps });
       const stale = !entryCandles.length || entryCandles.at(-1)?.ts !== entryEnd || !trendCandles.length || trendCandles.at(-1)?.ts !== trendEnd;
       if (stale) { d.decision = "WAIT"; d.reason = "کندل بسته‌شده مورد انتظار دریافت نشد؛ داده قدیمی است."; }
       let signal = null, issueReason = d.reason || "بدون تریگر";
+      let completeEvaluation = !stale && !gaps;
       if (d.decision === "LONG" || d.decision === "SHORT") {
+        const [contract, funding] = await Promise.all([
+          kc.contract(symbol).catch(() => null),
+          kc.fundingCurrent(symbol).catch(() => null),
+        ]);
+        if (!contract || !funding || !Number.isFinite(Number(funding.value))) {
+          d.decision = "WAIT";
+          d.reason = "اطلاعات قرارداد یا نرخ فاندینگ برای محاسبه ریسک/هزینه کامل نیست.";
+          issueReason = d.reason;
+          completeEvaluation = false;
+        } else {
         const draft = {
           decision: d.decision, symbol, timeframe: preset.entryTf, bar_time: d.bar_time, setup_score: d.setup_score,
           quality: d.quality, reasons: d.reasons, results: [], net_rr: d.net_rr,
           levels: { entry: d.entry, stop_loss: d.stop_loss, tp1: d.tp1, tp2: d.tp2, risk_per_unit: d.risk_per_unit, sl_atr: d.sl_atr },
         };
-        [signal, issueReason] = await issue(db, draft, s, contract, Number(funding?.value) || 0);
+        [signal, issueReason] = await issue(db, draft, s, contract, Number(funding.value));
         if (signal) { out.issued.push(signal.id); await notify("signal", signal); }
+        }
       } else out.waiting++;
-      if (!stale && !gaps && contract) await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
+      if (completeEvaluation) await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
       await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
           JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps }),
