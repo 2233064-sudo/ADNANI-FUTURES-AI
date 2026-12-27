@@ -321,9 +321,17 @@ export async function enginesText(env) {
 async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
-    case "engines": return enginesText(env);\n    case "mtf": {\n      const mode = await mtfMode(db);\n      const buttons = mode.active\n        ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]\n        : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];\n      return { html: mtfStatusText(mode) + (mode.active ? "" : "
+    case "engines": return enginesText(env);
+    case "mtf": {
+      const mode = await mtfMode(db);
+      const buttons = mode.active
+        ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
+        : [[{ text: "⚡ اسکالپ 4H → 15m", callback_data: "af:mtf:on:scalp" }], [{ text: "📅 روزانه 1D → 1H", callback_data: "af:mtf:on:day" }], [{ text: "🌊 سوئینگ 1W → 1D", callback_data: "af:mtf:on:swing" }]];
+      return { html: mtfStatusText(mode) + (mode.active ? "" : "
 
-با انتخاب سبک، فیلترهای فعلی ابتدا ذخیره و سپس خاموش می‌شوند. تأیید نهایی در همین دکمه انجام می‌شود."), markup: { inline_keyboard: buttons } };\n    }\n    case "mtf_restore": return { html: "⚠️ موتور MTF خاموش و تمام وضعیت قبلی فیلترها و پارامترها بازیابی شود؟", markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
+با انتخاب سبک، فیلترهای فعلی ابتدا ذخیره و سپس خاموش می‌شوند. تأیید نهایی در همین دکمه انجام می‌شود."), markup: { inline_keyboard: buttons } };
+    }
+    case "mtf_restore": return { html: "⚠️ موتور MTF خاموش و تمام وضعیت قبلی فیلترها و پارامترها بازیابی شود؟", markup: { inline_keyboard: [[{ text: "↩️ تأیید بازگردانی", callback_data: "af:mtf:off:confirm" }, { text: "انصراف", callback_data: "af:mtf:cancel" }]] } };
     case "pattern": {
       if (args[0] === "backtest" && args[1] === "start") {
         const requestedTimeframe = args[2] || null;
@@ -722,7 +730,8 @@ export function scanSummary(res) {
   let pend = 0;
   for (const [sym, rs] of by) {
     const cells = rs.map((r) => {
-      if (r.mtf) { const m = r.mtf; return `MTF ${String(m.profile || "").toUpperCase()} | ${m.scanned || 0}/${m.symbols || 0} بررسی | ${m.waiting || 0} انتظار | ${(m.issued || []).length} سیگنال | ${(m.errors || []).length} خطا`; }\n      if (r.pattern) {
+      if (r.mtf) { const m = r.mtf; return `MTF ${String(m.profile || "").toUpperCase()} | ${m.scanned || 0}/${m.symbols || 0} بررسی | ${m.waiting || 0} انتظار | ${(m.issued || []).length} سیگنال | ${(m.errors || []).length} خطا`; }
+      if (r.pattern) {
         const p = r.pattern;
         if (p.pending || p.locked) return "1M 🎯 استراتژی الگو فعال | اسکن زمان‌بندی‌شده در حال اجراست؛ درخواست جدید اجرا نشد";
         return `1M 🎯 ${p.active ? "استراتژی فعال" : "غیرفعال"} | ${p.scanned || 0}/${p.symbols || 0} ارز | کاندیدا ${p.candidates || 0} | ${p.issued ? "ارسال شد " + p.issued : "بدون سیگنال"}`;
