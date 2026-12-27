@@ -27,8 +27,14 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         kc.fundingCurrent(symbol).catch(() => null),
       ]);
       const trendEnd = lastClosedBar(preset.trendTf, now), entryEnd = lastClosedBar(preset.entryTf, now);
+      const lastDone = await kvGet(db, `mtf:lastbar:${profile}:${symbol}`, null);
+      if (lastDone === entryEnd) { out.waiting++; continue; }
       const gaps = findGaps(trendCandles, preset.trendTf).length + findGaps(entryCandles, preset.entryTf).length;
-      const d = gaps ? { decision: "WAIT", reason: "شکاف در داده کندل؛ تحلیل متوقف شد." } :
+      const lateMin = (now - (entryEnd + tfMs(preset.entryTf))) / 60000;
+      const staleLimit = Math.max(1, Number(s.max_signal_delay_min) || 15);
+      let d = gaps ? { decision: "WAIT", reason: "شکاف در داده کندل؛ تحلیل متوقف شد." } :
+        lateMin > staleLimit ? { decision: "WAIT", reason: `کندل ورود ${Math.round(lateMin)} دقیقه قدیمی است.` } :
+        !contract ? { decision: "WAIT", reason: "اطلاعات قرارداد برای محاسبه ریسک در دسترس نیست." } :
         evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps });
       const stale = !entryCandles.length || entryCandles.at(-1)?.ts !== entryEnd || !trendCandles.length || trendCandles.at(-1)?.ts !== trendEnd;
       if (stale) { d.decision = "WAIT"; d.reason = "کندل بسته‌شده مورد انتظار دریافت نشد؛ داده قدیمی است."; }
@@ -42,7 +48,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         [signal, issueReason] = await issue(db, draft, s, contract, Number(funding?.value) || 0);
         if (signal) { out.issued.push(signal.id); await notify("signal", signal); }
       } else out.waiting++;
-      await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
+      await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);\n      await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
           JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps }),
           0).run();
