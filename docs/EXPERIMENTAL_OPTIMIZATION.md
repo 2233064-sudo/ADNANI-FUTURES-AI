@@ -5,9 +5,10 @@
 ## Implemented diagnostics
 
 - `adnani/analysis/regime.py` and `cloudflare/src/regime.js` provide matching, isolated helpers for ADX, normalized Bollinger Band Width, RSI slope, and a three-zone ADX classifier.
+- ADX uses Wilder smoothing, excludes the first DM/TR observation, and for period 14 first provides DI at index 14 and ADX at index 27. Warm-up values are `None` / `null`.
 - ADX is trend-strength only. +DI/-DI provide directional context; ADX itself does not identify LONG or SHORT.
-- The classifier returns `range` below 20, `transition` from 20 through 25 inclusive, `trend` above 25, and `unknown` when data is missing.
-- Bollinger width is normalized as (upper - lower) / middle and is a volatility diagnostic, not a directional signal.
+- The classifier returns `range` below 20, `transition` from 20 through 25 inclusive, `trend` above 25, and `unknown` when data is missing or non-numeric.
+- Bollinger width is normalized as (upper - lower) / middle using population standard deviation and is a volatility diagnostic, not a directional signal.
 - RSI slope is the change in RSI points over the requested number of closed candles.
 - The helpers are not registered as filters and are not called by the live engine. Existing defaults remain unchanged.
 
