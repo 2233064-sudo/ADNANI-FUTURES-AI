@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 
-from adnani.backtest.engine import precompute
+from adnani.backtest.engine import PrecomputedBar, precompute
 from adnani.exchange.kucoin import Candle
+from adnani.filters.base import FilterResult
 from adnani.research import regime_experiments as re
 from adnani.research import validation as v
 from .conftest import default_snapshot
@@ -67,3 +68,28 @@ def test_next_open_simulator_uses_actual_open_and_skips_already_missed_setup(mon
         candles[2],
     ]
     assert re.simulate_run_next_open(missed, [bar], settings, [], "1h", 3) == []
+
+
+def test_rvol_threshold_sweep_revotes_only_volume_filter_and_preserves_original():
+    ctx = SimpleNamespace(last=SimpleNamespace(open=100.0, close=101.0))
+    volume = FilterResult("volume", "Relative Volume", vote=1, strength=0.3,
+                          reason="RVOL 1.60 on bull candle", metrics={"rvol": 1.6})
+    other = FilterResult("rsi", "RSI", vote=1, strength=0.8, reason="RSI confirms")
+    bar = PrecomputedBar(10, ctx, [volume, other])
+
+    strict = re._rvol_threshold_bars([bar], 1.75)[0]
+    loose = re._rvol_threshold_bars([bar], 1.5)[0]
+    assert strict.results[0].vote == 0
+    assert strict.results[0].strength == 0.0
+    assert loose.results[0].vote == 1
+    assert loose.results[0].strength == 0.4
+    assert strict.results[1] is other
+    assert bar.results[0].vote == 1  # source bar is not mutated
+
+
+def test_rvol_threshold_sweep_rejects_non_positive_threshold():
+    ctx = SimpleNamespace(last=SimpleNamespace(open=100.0, close=101.0))
+    bar = PrecomputedBar(10, ctx, [])
+    import pytest
+    with pytest.raises(ValueError):
+        re._rvol_threshold_bars([bar], 0)
