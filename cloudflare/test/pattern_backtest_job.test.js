@@ -32,6 +32,18 @@ test("backtest data download is deferred without consuming attempts when request
 });
 
 
+
+test("research backtests can retain downloaded candles for paired A/B runs", { skip: !sqliteAvailable }, async () => {
+  const db = makeD1();
+  try {
+    await startPatternBacktest(db, ["XBTUSDTM"], "research-test", { keepDataset: true });
+    const job = await patternBacktestStatus(db);
+    assert.equal(job.keepDataset, true);
+  } finally {
+    db.raw.close();
+  }
+});
+
 test("pattern backtest persists candle pages and resumes from the saved cursor", { skip: !sqliteAvailable }, async () => {
   const db = makeD1();
   const { kvGet } = await import("../src/store.js");

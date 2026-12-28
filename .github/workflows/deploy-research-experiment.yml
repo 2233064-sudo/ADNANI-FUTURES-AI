@@ -1,0 +1,37 @@
+name: deploy-research-experiment
+on:
+  push:
+    branches: [research/robust-pattern-target-validation]
+    paths: ["cloudflare/**", ".github/workflows/deploy-research-experiment.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: research-experiment-deploy
+  cancel-in-progress: true
+jobs:
+  deploy-research:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cloudflare
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+        working-directory: .
+      - run: python -m pytest -q
+        working-directory: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node build.mjs
+      - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
+      - run: node --test test/*.test.js
+      - name: Deploy only to isolated research Worker (no active Telegram Worker)
+        run: npx --yes wrangler@4 deploy --config wrangler.research-staging.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
