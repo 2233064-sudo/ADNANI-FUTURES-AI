@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 
 from ..analysis.regime import adx, classify_regime
-from ..backtest.engine import BARS_PER_YEAR, simulate_run
+from ..backtest.engine import BARS_PER_YEAR, PrecomputedBar, simulate_run
 from ..backtest.metrics import metrics
 from ..backtest.sim import simulate
 from ..engine.signal_engine import decide
@@ -88,6 +89,100 @@ def simulate_run_next_open(candles, bars, settings, funding, tf,
         day_r[exit_day] = day_r.get(exit_day, 0.0) + result.result_r
         busy_until = exit_i + settings["cooldown_bars"]
     return trades
+
+
+def _rvol_threshold_bars(bars, threshold: float):
+    """Clone precomputed results and re-score only the existing volume filter."""
+    if threshold <= 0:
+        raise ValueError("RVOL threshold must be > 0")
+    out = []
+    for bar in bars:
+        results = []
+        candle = bar.ctx.last
+        for result in bar.results:
+            if result.filter_id != "volume" or result.status != "OK":
+                results.append(result)
+                continue
+            rvol = result.metrics.get("rvol")
+            if rvol is None:
+                results.append(result)
+                continue
+            vote = (1 if candle.close > candle.open else -1) if rvol >= threshold and candle.close != candle.open else 0
+            strength = min(1.0, (rvol - 1.0) / max(0.01, threshold)) if vote else 0.0
+            reason = (f"RVOL {rvol:.2f} on {'bull' if vote > 0 else 'bear'} candle"
+                      if vote else f"RVOL {rvol:.2f}")
+            results.append(replace(result, vote=vote, strength=strength, reason=reason, contribution=0.0))
+        out.append(PrecomputedBar(bar.i, bar.ctx, results))
+    return out
+
+
+def compare_rvol_sweep(candles, bars, folds, settings, funding, tf,
+                       thresholds=(1.0, 1.3, 1.5, 1.75, 2.0)) -> dict:
+    """Sweep the existing volume filter threshold without recomputing indicators."""
+    thresholds = tuple(float(value) for value in thresholds)
+    if not thresholds or any(value <= 0 for value in thresholds):
+        raise ValueError("thresholds must be non-empty positive values")
+    oos_span = sum(max(0, fold["oos"][1] - fold["oos"][0]) for fold in folds)
+    variants = []
+    baseline_metrics = None
+    baseline_folds = []
+    pending = []
+    for threshold in thresholds:
+        all_trades = []
+        fold_rows = []
+        for fold in folds:
+            lo, hi = fold["oos"]
+            segment = bars[lo:hi]
+            if not segment:
+                continue
+            end_index = bars[hi].i if hi < len(bars) else len(candles)
+            variant_bars = _rvol_threshold_bars(segment, threshold)
+            trades = simulate_run_next_open(candles, variant_bars, settings, funding, tf, end_index)
+            all_trades.extend(trades)
+            fold_rows.append({
+                "fold": fold["fold"],
+                "oos_bars": len(segment),
+                "metrics": short(metrics(trades, settings["account_equity"], settings["risk_pct"])),
+            })
+        aggregate = metrics(all_trades, settings["account_equity"], settings["risk_pct"],
+                            BARS_PER_YEAR(tf), oos_span)
+        if threshold == 1.3:
+            baseline_metrics = aggregate
+            baseline_folds = fold_rows
+        pending.append((threshold, aggregate, fold_rows))
+
+    for threshold, aggregate, fold_rows in pending:
+        beat = sum(
+            1 for row in fold_rows
+            if row["metrics"]["expectancy_r"] is not None
+            and next((base["metrics"]["expectancy_r"] for base in baseline_folds
+                      if base["fold"] == row["fold"]), None) is not None
+            and row["metrics"]["expectancy_r"] > next(base["metrics"]["expectancy_r"]
+                                                       for base in baseline_folds if base["fold"] == row["fold"])
+        ) if baseline_folds else 0
+        enough = aggregate["total_trades"] >= 30
+        positive = aggregate["profit_factor"] is not None and aggregate["profit_factor"] > 1 and (aggregate["expectancy_r"] or 0) > 0
+        stable = bool(fold_rows) and beat >= max(1, int(len(fold_rows) * 0.75 + 0.999))
+        status = "PRELIMINARY_CANDIDATE" if enough and positive and stable else (
+            "INSUFFICIENT_SAMPLE" if not enough else "NOT_SUPPORTED"
+        )
+        variants.append({
+            "threshold": threshold,
+            "metrics": aggregate,
+            "folds": fold_rows,
+            "folds_where_beats_1_3": beat,
+            "status": status,
+        })
+    return {
+        "applied": False,
+        "fill_model": "next_bar_open",
+        "baseline_threshold": 1.3,
+        "baseline": baseline_metrics,
+        "variants": variants,
+        "note": ("Only the existing volume filter's RVOL vote threshold changes. "
+                 "The period, min_rvol blocker, weights, other filters and signal settings remain unchanged. "
+                 "This is research-only and does not change production defaults."),
+    }
 
 
 def compare_adx_trend_gate(candles, bars, folds, settings, funding, tf,
