@@ -1,21 +1,102 @@
-"""Research-only ADX regime-gate comparison; never changes live settings."""
+"""Research-only ADX regime-gate comparisons under close and next-open fills."""
 from __future__ import annotations
+
+import datetime as dt
 
 from ..analysis.regime import adx, classify_regime
 from ..backtest.engine import BARS_PER_YEAR, simulate_run
 from ..backtest.metrics import metrics
+from ..backtest.sim import simulate
+from ..engine.signal_engine import decide
+from ..exchange.kucoin import tf_ms
 from .validation import run_segment, short
+
+
+def _day(ms: int) -> str:
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def simulate_run_next_open(candles, bars, settings, funding, tf,
+                           end_index_exclusive: int | None = None) -> list[dict]:
+    """Research fill model: decide at close i, enter at open i+1, simulate that bar onward.
+
+    Absolute structural SL/TP levels come from the signal candle. If the next
+    open has already crossed the stop or TP1, the setup is treated as missed.
+    No production/live code calls this helper.
+    """
+    trades: list[dict] = []
+    end = len(candles) if end_index_exclusive is None else min(end_index_exclusive, len(candles))
+    busy_until = -1
+    day_r: dict[str, float] = {}
+    step = tf_ms(tf)
+    for bar in bars:
+        if bar.i <= busy_until or bar.i + 1 >= end:
+            continue
+        next_bar = candles[bar.i + 1]
+        day = _day(next_bar.ts)
+        if day_r.get(day, 0.0) <= -abs(settings["max_daily_loss_r"]):
+            continue
+        decision = decide(bar.ctx, bar.results, settings)
+        if not decision.is_signal:
+            continue
+        levels = decision.levels
+        entry = float(next_bar.open)
+        stop, tp1, tp2 = levels.stop_loss, levels.tp1, levels.tp2
+        if entry <= 0 or stop is None or tp1 is None:
+            continue
+        if decision.decision == "LONG":
+            if entry <= stop or entry >= tp1:
+                continue
+        elif decision.decision == "SHORT":
+            if entry >= stop or entry <= tp1:
+                continue
+        else:
+            continue
+
+        future = candles[bar.i + 1:end]  # includes the entry candle after its open
+        result = simulate(decision.decision, entry, stop, tp1, tp2, next_bar.ts, future,
+                          settings["signal_expiry_bars"], settings["taker_fee"],
+                          settings["slippage_bps"], funding)
+        if result.result_r is None:
+            break
+        exit_i = bar.i + result.bars_held
+        atr = bar.ctx.atr(14)
+        deviation = abs(entry - levels.entry) / atr if atr and atr > 0 else None
+        trades.append({
+            "entry_ts": next_bar.ts,
+            "signal_ts": candles[bar.i].ts + step,
+            "exit_ts": result.exit_ts,
+            "direction": decision.decision,
+            "entry": entry,
+            "planned_entry": levels.entry,
+            "entry_deviation_atr": round(deviation, 4) if deviation is not None else None,
+            "stop_loss": stop,
+            "tp1": tp1,
+            "tp2": tp2,
+            "status": result.status,
+            "result_r": result.result_r,
+            "funding_paid": result.funding,
+            "funding_price_basis": result.funding_price_basis,
+            "bars": result.bars_held,
+            "score": decision.setup_score,
+            "quality": decision.quality,
+            "bar_index": bar.i,
+            "agree": decision.agree,
+            "fill_model": "next_bar_open",
+        })
+        exit_day = _day(result.exit_ts)
+        day_r[exit_day] = day_r.get(exit_day, 0.0) + result.result_r
+        busy_until = exit_i + settings["cooldown_bars"]
+    return trades
 
 
 def compare_adx_trend_gate(candles, bars, folds, settings, funding, tf,
                            period: int = 14, range_below: float = 20.0,
-                           trend_above: float = 25.0) -> dict:
-    """Compare baseline OOS trades with a diagnostic ADX>trend_above entry gate.
-
-    Only bars in each fold's OOS slice are considered. Each ADX value is
-    calculated from that bar's own closed-candle context. The gate is not
-    connected to the production engine. No mean-reversion strategy is assumed.
-    """
+                           trend_above: float = 25.0,
+                           fill_model: str = "signal_close") -> dict:
+    """Compare baseline OOS trades with ADX>trend_above under one fill model."""
+    if fill_model not in {"signal_close", "next_bar_open"}:
+        raise ValueError("fill_model must be signal_close or next_bar_open")
     baseline_all, gated_all = [], []
     regime_counts = {"range": 0, "transition": 0, "trend": 0, "unknown": 0}
     baseline_by_regime = {key: [] for key in regime_counts}
@@ -37,9 +118,13 @@ def compare_adx_trend_gate(candles, bars, folds, settings, funding, tf,
             regime_counts[tag] += 1
 
         end_index = bars[hi].i if hi < len(bars) else len(candles)
-        baseline = run_segment(candles, bars, (lo, hi), settings, funding, tf)
         trend_bars = [bar for bar in segment if tags[bar.i] == "trend"]
-        gated = simulate_run(candles, trend_bars, settings, funding, tf, end_index)
+        if fill_model == "signal_close":
+            baseline = run_segment(candles, bars, (lo, hi), settings, funding, tf)
+            gated = simulate_run(candles, trend_bars, settings, funding, tf, end_index)
+        else:
+            baseline = simulate_run_next_open(candles, segment, settings, funding, tf, end_index)
+            gated = simulate_run_next_open(candles, trend_bars, settings, funding, tf, end_index)
 
         for trade in baseline:
             tag = tags.get(trade["bar_index"], "unknown")
@@ -80,12 +165,16 @@ def compare_adx_trend_gate(candles, bars, folds, settings, funding, tf,
     verdict = "PRELIMINARY_CANDIDATE" if enough and positive and stable else (
         "INSUFFICIENT_SAMPLE" if not enough else "NOT_SUPPORTED"
     )
+    execution = ("Signal-close entry price plus configured fee/slippage; not a next-bar-open fill."
+                 if fill_model == "signal_close" else
+                 "Next candle open after signal close, entry candle included in path; configured fee/slippage and funding applied. "
+                 "Absolute SL/TP levels remain those from signal candle; opens beyond SL/TP1 are skipped.")
     return {
         "status": verdict,
         "applied": False,
         "production_eligible": False,
-        "execution_model": ("Existing backtest proxy: signal-close entry price plus configured fee/slippage; "
-                            "not a next-bar-open executable fill. Compare variants only; do not treat as live-fill PnL."),
+        "fill_model": fill_model,
+        "execution_model": execution,
         "gate": {"indicator": "ADX", "period": period, "rule": f"ADX > {trend_above}",
                  "range_below": range_below, "transition_band": [range_below, trend_above]},
         "baseline": baseline_metrics,
