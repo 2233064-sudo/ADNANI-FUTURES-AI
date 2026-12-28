@@ -28,7 +28,7 @@ def main() -> None:
                     "symbol": symbol,
                     "candles": rep["candles"],
                     "bars_evaluated": rep["bars_evaluated"],
-                    "funding_points": rep["method"]["costs"].get("funding"),
+                    "funding_points": rep["funding_points"],
                     "baseline_oos": rep["oos"],
                     "adx_trend_gate_oos": gate["adx_trend_gate"],
                     "gate_status": gate["status"],
