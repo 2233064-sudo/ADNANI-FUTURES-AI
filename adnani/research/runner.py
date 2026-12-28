@@ -37,7 +37,7 @@ def research(db_path: Path, client, symbol: str, tf: str, days: int = 365, folds
     is_all = v.run_segment(candles, bars, fl[-1]["is"], s, funding, tf)
     enabled = [k for k, x in snap["filters"].items() if x["enabled"]]
     rep = {
-        "symbol": symbol, "timeframe": tf, "days": days, "candles": len(candles), "bars_evaluated": len(bars),
+        "symbol": symbol, "timeframe": tf, "days": days, "candles": len(candles), "bars_evaluated": len(bars), "funding_points": len(funding),
         "data_source": "KuCoin Futures public REST (real klines + funding); OI/CVD history unavailable in backtest -> NO_DATA, never counted as confirmation",
         "method": {"folds": folds, "is_ratio": is_ratio, "purge_bars": horizon, "embargo_bars": emb, "costs": {"taker_fee": s["taker_fee"], "slippage_bps": s["slippage_bps"], "funding": "historical, charged per settlement"}},
         "oos": v.short(ev["oos"]), "oos_full": ev["oos"], "is_last_fold": ev["is_last"], "folds": ev["folds"],
