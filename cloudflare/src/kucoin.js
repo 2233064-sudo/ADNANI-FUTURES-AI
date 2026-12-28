@@ -16,6 +16,7 @@ export function parseKline(row) {
 
 /** Validate every public funding-history row; malformed rows must never silently become zero/NaN fees. */
 export function normalizeFundingHistory(rows, startMs, endMs) {
+  if (rows === null) return []; // KuCoin uses data:null when the requested interval contains no funding events.
   if (!Array.isArray(rows)) throw new ExchangeError("invalid funding history response");
   const out = new Map();
   for (const row of rows) {
@@ -82,6 +83,7 @@ export class KuCoin {
         if (r.status !== 200) throw new ExchangeError(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
         const body = await r.json();
         if (String(body.code) !== "200000") { const e = new ExchangeError(`KuCoin error ${body.code}: ${body.msg}`); e.fatal = true; throw e; }
+        if (!Object.hasOwn(body, "data")) throw new ExchangeError("KuCoin response missing data");
         this.lastError = null;
         return body.data;
       } catch (e) {
