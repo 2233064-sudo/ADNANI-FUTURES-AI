@@ -37,6 +37,11 @@ jobs:
       - name: Run offline ADX regime-gate experiment on recorded KuCoin candles
         run: python -m tests.run_regime_experiment
         working-directory: .
+      - name: Run 365-day public KuCoin OOS research for BTC, ETH and SOL
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 51
+        run: python -m tests.run_public_research
+        working-directory: .
+        continue-on-error: true
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
