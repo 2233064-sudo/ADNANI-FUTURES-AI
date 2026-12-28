@@ -38,7 +38,7 @@ export function userKeyboard(features) {
 export const BUTTONS = {
   "📡 وضعیت رصد": ["status"], "🔎 اسکن اکنون": ["scan"], "🎯 فهرست پایش": ["watchlist"], "🕘 تاریخچه": ["history"],
   "📊 بررسی سیگنال‌ها": ["signals"], "📊 سیگنال‌ها": ["signals"], "📌 سیگنال‌های فعال": ["active"],
-  "🧹 پاک‌سازی سیگنال‌ها": ["signals"], "📈 عملکرد": ["performance"],
+  "🧹 پاک‌سازی سیگنال‌ها": ["cleanup"], "📈 عملکرد": ["performance"],
   "🎛 فیلترها": ["filters"], "⚙️ تنظیمات": ["settings"], "🧠 موتورها و AI": ["engines"], "🧠 موتورها": ["engines"],
   "🎯 استراتژی الگو": ["pattern"], "🧭 موتور چندتایم‌فریمی": ["mtf"], "↩️ بازگشت به حالت قبل": ["pattern_restore"], "🖥 داشبورد": ["dashboard"], "🧪 بک‌تست": ["backtest"],
   "🧪 شروع بک‌تست ۵m": ["pattern", ["backtest", "start", "5m"]], "📊 وضعیت بک‌تست الگو": ["pattern", ["backtest", "status"]],
