@@ -36,7 +36,8 @@ test("funding history rejects missing rate/timepoint rather than introducing NaN
 });
 
 test("funding history rejects invalid, out-of-range and conflicting rows", () => {
-  assert.throws(() => normalizeFundingHistory(null, 0, 8 * H), /invalid funding history response/);
+  assert.deepEqual(normalizeFundingHistory(null, 0, 8 * H), []);
+  assert.throws(() => normalizeFundingHistory({ list: [] }, 0, 8 * H), /invalid funding history response/);
   assert.throws(() => normalizeFundingHistory([{ timepoint: 9 * H, fundingRate: 0.1 }], 0, 8 * H), /invalid funding history timestamp or rate/);
   assert.throws(() => normalizeFundingHistory([{ timepoint: 1, fundingRate: "not-a-rate" }], 0, 8 * H), /invalid funding history timestamp or rate/);
   assert.throws(() => normalizeFundingHistory([
