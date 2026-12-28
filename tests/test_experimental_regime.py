@@ -12,11 +12,11 @@ def _trend(n=60):
     return highs, lows, closes
 
 
-def test_adx_uses_wilder_smoothing_and_separates_direction_from_strength():
+def test_adx_uses_standard_wilder_warmup_and_separates_direction_from_strength():
     highs, lows, closes = _trend()
     plus_di, minus_di, values = adx(highs, lows, closes, 14)
-    assert all(v is None for v in values[:26])
-    assert values[26] == pytest.approx(100.0)
+    assert all(v is None for v in values[:27])
+    assert values[27] == pytest.approx(100.0)
     assert values[-1] == pytest.approx(100.0)
     assert plus_di[-1] > minus_di[-1]
 
@@ -34,6 +34,8 @@ def test_adx_rejects_mismatched_inputs_and_bad_period():
         adx([1, 2], [0], [0, 1], 2)
     with pytest.raises(ValueError):
         adx([1], [0], [0], 0)
+    with pytest.raises(ValueError):
+        adx([1], [0], [0], 1.5)
 
 
 def test_bollinger_width_is_aligned_normalized_and_zero_for_constant_prices():
@@ -43,6 +45,8 @@ def test_bollinger_width_is_aligned_normalized_and_zero_for_constant_prices():
     rising = bollinger_width([100.0 + i for i in range(25)], 20)
     assert rising[-1] > 0
     assert len(rising) == 25
+    with pytest.raises(ValueError):
+        bollinger_width([100.0] * 25, 1.5)
 
 
 def test_rsi_slope_is_difference_of_closed_rsi_values():
@@ -51,6 +55,8 @@ def test_rsi_slope_is_difference_of_closed_rsi_values():
     assert all(v is None for v in slope[:6])
     assert slope[-1] is not None
     assert math.isfinite(slope[-1])
+    with pytest.raises(ValueError):
+        rsi_slope(closes, 5, 1.5)
 
 
 @pytest.mark.parametrize(("value", "expected"), [
