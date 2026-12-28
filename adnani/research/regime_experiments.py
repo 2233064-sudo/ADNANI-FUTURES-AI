@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import replace
 
-from ..analysis.regime import adx, classify_regime
+from ..analysis.regime import adx, classify_regime, rsi_slope
 from ..backtest.engine import BARS_PER_YEAR, PrecomputedBar, simulate_run
 from ..backtest.metrics import metrics
 from ..backtest.sim import simulate
@@ -18,7 +18,8 @@ def _day(ms: int) -> str:
 
 
 def simulate_run_next_open(candles, bars, settings, funding, tf,
-                           end_index_exclusive: int | None = None) -> list[dict]:
+                           end_index_exclusive: int | None = None,
+                           rsi_slope_threshold: float | None = None) -> list[dict]:
     """Research fill model: decide at close i, enter at open i+1, simulate that bar onward.
 
     Absolute structural SL/TP levels come from the signal candle. If the next
@@ -40,6 +41,16 @@ def simulate_run_next_open(candles, bars, settings, funding, tf,
         decision = decide(bar.ctx, bar.results, settings)
         if not decision.is_signal:
             continue
+        slope = None
+        if rsi_slope_threshold is not None:
+            slopes = rsi_slope(bar.ctx.closes, 14, 1)
+            slope = slopes[-1] if slopes else None
+            if slope is None:
+                continue
+            if decision.decision == "LONG" and slope < rsi_slope_threshold:
+                continue
+            if decision.decision == "SHORT" and slope > -rsi_slope_threshold:
+                continue
         levels = decision.levels
         entry = float(next_bar.open)
         stop, tp1, tp2 = levels.stop_loss, levels.tp1, levels.tp2
@@ -71,6 +82,7 @@ def simulate_run_next_open(candles, bars, settings, funding, tf,
             "entry": entry,
             "planned_entry": levels.entry,
             "entry_deviation_atr": round(deviation, 4) if deviation is not None else None,
+            "rsi_slope": round(slope, 4) if slope is not None else None,
             "stop_loss": stop,
             "tp1": tp1,
             "tp2": tp2,
@@ -182,6 +194,73 @@ def compare_rvol_sweep(candles, bars, folds, settings, funding, tf,
         "note": ("Only the existing volume filter's RVOL vote threshold changes. "
                  "The period, min_rvol blocker, weights, other filters and signal settings remain unchanged. "
                  "This is research-only and does not change production defaults."),
+    }
+
+
+
+def compare_rsi_slope_sweep(candles, bars, folds, settings, funding, tf,
+                            thresholds=(None, 0.0, 0.5, 1.0, 2.0)) -> dict:
+    """Compare next-open OOS results with optional directional RSI-slope gates."""
+    if not thresholds or any(value is not None and value < 0 for value in thresholds):
+        raise ValueError("RSI slope thresholds must be non-empty and non-negative")
+    oos_span = sum(max(0, fold["oos"][1] - fold["oos"][0]) for fold in folds)
+    variants = []
+    baseline_metrics = None
+    baseline_folds = []
+    pending = []
+    for threshold in thresholds:
+        all_trades = []
+        fold_rows = []
+        for fold in folds:
+            lo, hi = fold["oos"]
+            segment = bars[lo:hi]
+            if not segment:
+                continue
+            end_index = bars[hi].i if hi < len(bars) else len(candles)
+            trades = simulate_run_next_open(candles, segment, settings, funding, tf,
+                                            end_index, rsi_slope_threshold=threshold)
+            all_trades.extend(trades)
+            fold_rows.append({
+                "fold": fold["fold"],
+                "oos_bars": len(segment),
+                "metrics": short(metrics(trades, settings["account_equity"], settings["risk_pct"])),
+            })
+        aggregate = metrics(all_trades, settings["account_equity"], settings["risk_pct"],
+                            BARS_PER_YEAR(tf), oos_span)
+        if threshold is None:
+            baseline_metrics = aggregate
+            baseline_folds = fold_rows
+        pending.append((threshold, aggregate, fold_rows))
+
+    for threshold, aggregate, fold_rows in pending:
+        beat = sum(
+            1 for row in fold_rows
+            if row["metrics"]["expectancy_r"] is not None
+            and next((base["metrics"]["expectancy_r"] for base in baseline_folds
+                      if base["fold"] == row["fold"]), None) is not None
+            and row["metrics"]["expectancy_r"] > next(base["metrics"]["expectancy_r"]
+                                                       for base in baseline_folds if base["fold"] == row["fold"])
+        ) if baseline_folds else 0
+        enough = aggregate["total_trades"] >= 30
+        positive = aggregate["profit_factor"] is not None and aggregate["profit_factor"] > 1 and (aggregate["expectancy_r"] or 0) > 0
+        stable = bool(fold_rows) and beat >= max(1, int(len(fold_rows) * 0.75 + 0.999))
+        status = "PRELIMINARY_CANDIDATE" if enough and positive and stable else (
+            "INSUFFICIENT_SAMPLE" if not enough else "NOT_SUPPORTED"
+        )
+        variants.append({
+            "threshold": threshold,
+            "metrics": aggregate,
+            "folds": fold_rows,
+            "folds_where_beats_no_gate": beat,
+            "status": status,
+        })
+    return {
+        "applied": False,
+        "fill_model": "next_bar_open",
+        "baseline": baseline_metrics,
+        "variants": variants,
+        "rule": "LONG requires RSI slope >= threshold; SHORT requires RSI slope <= -threshold; None means no gate.",
+        "note": "RSI slope is a directional confirmation only; thresholds are research hypotheses and defaults remain unchanged.",
     }
 
 
