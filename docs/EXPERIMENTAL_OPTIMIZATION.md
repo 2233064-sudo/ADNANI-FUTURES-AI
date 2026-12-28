@@ -1,6 +1,6 @@
 # Experimental optimization protocol
 
-**Scope:** research-only diagnostics on `feature/opt-v1`. This document and its helper modules do not change production signal decisions, Telegram behavior, database schemas, or Cloudflare deployment configuration.
+**Scope:** research-only diagnostics on `feature/audit-v1`. This document and its helper modules do not change production signal decisions, Telegram behavior, database schemas, or Cloudflare deployment configuration.
 
 ## Implemented diagnostics
 
@@ -11,6 +11,23 @@
 - Bollinger width is normalized as (upper - lower) / middle using population standard deviation and is a volatility diagnostic, not a directional signal.
 - RSI slope is the change in RSI points over the requested number of closed candles.
 - The helpers are not registered as filters and are not called by the live engine. Existing defaults remain unchanged.
+
+## Initial public-data ADX experiment (2026-12-28)
+
+A reproducible research-only run used KuCoin public Futures REST data for 365 days, 1H, XBTUSDTM, ETHUSDTM and SOLUSDTM. Each symbol had 8,759 closed candles, 8,458 evaluated bars, four purged OOS folds and 1,098 historical funding points. The run used repository defaults: 0.06% taker fee per fill and 3 bps slippage per fill.
+
+| Symbol | Variant | Trades | PF | Expectancy (R) | Net R | Max DD (R) |
+|---|---|---:|---:|---:|---:|---:|
+| XBTUSDTM | Baseline | 83 | 0.681 | -0.1664 | -13.811 | 15.627 |
+| XBTUSDTM | ADX > 25 | 57 | 0.561 | -0.2456 | -14.001 | 14.954 |
+| ETHUSDTM | Baseline | 88 | 0.660 | -0.1982 | -17.441 | 21.910 |
+| ETHUSDTM | ADX > 25 | 56 | 0.840 | -0.0863 | -4.834 | 8.671 |
+| SOLUSDTM | Baseline | 87 | 0.949 | -0.0266 | -2.312 | 10.669 |
+| SOLUSDTM | ADX > 25 | 57 | 0.840 | -0.0868 | -4.949 | 12.920 |
+
+**Result: ADX trend gate NOT SUPPORTED.** It reduced trade counts, but every symbol still had PF below 1 and negative OOS expectancy. It worsened XBT and SOL. ETH improved relative to baseline and beat baseline expectancy in 3/4 folds, but still had PF 0.84 and expectancy -0.0863R. The gate beat baseline in 0/4 XBT folds, 3/4 ETH folds and 2/4 SOL folds. No production edge was demonstrated.
+
+**Execution limitation:** these comparisons use the existing backtest proxy, which enters at the signal-close price with configured fee/slippage. It does not yet model a next-bar-open executable fill. Treat these figures as relative research comparisons, not live-fill PnL. The offline checked-in fixture was also insufficient: it produced zero trades in both variants, so it was not used for performance conclusions.
 
 ## Required experiment matrix
 
