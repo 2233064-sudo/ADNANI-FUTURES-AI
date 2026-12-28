@@ -5,6 +5,10 @@ from adnani.exchange.kucoin import ExchangeError, normalize_funding_history
 H = 3_600_000
 
 
+def test_funding_history_treats_null_data_as_no_events():
+    assert normalize_funding_history(None, 0, 8 * H) == []
+
+
 def test_funding_history_normalizes_sorting_and_identical_duplicates():
     rows = [
         {"timepoint": 8 * H, "fundingRate": "0.0001"},
@@ -15,7 +19,6 @@ def test_funding_history_normalizes_sorting_and_identical_duplicates():
 
 
 @pytest.mark.parametrize("rows", [
-    None,
     {},
     [None],
     [{"timepoint": 1}],
