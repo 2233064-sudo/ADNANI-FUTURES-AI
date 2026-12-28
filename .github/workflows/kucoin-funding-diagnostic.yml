@@ -1,0 +1,24 @@
+name: KuCoin funding response diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostics/funding-response-shape
+    paths:
+      - "scripts/diagnose-kucoin-funding-shape.mjs"
+      - ".github/workflows/kucoin-funding-diagnostic.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-public-response:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Inspect public Classic Futures funding-history payload
+        run: node scripts/diagnose-kucoin-funding-shape.mjs
