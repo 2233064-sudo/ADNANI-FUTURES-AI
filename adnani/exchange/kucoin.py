@@ -49,6 +49,8 @@ class ExchangeError(RuntimeError):
 
 def normalize_funding_history(rows: Any, start_ms: int, end_ms: int) -> list[tuple[int, float]]:
     """Validate KuCoin funding rows; reject malformed data instead of recording NaN or zero costs."""
+    if rows is None:
+        return []  # KuCoin uses data:null when the requested interval contains no funding events.
     if not isinstance(rows, list):
         raise ExchangeError("invalid funding history response")
     out: dict[int, float] = {}
@@ -122,7 +124,9 @@ class KuCoinFuturesClient:
                 body = r.json()
                 if str(body.get("code")) != "200000":
                     raise ExchangeError(f"KuCoin error {body.get('code')}: {body.get('msg')}")
-                data = body.get("data")
+                if "data" not in body:
+                    raise ExchangeError("KuCoin response missing data")
+                data = body["data"]
                 self.last_ok, self.last_error = time.time(), None
                 if cache_ttl:
                     with self._cache_lock:
