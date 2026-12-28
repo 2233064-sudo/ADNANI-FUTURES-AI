@@ -31,6 +31,10 @@ def _positive_int(value: int, name: str, minimum: int = 1) -> None:
         raise ValueError(f"{name} must be an integer >= {minimum}")
 
 
+def _finite_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def adx(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float],
         period: int = 14) -> tuple[list[float | None], list[float | None], list[float | None]]:
     """Return (+DI, -DI, ADX), aligned to candles, using Wilder smoothing.
@@ -86,7 +90,7 @@ def bollinger_width(closes: Sequence[float], period: int = 20,
                     deviations: float = 2.0) -> list[float | None]:
     """Return normalized Bollinger width (upper-lower)/middle, as a ratio."""
     _positive_int(period, "period", minimum=2)
-    if not math.isfinite(deviations) or deviations <= 0:
+    if not _finite_number(deviations) or deviations <= 0:
         raise ValueError("deviations must be finite and > 0")
     out: list[float | None] = [None] * len(closes)
     for i in range(period - 1, len(closes)):
@@ -117,9 +121,9 @@ def rsi_slope(closes: Sequence[float], period: int = 14,
 def classify_regime(adx_value: float | None, range_below: float = 20.0,
                     trend_above: float = 25.0) -> str:
     """Classify strength only; the 20-25 band is intentionally transitional."""
-    if not (math.isfinite(range_below) and math.isfinite(trend_above)) or range_below >= trend_above:
+    if not _finite_number(range_below) or not _finite_number(trend_above) or range_below >= trend_above:
         raise ValueError("range_below must be finite and less than trend_above")
-    if adx_value is None or not math.isfinite(adx_value):
+    if not _finite_number(adx_value):
         return "unknown"
     if adx_value < range_below:
         return "range"
