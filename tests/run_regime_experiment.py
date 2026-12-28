@@ -18,7 +18,9 @@ def main() -> None:
     bars = precompute("XBTUSDTM", "1h", candles["1h"], {"4h": candles["4h"]}, [],
                       snapshot["filters"])
     horizon = int(settings["signal_expiry_bars"]) + int(settings["cooldown_bars"])
-    folds = purged_folds(bars, 4, 0.5, horizon, horizon)
+    # The checked-in fixture has 298 evaluable bars, so 4 OOS folds would
+    # violate the repository's 50-bars-per-fold minimum. Use 2 and disclose it.
+    folds = purged_folds(bars, 2, 0.5, horizon, horizon)
     report = compare_adx_trend_gate(candles["1h"], bars, folds, settings, [], "1h")
     output = {
         "dataset": "repository-recorded KuCoin XBTUSDTM closed candles",
@@ -30,7 +32,7 @@ def main() -> None:
         "folds": len(folds),
         "funding_data": "not present in this offline fixture; fee and slippage assumptions remain those in default snapshot",
         "result": report,
-        "interpretation": "single-symbol offline diagnostic only; not sufficient for production or a general profitability claim",
+        "interpretation": "single-symbol, short-fixture offline diagnostic only; not sufficient for production or a general profitability claim",
     }
     print("ADNANI_ADX_EXPERIMENT_JSON=" + json.dumps(output, sort_keys=True))
 
