@@ -1,0 +1,24 @@
+name: KuCoin incremental funding diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostics/funding-response-shape
+    paths:
+      - "scripts/diagnose-kucoin-funding-shape.mjs"
+      - ".github/workflows/kucoin-funding-short-window.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-incremental-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Probe broad and short funding-history windows
+        run: node scripts/diagnose-kucoin-funding-shape.mjs
