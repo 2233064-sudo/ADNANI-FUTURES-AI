@@ -27,7 +27,22 @@ A reproducible research-only run used KuCoin public Futures REST data for 365 da
 
 **Result: ADX trend gate NOT SUPPORTED.** It reduced trade counts, but every symbol still had PF below 1 and negative OOS expectancy. It worsened XBT and SOL. ETH improved relative to baseline and beat baseline expectancy in 3/4 folds, but still had PF 0.84 and expectancy -0.0863R. The gate beat baseline in 0/4 XBT folds, 3/4 ETH folds and 2/4 SOL folds. No production edge was demonstrated.
 
-**Execution limitation:** these comparisons use the existing backtest proxy, which enters at the signal-close price with configured fee/slippage. It does not yet model a next-bar-open executable fill. Treat these figures as relative research comparisons, not live-fill PnL. The offline checked-in fixture was also insufficient: it produced zero trades in both variants, so it was not used for performance conclusions.
+### Next-bar-open fill sensitivity
+
+The same public-data run was repeated with the research-only next-bar-open simulator. It enters at the next candle open, includes that entry candle in the stop/target path, applies configured fee/slippage and historical funding, retains signal-candle structural SL/TP levels, and skips opens already beyond SL or TP1.
+
+| Symbol | Variant | Trades | PF | Expectancy (R) | Net R | Max DD (R) |
+|---|---|---:|---:|---:|---:|---:|
+| XBTUSDTM | Next-open baseline | 83 | 0.682 | -0.1663 | -13.804 | 15.568 |
+| XBTUSDTM | Next-open ADX > 25 | 57 | 0.562 | -0.2454 | -13.987 | 14.976 |
+| ETHUSDTM | Next-open baseline | 88 | 0.659 | -0.1985 | -17.469 | 21.929 |
+| ETHUSDTM | Next-open ADX > 25 | 56 | 0.843 | -0.0847 | -4.744 | 8.661 |
+| SOLUSDTM | Next-open baseline | 87 | 0.942 | -0.0300 | -2.609 | 10.764 |
+| SOLUSDTM | Next-open ADX > 25 | 57 | 0.833 | -0.0905 | -5.158 | 12.920 |
+
+The next-open model reaches the same decision: **ADX trend gate NOT SUPPORTED**. All three next-open baseline results remain negative expectancy and below PF 1; the ADX gate remains negative on all three. ETH improves relative to baseline but is still not profitable.
+
+The next-open model is more realistic than signal-close entry, but it is still a candle-open proxy, not a full live execution simulator. It does not model order-book spread/depth, network latency, market impact or partial fills. The checked-in offline fixture was insufficient: it produced zero trades in both variants, so it was not used for performance conclusions.
 
 ## Required experiment matrix
 
