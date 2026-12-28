@@ -25,6 +25,7 @@ def main() -> None:
                                is_ratio=0.5, with_ablation=False, with_grid=False)
                 gate = rep["adx_regime_experiment"]
                 next_open = rep["adx_regime_experiment_next_open"]
+                rvol_sweep = rep["rvol_sweep_next_open"]
                 results.append({
                     "symbol": symbol,
                     "candles": rep["candles"],
@@ -35,6 +36,7 @@ def main() -> None:
                     "next_open_baseline_oos": next_open["baseline"],
                     "next_open_adx_trend_gate_oos": next_open["adx_trend_gate"],
                     "next_open_gate_status": next_open["status"],
+                    "rvol_sweep_next_open": rvol_sweep,
                     "gate_status": gate["status"],
                     "regime_bar_counts": gate["regime_bar_counts"],
                     "folds_where_gate_beats_baseline": gate["folds_where_gate_beats_baseline"],
