@@ -12,7 +12,7 @@ from ..exchange.kucoin import tf_ms
 from ..filters.library import HTF_MAP
 from ..settings_store import SettingsStore
 from . import optimizer, validation as v
-from .regime_experiments import compare_adx_trend_gate
+from .regime_experiments import compare_adx_trend_gate, compare_rvol_sweep
 
 
 def research(db_path: Path, client, symbol: str, tf: str, days: int = 365, folds: int = 4, is_ratio: float = 0.5,
@@ -48,6 +48,7 @@ def research(db_path: Path, client, symbol: str, tf: str, days: int = 365, folds
         "monte_carlo": v.monte_carlo(ev["trades"]),
         "adx_regime_experiment": compare_adx_trend_gate(candles, bars, fl, s, funding, tf),
         "adx_regime_experiment_next_open": compare_adx_trend_gate(candles, bars, fl, s, funding, tf, fill_model="next_bar_open"),
+        "rvol_sweep_next_open": compare_rvol_sweep(candles, bars, fl, s, funding, tf),
     }
     if with_ablation:
         rep["ablation"] = v.ablation(candles, bars, fl, s, funding, tf, enabled)
