@@ -44,6 +44,33 @@ The next-open model reaches the same decision: **ADX trend gate NOT SUPPORTED**.
 
 The next-open model is more realistic than signal-close entry, but it is still a candle-open proxy, not a full live execution simulator. It does not model order-book spread/depth, network latency, market impact or partial fills. The checked-in offline fixture was insufficient: it produced zero trades in both variants, so it was not used for performance conclusions.
 
+### RVOL and RSI-slope sweeps (next-bar-open OOS)
+
+The same 365-day, three-symbol OOS data was used. Only the existing volume filter's `threshold` was changed for RVOL. RSI slope was tested as a directional confirmation: LONG requires slope >= threshold; SHORT requires slope <= -threshold. `None` is the no-gate baseline.
+
+| Indicator | Symbol | Best observed threshold | Best PF | Expectancy (R) | Net R | Trades |
+|---|---|---:|---:|---:|---:|---:|
+| RVOL | XBTUSDTM | 1.5 / 1.75 / 2.0 | 0.700 | -0.1545 | -12.666 | 82 |
+| RVOL | ETHUSDTM | 1.0 | 0.674 | -0.1882 | -16.377 | 87 |
+| RVOL | SOLUSDTM | 1.75 / 2.0 | 0.965 | -0.0179 | -1.539 | 86 |
+| RSI slope | XBTUSDTM | 2.0 | 0.804 | -0.0947 | -6.154 | 65 |
+| RSI slope | ETHUSDTM | 1.0 | 0.660 | -0.2071 | -15.948 | 77 |
+| RSI slope | SOLUSDTM | 0.0 | 0.945 | -0.0283 | -2.323 | 82 |
+
+These are the best PF observations within each tested sweep, not recommended settings. **Every tested RVOL and RSI-slope variant still had negative expectancy and PF below 1.** None qualified as a preliminary candidate. The thresholds are not promoted to defaults.
+
+### Baseline LONG/SHORT diagnostic
+
+The next-open baseline split exposes a more important weakness than the individual indicator sweeps:
+
+| Symbol | LONG trades | LONG expectancy | LONG net R | SHORT trades | SHORT expectancy | SHORT net R |
+|---|---:|---:|---:|---:|---:|---:|
+| XBTUSDTM | 34 | -0.4081 | -13.875 | 49 | +0.0014 | +0.070 |
+| ETHUSDTM | 44 | -0.4763 | -20.956 | 44 | +0.0792 | +3.486 |
+| SOLUSDTM | 34 | -0.2275 | -7.734 | 53 | +0.0967 | +5.125 |
+
+Across these three symbol samples, the LONG side is the main source of negative expectancy; SHORT is approximately flat on BTC and positive on ETH/SOL. This is a diagnostic clue, not permission to disable LONG globally. The next research priority is side-specific filter contribution, regime, entry quality and stop/target behavior, validated on more symbols and timeframes.
+
 ## Required experiment matrix
 
 Keep the current engine as Version A. Run the following variants on identical datasets and costs:
