@@ -38,7 +38,7 @@ def precompute(symbol: str, tf: str, candles: list[Candle], htf: dict[str, list[
     step = tf_ms(tf)
     f_ts = [t for t, _ in funding]
     htf_ts = {k: [c.ts + tf_ms(k) for c in v] for k, v in htf.items()}  # close times
-    first = max(MIN_BARS, start or 0)
+    first = max(MIN_BARS, window if start is None else start)
     last = min(len(candles) - 2, end if end is not None else len(candles) - 2)
     out = []
     for i in range(first, last + 1):

@@ -90,7 +90,7 @@ def test_backtest_runs_on_real_data(real):
     snap["settings"].update(min_score=15, min_agree=2)
     rep = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap)
     m = rep["metrics"]
-    assert m["bars_evaluated"] > 400
+    assert m["bars_evaluated"] == len(real["1h"]) - 301
     for t in rep["trades"]:
         assert t["entry_ts"] < t["exit_ts"]
         assert (t["stop_loss"] < t["entry"]) if t["direction"] == "LONG" else (t["stop_loss"] > t["entry"])
@@ -138,6 +138,15 @@ def test_300_bar_warmup_is_excluded_from_python_backtest_evaluation(real):
     assert bars[0].i == warmup
     report = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap, start=warmup)
     assert report["metrics"]["bars_evaluated"] == len(bars)
+
+
+def test_default_backtest_uses_full_window_as_warmup(real):
+    snap = default_snapshot()
+    bars = precompute("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap["filters"])
+    assert bars[0].i == 300
+    report = backtest("XBTUSDTM", "1h", real["1h"], {"4h": real["4h"]}, [], snap)
+    assert report["metrics"]["bars_evaluated"] == len(real["1h"]) - 301
+    assert all(t["bar_index"] >= 300 for t in report["trades"])
 
 
 def test_simulate_run_does_not_borrow_candles_past_segment(monkeypatch):

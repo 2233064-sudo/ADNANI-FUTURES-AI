@@ -16,7 +16,7 @@ export const barsPerYear = (tf) => (365 * 24 * 3600000) / tfMs(tf);
 export function precompute(symbol, tf, candles, htf, funding, filtersCfg, { window = 300, start = null, end = null, progress = null } = {}) {
   const step = tfMs(tf), fTs = funding.map((f) => f[0]);
   const htfTs = Object.fromEntries(Object.entries(htf).map(([k, v]) => [k, v.map((c) => c.ts + tfMs(k))]));
-  const first = Math.max(MIN_BARS, start || 0);
+  const first = Math.max(MIN_BARS, start === null || start === undefined ? window : start);
   const last = Math.min(candles.length - 2, end !== null && end !== undefined ? end : candles.length - 2);
   const out = [];
   for (let i = first; i <= last; i++) {
