@@ -93,3 +93,35 @@ def test_rvol_threshold_sweep_rejects_non_positive_threshold():
     import pytest
     with pytest.raises(ValueError):
         re._rvol_threshold_bars([bar], 0)
+
+
+def test_rsi_slope_gate_requires_directional_momentum(monkeypatch):
+    candles = [
+        Candle(0, 100, 101, 99, 100, 1),
+        Candle(3_600_000, 102, 111, 101, 108, 1),
+        Candle(7_200_000, 108, 116, 103, 114, 1),
+    ]
+    ctx = SimpleNamespace(atr=lambda period: 2.0, closes=[100.0] * 30)
+    bar = SimpleNamespace(i=0, ctx=ctx, results=[])
+    decision = SimpleNamespace(
+        is_signal=True,
+        decision="LONG",
+        levels=SimpleNamespace(entry=100.0, stop_loss=95.0, tp1=110.0, tp2=115.0),
+        setup_score=70.0,
+        quality="A",
+        agree=4,
+    )
+    monkeypatch.setattr(re, "decide", lambda *args: decision)
+    monkeypatch.setattr(re, "rsi_slope", lambda closes, period, lookback: [1.0])
+    settings = {
+        "max_daily_loss_r": 100.0,
+        "cooldown_bars": 0,
+        "signal_expiry_bars": 5,
+        "taker_fee": 0.0,
+        "slippage_bps": 0.0,
+    }
+    accepted = re.simulate_run_next_open(candles, [bar], settings, [], "1h", 3, 0.5)
+    rejected = re.simulate_run_next_open(candles, [bar], settings, [], "1h", 3, 1.5)
+    assert len(accepted) == 1
+    assert accepted[0]["rsi_slope"] == 1.0
+    assert rejected == []
