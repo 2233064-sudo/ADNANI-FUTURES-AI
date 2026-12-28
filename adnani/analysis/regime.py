@@ -13,25 +13,32 @@ from typing import Sequence
 from .. import indicators as ind
 
 
-def _wilder(values: Sequence[float], period: int) -> list[float | None]:
+def _wilder(values: Sequence[float], period: int, start: int = 1) -> list[float | None]:
     out: list[float | None] = [None] * len(values)
-    if period <= 0:
-        raise ValueError("period must be > 0")
-    if len(values) < period:
+    if len(values) - start < period:
         return out
-    prev = sum(values[:period]) / period
-    out[period - 1] = prev
-    for i in range(period, len(values)):
+    prev = sum(values[start:start + period]) / period
+    seed = start + period - 1
+    out[seed] = prev
+    for i in range(seed + 1, len(values)):
         prev = (prev * (period - 1) + values[i]) / period
         out[i] = prev
     return out
 
 
+def _positive_int(value: int, name: str, minimum: int = 1) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}")
+
+
 def adx(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float],
         period: int = 14) -> tuple[list[float | None], list[float | None], list[float | None]]:
-    """Return (+DI, -DI, ADX), aligned to candles, using Wilder smoothing."""
-    if period <= 0:
-        raise ValueError("period must be > 0")
+    """Return (+DI, -DI, ADX), aligned to candles, using Wilder smoothing.
+
+    The first DM/TR observation is excluded; for period=14 the first DI is
+    defined at index 14 and the first ADX at index 27 (2*period-1).
+    """
+    _positive_int(period, "period")
     if not (len(highs) == len(lows) == len(closes)):
         raise ValueError("highs, lows and closes must have equal lengths")
     n = len(closes)
@@ -46,9 +53,9 @@ def adx(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float],
         plus_dm[i] = up if up > down and up > 0 else 0.0
         minus_dm[i] = down if down > up and down > 0 else 0.0
 
-    atr_s = _wilder(tr, period)
-    plus_s = _wilder(plus_dm, period)
-    minus_s = _wilder(minus_dm, period)
+    atr_s = _wilder(tr, period, 1)
+    plus_s = _wilder(plus_dm, period, 1)
+    minus_s = _wilder(minus_dm, period, 1)
     plus_di: list[float | None] = [None] * n
     minus_di: list[float | None] = [None] * n
     dx: list[float | None] = [None] * n
@@ -78,8 +85,7 @@ def adx(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float],
 def bollinger_width(closes: Sequence[float], period: int = 20,
                     deviations: float = 2.0) -> list[float | None]:
     """Return normalized Bollinger width (upper-lower)/middle, as a ratio."""
-    if period <= 1:
-        raise ValueError("period must be > 1")
+    _positive_int(period, "period", minimum=2)
     if not math.isfinite(deviations) or deviations <= 0:
         raise ValueError("deviations must be finite and > 0")
     out: list[float | None] = [None] * len(closes)
@@ -97,8 +103,8 @@ def bollinger_width(closes: Sequence[float], period: int = 20,
 def rsi_slope(closes: Sequence[float], period: int = 14,
               lookback: int = 1) -> list[float | None]:
     """Return RSI-point change over lookback closed candles, aligned to input."""
-    if lookback <= 0:
-        raise ValueError("lookback must be > 0")
+    _positive_int(period, "period")
+    _positive_int(lookback, "lookback")
     values = ind.rsi(closes, period)
     out: list[float | None] = [None] * len(values)
     for i in range(lookback, len(values)):
