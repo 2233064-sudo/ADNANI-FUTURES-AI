@@ -2,18 +2,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from adnani.backtest.engine import precompute
+from adnani.exchange.kucoin import Candle
 from adnani.research.regime_experiments import compare_adx_trend_gate
 from adnani.research.validation import purged_folds
-from adnani.exchange.kucoin import Candle
 from tests.conftest import FIX, default_snapshot
 
 
 def main() -> None:
     raw = json.loads(FIX.read_text())
-    candles = {tf: [Candle(*row) for row in rows] for tf, rows in raw.items()}
+    candles = {tf: [Candle(*row) for row in raw[tf]] for tf in ("1h", "4h")}
     snapshot = default_snapshot()
     settings = snapshot["settings"]
     bars = precompute("XBTUSDTM", "1h", candles["1h"], {"4h": candles["4h"]}, [],
