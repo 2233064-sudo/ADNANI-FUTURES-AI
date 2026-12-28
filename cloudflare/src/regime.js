@@ -3,21 +3,25 @@
 // Bollinger width measures volatility expansion/contraction, not direction.
 import * as ind from "./indicators.js";
 
-function wilder(values, period) {
-  if (!Number.isInteger(period) || period <= 0) throw new Error("period must be > 0");
+function wilder(values, period, start = 1) {
   const out = new Array(values.length).fill(null);
-  if (values.length < period) return out;
-  let prev = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
-  out[period - 1] = prev;
-  for (let i = period; i < values.length; i++) {
+  if (values.length - start < period) return out;
+  let prev = values.slice(start, start + period).reduce((a, b) => a + b, 0) / period;
+  const seed = start + period - 1;
+  out[seed] = prev;
+  for (let i = seed + 1; i < values.length; i++) {
     prev = (prev * (period - 1) + values[i]) / period;
     out[i] = prev;
   }
   return out;
 }
 
+function positiveInt(value, name, minimum = 1) {
+  if (!Number.isInteger(value) || value < minimum) throw new Error(`${name} must be an integer >= ${minimum}`);
+}
+
 export function adx(highs, lows, closes, period = 14) {
-  if (!Number.isInteger(period) || period <= 0) throw new Error("period must be > 0");
+  positiveInt(period, "period");
   if (highs.length !== lows.length || highs.length !== closes.length) throw new Error("highs, lows and closes must have equal lengths");
   const n = closes.length;
   if (!n) return [[], [], []];
@@ -28,7 +32,7 @@ export function adx(highs, lows, closes, period = 14) {
     plusDm[i] = up > down && up > 0 ? up : 0;
     minusDm[i] = down > up && down > 0 ? down : 0;
   }
-  const atrS = wilder(tr, period), plusS = wilder(plusDm, period), minusS = wilder(minusDm, period);
+  const atrS = wilder(tr, period, 1), plusS = wilder(plusDm, period, 1), minusS = wilder(minusDm, period, 1);
   const plusDi = new Array(n).fill(null), minusDi = new Array(n).fill(null), dx = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
     if (atrS[i] === null || atrS[i] <= 0) continue;
@@ -53,7 +57,7 @@ export function adx(highs, lows, closes, period = 14) {
 }
 
 export function bollingerWidth(closes, period = 20, deviations = 2) {
-  if (!Number.isInteger(period) || period <= 1) throw new Error("period must be > 1");
+  positiveInt(period, "period", 2);
   if (!Number.isFinite(deviations) || deviations <= 0) throw new Error("deviations must be finite and > 0");
   const out = new Array(closes.length).fill(null);
   for (let i = period - 1; i < closes.length; i++) {
@@ -67,7 +71,8 @@ export function bollingerWidth(closes, period = 20, deviations = 2) {
 }
 
 export function rsiSlope(closes, period = 14, lookback = 1) {
-  if (!Number.isInteger(lookback) || lookback <= 0) throw new Error("lookback must be > 0");
+  positiveInt(period, "period");
+  positiveInt(lookback, "lookback");
   const values = ind.rsi(closes, period), out = new Array(values.length).fill(null);
   for (let i = lookback; i < values.length; i++) {
     if (values[i] !== null && values[i - lookback] !== null) out[i] = values[i] - values[i - lookback];
