@@ -4,7 +4,7 @@ from adnani.backtest.engine import precompute
 from adnani.exchange.kucoin import Candle
 from adnani.research import regime_experiments as re
 from adnani.research import validation as v
-from tests.conftest import default_snapshot, real
+from .conftest import default_snapshot
 
 
 def test_adx_gate_comparison_is_purged_oos_and_does_not_mutate_settings(real):
