@@ -13,6 +13,9 @@ test("ADX uses standard Wilder warm-up and separates direction from strength", (
   assert.ok(values.slice(0, 27).every((v) => v === null));
   assert.ok(Math.abs(values[27] - 100) < 1e-10);
   assert.ok(Math.abs(values.at(-1) - 100) < 1e-10);
+  assert.equal(plusDi[13], null);
+  assert.ok(Math.abs(plusDi[14] - 40) < 1e-10);
+  assert.ok(Math.abs(minusDi[14]) < 1e-10);
   assert.ok(plusDi.at(-1) > minusDi.at(-1));
 });
 
@@ -44,9 +47,10 @@ test("RSI slope is the difference of closed RSI values", () => {
   assert.throws(() => rsiSlope(closes, 5, 1.5));
 });
 
-test("regime classifier has explicit neutral band", () => {
-  for (const [value, expected] of [[null, "unknown"], [NaN, "unknown"], [19.9, "range"], [20, "transition"], [22.5, "transition"], [25, "transition"], [25.1, "trend"]]) {
+test("regime classifier has explicit neutral band and rejects non-numeric inputs", () => {
+  for (const [value, expected] of [[null, "unknown"], [NaN, "unknown"], ["bad", "unknown"], [true, "unknown"], [19.9, "range"], [20, "transition"], [22.5, "transition"], [25, "transition"], [25.1, "trend"]]) {
     assert.equal(classifyRegime(value), expected);
   }
   assert.throws(() => classifyRegime(22, 25, 20));
+  assert.throws(() => classifyRegime(22, "20", 25));
 });
