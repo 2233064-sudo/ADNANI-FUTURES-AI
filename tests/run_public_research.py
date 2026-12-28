@@ -12,9 +12,9 @@ from adnani.settings_store import SettingsStore
 
 
 def main() -> None:
-    # A wider but still bounded liquid-contract sample. The public endpoint
-    # determines whether each contract is currently available; failures are
-    # recorded explicitly rather than silently treated as completed research.
+    # Five liquid contracts. One year is retained for 1h; the 4h sample is
+    # extended to two years to test whether promising low-count observations
+    # survive a larger out-of-sample trade sample.
     symbols = ("XBTUSDTM", "ETHUSDTM", "SOLUSDTM", "XRPUSDTM", "DOGEUSDTM")
     timeframes = ("1h", "4h")
     results = []
@@ -24,9 +24,10 @@ def main() -> None:
         SettingsStore(db_path).init_defaults()
         client = KuCoinFuturesClient(timeout=15, retries=2, min_interval=0.2)
         for timeframe in timeframes:
+            days = 365 if timeframe == "1h" else 730
             for symbol in symbols:
                 try:
-                    rep = research(db_path, client, symbol, timeframe, days=365, folds=4,
+                    rep = research(db_path, client, symbol, timeframe, days=days, folds=4,
                                    is_ratio=0.5, with_ablation=False, with_grid=False)
                     gate = rep["adx_regime_experiment"]
                     next_open = rep["adx_regime_experiment_next_open"]
@@ -35,6 +36,7 @@ def main() -> None:
                     results.append({
                         "symbol": symbol,
                         "timeframe": timeframe,
+                        "period_days": days,
                         "candles": rep["candles"],
                         "bars_evaluated": rep["bars_evaluated"],
                         "funding_points": rep["funding_points"],
@@ -56,11 +58,12 @@ def main() -> None:
                     results.append({
                         "symbol": symbol,
                         "timeframe": timeframe,
+                        "period_days": days,
                         "error": f"{type(exc).__name__}: {exc}",
                     })
     completed = sum("error" not in row for row in results)
     print("ADNANI_PUBLIC_KUCOIN_RESEARCH_JSON=" + json.dumps({
-        "period_days": 365,
+        "period_days_by_timeframe": {"1h": 365, "4h": 730},
         "timeframes": list(timeframes),
         "symbols": list(symbols),
         "expected_cases": len(symbols) * len(timeframes),
