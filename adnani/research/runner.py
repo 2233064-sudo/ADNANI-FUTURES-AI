@@ -47,6 +47,7 @@ def research(db_path: Path, client, symbol: str, tf: str, days: int = 365, folds
         "calibration": v.calibration(is_all, ev["trades"]),
         "monte_carlo": v.monte_carlo(ev["trades"]),
         "adx_regime_experiment": compare_adx_trend_gate(candles, bars, fl, s, funding, tf),
+        "adx_regime_experiment_next_open": compare_adx_trend_gate(candles, bars, fl, s, funding, tf, fill_model="next_bar_open"),
     }
     if with_ablation:
         rep["ablation"] = v.ablation(candles, bars, fl, s, funding, tf, enabled)
