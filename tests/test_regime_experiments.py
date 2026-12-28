@@ -82,7 +82,7 @@ def test_rvol_threshold_sweep_revotes_only_volume_filter_and_preserves_original(
     assert strict.results[0].vote == 0
     assert strict.results[0].strength == 0.0
     assert loose.results[0].vote == 1
-    assert loose.results[0].strength == 0.4
+    assert abs(loose.results[0].strength - 0.4) < 1e-9
     assert strict.results[1] is other
     assert bar.results[0].vote == 1  # source bar is not mutated
 
