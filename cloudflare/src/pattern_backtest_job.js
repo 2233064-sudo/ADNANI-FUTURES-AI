@@ -35,6 +35,7 @@ export async function startPatternBacktest(db, symbols, actor, options = {}) {
     active: true, completed: false, symbols: [...new Set(symbols)], index: 0,
     reports: {}, errors: {}, attempts: {}, started_at: now, updated_at: now, started_by: String(actor),
     timeframe: config.backtestTimeframe, bars: config.backtestBars, folds: config.backtestFolds, config,
+    keepDataset: options.keepDataset === true,
   };
   if (!job.symbols.length) throw new Error("no symbols configured for backtest");
   await store.kvSet(db, JOB_KEY, job);
@@ -262,7 +263,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.index++;
       job.progressState = null;
       delete job.current_symbol;
-      await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
+      if (!job.keepDataset) await db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)).run();
       if (job.index >= job.symbols.length) { job.active = false; job.completed = true; }
       if (job.completed) await recordPatternBacktestHistory(db, job, now);
       else await store.kvSet(db, JOB_KEY, job);
@@ -291,7 +292,7 @@ export async function processPatternBacktest(db, kc = new KuCoin(), now = Date.n
       job.progressState = null;
       delete job.current_symbol;
       await db.batch([
-        db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf)),
+        ...(job.keepDataset ? [] : [db.prepare("DELETE FROM af_kv WHERE key=?").bind(datasetKey(symbol, tf))]),
         db.prepare("DELETE FROM af_kv WHERE key=?").bind(partialDatasetKey(symbol, tf)),
       ]);
       delete job.downloadProgress;

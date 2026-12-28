@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
+import { calculateFirstTargetPrice, patternWalkForward, patternWalkForwardStep } from "../src/line_pattern_backtest.js";
 import { DEFAULT_LINE_PATTERN_CONFIG } from "../src/line_pattern_strategy.js";
+import { simulate } from "../src/sim.js";
 
 function series(n) {
   return Array.from({ length: n }, (_, i) => {
@@ -42,4 +43,57 @@ test("pattern walk-forward reports OOS folds and explicit cost assumptions witho
   assert.equal(report.rejection_diagnostics.accepted_trades, report.metrics.total_trades);
   assert.ok(report.rejection_diagnostics.decisions_evaluated > 0);
   assert.ok(Object.values(report.rejection_diagnostics).every((value) => Number.isFinite(value) && value >= 0));
+});
+
+
+test("staged TP1 is placed at the requested R multiple before the final target", () => {
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 112, 1), 102);
+  assert.equal(calculateFirstTargetPrice("SHORT", 100, 102, 88, 1.5), 97);
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 104, null), 104);
+  assert.equal(calculateFirstTargetPrice("LONG", 100, 98, 101, 1), null);
+  assert.equal(calculateFirstTargetPrice("SHORT", 100, 102, 99, 1), null);
+});
+
+test("walk-forward validates staged TP1 R against the minimum final target R", () => {
+  const config = { ...DEFAULT_LINE_PATTERN_CONFIG, minSimilarity: 1, minMatches: 20 };
+  assert.throws(() => patternWalkForward("BTC", series(3120), [], config, { folds: 2, firstTargetR: 2.5 }), /firstTargetR/);
+  const report = patternWalkForward("BTC", series(3120), [], config, { folds: 2, firstTargetR: 1 });
+  assert.equal(report.assumptions.first_target_r, 1);
+});
+
+
+test("staged TP1 uses stop-first conservative handling when TP1 and breakeven share a candle", () => {
+  const result = simulate("LONG", 100, 98, 102, 106, 0, [
+    { ts: 60000, open: 100, high: 103, low: 99.5, close: 101 },
+  ], 10, { fee: 0, slipBps: 0, sameBarBreakevenAfterTp1: true });
+  assert.equal(result.status, "TP1_BE");
+  assert.equal(result.result_r, 0.5);
+  assert.deepEqual(result.events.map((x) => x.event), ["TP1", "BREAKEVEN"]);
+});
+
+import { higherTimeframeRegimeFeatures, higherTimeframeRegimeRejections } from "../src/line_pattern_backtest.js";
+test("4h regime uses only candles fully closed at the 1h decision timestamp", () => {
+  const h = 4 * 60 * 60 * 1000;
+  const candles = Array.from({ length: 70 }, (_, i) => {
+    const close = 100 + i * 0.5;
+    return { ts: i * h, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
+  });
+  const before = higherTimeframeRegimeFeatures(candles, "4h", 69 * h + 3 * 60 * 60 * 1000);
+  const after = higherTimeframeRegimeFeatures(candles, "4h", 70 * h);
+  assert.equal(before.closedBars, 69);
+  assert.equal(after.closedBars, 70);
+  assert.equal(before.lastClosedTs, candles[68].ts);
+  assert.equal(after.lastClosedTs, candles[69].ts);
+  assert.deepEqual(higherTimeframeRegimeRejections(null, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_data_unavailable"]);
+});
+test("4h regime gate rejects entries against completed higher-timeframe trend", () => {
+  const h = 4 * 60 * 60 * 1000;
+  const candles = Array.from({ length: 70 }, (_, i) => {
+    const close = 200 - i * 0.5;
+    return { ts: i * h, open: close + 0.1, high: close + 0.2, low: close - 0.2, close, volume: 100 };
+  });
+  const features = higherTimeframeRegimeFeatures(candles, "4h", 70 * h);
+  assert.equal(features.regime, "BEAR");
+  assert.deepEqual(higherTimeframeRegimeRejections(features, "LONG", { mode: "alignment_slope" }), ["higher_timeframe_regime_not_aligned"]);
+  assert.deepEqual(higherTimeframeRegimeRejections(features, "SHORT", { mode: "alignment_slope" }), []);
 });
