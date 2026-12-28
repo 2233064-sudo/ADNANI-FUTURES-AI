@@ -34,6 +34,9 @@ jobs:
         working-directory: .
       - run: python -m pytest -q
         working-directory: .
+      - name: Run offline ADX regime-gate experiment on recorded KuCoin candles
+        run: python -m tests.run_regime_experiment
+        working-directory: .
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
