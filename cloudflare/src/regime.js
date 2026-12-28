@@ -84,7 +84,7 @@ export function classifyRegime(adxValue, rangeBelow = 20, trendAbove = 25) {
   if (!Number.isFinite(rangeBelow) || !Number.isFinite(trendAbove) || rangeBelow >= trendAbove) {
     throw new Error("rangeBelow must be finite and less than trendAbove");
   }
-  if (adxValue === null || !Number.isFinite(adxValue)) return "unknown";
+  if (!Number.isFinite(adxValue)) return "unknown";
   if (adxValue < rangeBelow) return "range";
   if (adxValue > trendAbove) return "trend";
   return "transition";
