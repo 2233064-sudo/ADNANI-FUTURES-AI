@@ -18,6 +18,9 @@ def test_adx_uses_standard_wilder_warmup_and_separates_direction_from_strength()
     assert all(v is None for v in values[:27])
     assert values[27] == pytest.approx(100.0)
     assert values[-1] == pytest.approx(100.0)
+    assert plus_di[13] is None
+    assert plus_di[14] == pytest.approx(40.0)
+    assert minus_di[14] == pytest.approx(0.0)
     assert plus_di[-1] > minus_di[-1]
 
 
@@ -60,9 +63,14 @@ def test_rsi_slope_is_difference_of_closed_rsi_values():
 
 
 @pytest.mark.parametrize(("value", "expected"), [
-    (None, "unknown"), (float("nan"), "unknown"), (19.9, "range"),
-    (20.0, "transition"), (22.5, "transition"), (25.0, "transition"),
+    (None, "unknown"), (float("nan"), "unknown"), ("bad", "unknown"), (True, "unknown"),
+    (19.9, "range"), (20.0, "transition"), (22.5, "transition"), (25.0, "transition"),
     (25.1, "trend"),
 ])
 def test_regime_classifier_has_explicit_neutral_band(value, expected):
     assert classify_regime(value) == expected
+
+
+def test_regime_classifier_rejects_invalid_threshold_types():
+    with pytest.raises(ValueError):
+        classify_regime(22.0, "20", 25.0)
