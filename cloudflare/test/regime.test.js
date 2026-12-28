@@ -7,11 +7,11 @@ function trend(n = 60) {
   return { closes, highs: closes.map((c) => c + 1.5), lows: closes.map((c) => c + 0.5) };
 }
 
-test("ADX uses Wilder smoothing and separates direction from strength", () => {
+test("ADX uses standard Wilder warm-up and separates direction from strength", () => {
   const { highs, lows, closes } = trend();
   const [plusDi, minusDi, values] = adx(highs, lows, closes, 14);
-  assert.ok(values.slice(0, 26).every((v) => v === null));
-  assert.ok(Math.abs(values[26] - 100) < 1e-10);
+  assert.ok(values.slice(0, 27).every((v) => v === null));
+  assert.ok(Math.abs(values[27] - 100) < 1e-10);
   assert.ok(Math.abs(values.at(-1) - 100) < 1e-10);
   assert.ok(plusDi.at(-1) > minusDi.at(-1));
 });
@@ -25,12 +25,14 @@ test("ADX flat market is zero after warm-up", () => {
 test("ADX rejects mismatched inputs and bad period", () => {
   assert.throws(() => adx([1, 2], [0], [0, 1], 2));
   assert.throws(() => adx([1], [0], [0], 0));
+  assert.throws(() => adx([1], [0], [0], 1.5));
 });
 
 test("Bollinger width is aligned, normalized and zero for constant prices", () => {
   assert.ok(bollingerWidth(Array(19).fill(100), 20).every((v) => v === null));
   assert.ok(Math.abs(bollingerWidth(Array(25).fill(100), 20).at(-1)) < 1e-10);
   assert.ok(bollingerWidth(Array.from({ length: 25 }, (_, i) => 100 + i), 20).at(-1) > 0);
+  assert.throws(() => bollingerWidth(Array(25).fill(100), 1.5));
 });
 
 test("RSI slope is the difference of closed RSI values", () => {
@@ -39,6 +41,7 @@ test("RSI slope is the difference of closed RSI values", () => {
   assert.ok(slope.slice(0, 6).every((v) => v === null));
   assert.notEqual(slope.at(-1), null);
   assert.ok(Number.isFinite(slope.at(-1)));
+  assert.throws(() => rsiSlope(closes, 5, 1.5));
 });
 
 test("regime classifier has explicit neutral band", () => {
