@@ -83,6 +83,9 @@ def compare_adx_trend_gate(candles, bars, folds, settings, funding, tf,
     return {
         "status": verdict,
         "applied": False,
+        "production_eligible": False,
+        "execution_model": ("Existing backtest proxy: signal-close entry price plus configured fee/slippage; "
+                            "not a next-bar-open executable fill. Compare variants only; do not treat as live-fill PnL."),
         "gate": {"indicator": "ADX", "period": period, "rule": f"ADX > {trend_above}",
                  "range_below": range_below, "transition_band": [range_below, trend_above]},
         "baseline": baseline_metrics,
