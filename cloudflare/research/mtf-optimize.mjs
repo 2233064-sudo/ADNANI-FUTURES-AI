@@ -79,7 +79,7 @@ function runSegment(filters, from, to) {
     const futureEnd=Math.min(to,gapAt);
     const future=entry.slice(i+1,futureEnd);
     const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:false,expire:false});
-    if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;continue;}
+    if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;break;}
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);
     dailyR.set(exitDay,(dailyR.get(exitDay)||0)+r.result_r);
