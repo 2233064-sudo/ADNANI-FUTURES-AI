@@ -1,4 +1,5 @@
 // Bounded MTF scheduler. It reuses the existing KuCoin public client, D1 lease, risk gates and signal lifecycle.
+// Deployment trigger: publish the validated configurable MTF filter support.
 import { KuCoin, tfMs, findGaps } from "./kucoin.js";
 import { snapshot, kvGet, kvSet, log } from "./store.js";
 import { lastClosedBar, selectUniverse, issue } from "./service.js";
