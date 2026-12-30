@@ -88,7 +88,6 @@ function metrics(ts){
 }
 const foldRows=[], chosen=[];
 const baselineOos=[];
-const candidateOos=[];
 for(const f of foldDefs){
   console.log(`Fold ${f.fold+1}/${folds}: selecting on ${f.isEnd-f.isStart} IS bars...`);
   let best=null;
@@ -104,7 +103,7 @@ for(const f of foldDefs){
   baselineOos.push(...base);
   if(!best){foldRows.push({fold:f.fold,selected:null,baseline_oos:metrics(base),note:"No IS candidate reached five resolved trades"});continue;}
   const selected=runSegment({...DEFAULT_MTF_FILTERS,...best.p},f.oosStart,f.oosEnd);
-  candidateOos.push(...selected);chosen.push(best.id);
+  chosen.push(best.id);
   foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base),diagnostics:{candidate:selected.diagnostics,baseline:base.diagnostics}});
 }
 const baseM=metrics(baselineOos);
