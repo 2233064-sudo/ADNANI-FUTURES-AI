@@ -22,6 +22,31 @@ const validCandles = (xs, minimum = 60) => Array.isArray(xs) && xs.length >= min
     c.open > 0 && c.high >= Math.max(c.open,c.close) && c.low <= Math.min(c.open,c.close) &&
     (i === 0 || c.ts > xs[i-1].ts));
 
+// Experimental anti-false-breakout gates. Kept on the research branch until walk-forward validation.
+export const MTF_QUALITY_LIMITS = Object.freeze({ minTrendSeparationAtr: 0.12, minRelativeVolume: 1.05, maxBreakoutExtensionAtr: 0.80, minCloseLocation: 0.62 });
+
+export function mtfQualityCheck({ direction, current, priorHigh, priorLow, atrValue, trendSeparationAtr, averageVolume }) {
+  const limits = MTF_QUALITY_LIMITS;
+  if (!Number.isFinite(trendSeparationAtr) || trendSeparationAtr < limits.minTrendSeparationAtr)
+    return { ok: false, code: "weak_htf_trend", reason: "قدرت روند تایم‌فریم بالاتر کافی نیست.", trendSeparationAtr };
+  if (!Number.isFinite(averageVolume) || averageVolume <= 0)
+    return { ok: false, code: "volume_unavailable", reason: "میانگین حجم معتبر نیست؛ ورود متوقف شد." };
+  const relativeVolume = Number(current.volume) / averageVolume;
+  if (!Number.isFinite(relativeVolume) || relativeVolume < limits.minRelativeVolume)
+    return { ok: false, code: "low_relative_volume", reason: "حجم شکست نسبت به میانگین کافی نیست.", relativeVolume };
+  if (!Number.isFinite(atrValue) || atrValue <= 0)
+    return { ok: false, code: "invalid_atr", reason: "ATR برای سنجش شکست معتبر نیست." };
+  const breakoutDistance = direction === "LONG" ? current.close - priorHigh : priorLow - current.close;
+  const breakoutExtensionAtr = breakoutDistance / atrValue;
+  if (!Number.isFinite(breakoutExtensionAtr) || breakoutExtensionAtr > limits.maxBreakoutExtensionAtr)
+    return { ok: false, code: "late_breakout", reason: "قیمت از محدوده شکست بیش‌ازحد دور شده؛ ورود تعقیبی رد شد.", breakoutExtensionAtr };
+  const range = current.high - current.low;
+  const closeLocation = range > 0 ? (current.close - current.low) / range : 0.5;
+  if (direction === "LONG" ? closeLocation < limits.minCloseLocation : closeLocation > 1 - limits.minCloseLocation)
+    return { ok: false, code: "weak_close_location", reason: "بسته‌شدن کندل در انتهای مناسب جهت معامله نیست.", closeLocation };
+  return { ok: true, relativeVolume, breakoutExtensionAtr, trendSeparationAtr, closeLocation };
+}
+
 /** Returns WAIT unless both closed-timeframe trend and closed-entry trigger agree. */
 export function evaluateMtf({ symbol, profile = "scalp", trendCandles, entryCandles, now = Date.now(), fee = 0.0006, slippageBps = 3 }) {
   validateMtfProfile(profile);
@@ -46,10 +71,17 @@ export function evaluateMtf({ symbol, profile = "scalp", trendCandles, entryCand
   const recent = entryCandles.slice(-6, -1);
   const priorHigh = Math.max(...recent.map(x=>x.high)), priorLow = Math.min(...recent.map(x=>x.low));
   const breakout = trend === "LONG" ? current.close > priorHigh : current.close < priorLow;
+  if (!breakout) return wait("شکست محدوده پنج کندل تأیید نشده است.", { trend, entryStructure: ls.trend });
   const structureTrigger = ls.lastEvent && ls.lastEvent.direction === (trend === "LONG" ? "bull" : "bear") &&
     ls.lastEvent.idx >= entryCandles.length - 4;
   const candleTrigger = candle === (trend === "LONG" ? "bull" : "bear") || reversal?.[0] === (trend === "LONG" ? "bull" : "bear");
-  if (!(breakout && (structureTrigger || candleTrigger))) return wait("تریگر ورود در تایم پایین‌تر تأیید نشده است.", { trend, entryStructure: ls.trend });
+  if (!(structureTrigger || candleTrigger)) return wait("تریگر ساختار یا کندل در تایم پایین‌تر تأیید نشده است.", { trend, entryStructure: ls.trend });
+  const hAtr = last(atr(trendCandles.map(x=>x.high), trendCandles.map(x=>x.low), hc, 14));
+  const trendSeparationAtr = Number.isFinite(hAtr) && hAtr > 0 ? Math.abs(h20 - h50) / hAtr : null;
+  const volumeWindow = entryCandles.slice(-21, -1);
+  const averageVolume = volumeWindow.length === 20 ? volumeWindow.reduce((sum, x) => sum + x.volume, 0) / 20 : null;
+  const quality = mtfQualityCheck({ direction: trend, current, priorHigh, priorLow, atrValue: lAtr, trendSeparationAtr, averageVolume });
+  if (!quality.ok) return wait(quality.reason, { trend, qualityCode: quality.code, qualityMetrics: quality });
   const entry = current.close, direction = trend === "LONG" ? 1 : -1;
   const recentBars = entryCandles.slice(-9, -1);
   const rawStop = trend === "LONG" ? Math.min(...recentBars.map(x=>x.low)) - 0.25*lAtr :
@@ -63,9 +95,9 @@ export function evaluateMtf({ symbol, profile = "scalp", trendCandles, entryCand
   return {
     decision: trend, symbol, profile, trendTf: p.trendTf, entryTf: p.entryTf, bar_time: current.ts,
     entry, stop_loss: rawStop, tp1, tp2, risk_per_unit: risk, sl_atr: risk/lAtr, net_rr: Number(netRR.toFixed(3)),
-    quality: "MTF-CONFIRMED", setup_score: 70, reasons: [
+    quality: "MTF-QUALITY-GATED", setup_score: 75, reasons: [
       `روند ${p.trendTf}: EMA20/50 و ساختار بازار هم‌جهت`,
-      `تریگر ${p.entryTf}: شکست بسته‌شده محدوده ۵ کندل و تأیید ساختار/کندل`,
-    ], trendStructure: structure.trend, entryStructure: ls.trend,
+      `تریگر ${p.entryTf}: شکست بسته‌شده + تأیید ساختار/کندل + حجم نسبی و کنترل تعقیب قیمت`,
+    ], trendStructure: structure.trend, entryStructure: ls.trend, qualityMetrics: quality,
   };
 }

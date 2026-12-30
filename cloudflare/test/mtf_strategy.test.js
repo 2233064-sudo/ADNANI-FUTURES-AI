@@ -23,3 +23,19 @@ test("MTF result never issues without an aligned higher timeframe trend", () => 
   assert.ok(["WAIT","LONG","SHORT"].includes(r.decision));
   if(r.decision!=="WAIT") assert.equal(r.trendTf,"4h");
 });
+
+import { mtfQualityCheck } from "../src/mtf_strategy.js";
+
+test("experimental MTF quality gates reject weak trend, weak volume, late breakout and weak close", () => {
+  const base = { direction:"LONG", current:{high:102,low:99,close:101.8,volume:120}, priorHigh:101, priorLow:98, atrValue:1, trendSeparationAtr:0.2, averageVolume:100 };
+  assert.equal(mtfQualityCheck(base).ok, true);
+  assert.equal(mtfQualityCheck({...base,trendSeparationAtr:0.05}).code, "weak_htf_trend");
+  assert.equal(mtfQualityCheck({...base,current:{...base.current,volume:100}}).code, "low_relative_volume");
+  assert.equal(mtfQualityCheck({...base,current:{...base.current,close:102}}).code, "late_breakout");
+  assert.equal(mtfQualityCheck({...base,current:{...base.current,close:100.5}}).code, "weak_close_location");
+});
+
+test("experimental MTF quality gates apply direction-aware close location to SHORT", () => {
+  const r = mtfQualityCheck({ direction:"SHORT", current:{high:102,low:99,close:99.1,volume:120}, priorHigh:103, priorLow:99.8, atrValue:1, trendSeparationAtr:0.2, averageVolume:100 });
+  assert.equal(r.ok, true);
+});

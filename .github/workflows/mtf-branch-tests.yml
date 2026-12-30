@@ -1,7 +1,7 @@
 name: mtf-branch-tests
 on:
   push:
-    branches: [feature/mtf-filter-switch]
+    branches: [feature/mtf-filter-switch, research/reduce-losses-20261230]
     paths:
       - "cloudflare/**"
       - ".github/workflows/mtf-branch-tests.yml"
