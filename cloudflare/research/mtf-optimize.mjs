@@ -41,6 +41,21 @@ const candidates = [
   { id:"targets125_25", p:{tp1_r:1.25,tp2_r:2.5,min_net_rr:1.25} },
   { id:"targets175_35", p:{tp1_r:1.75,tp2_r:3.5,min_net_rr:1.5} },
   { id:"combined_conservative", p:{ema_fast:25,ema_slow:60,breakout_lookback:7,stop_lookback:10,stop_buffer_atr:0.30,candle_body_ratio:0.60,candle_range_atr:1.0,tp1_r:1.5,tp2_r:3.0,min_net_rr:1.5} },
+  { id:"trend2_entry2", p:{trend_swing:2,entry_swing:2} },
+  { id:"trend4_entry4", p:{trend_swing:4,entry_swing:4} },
+  { id:"trend2_entry4_break4", p:{trend_swing:2,entry_swing:4,breakout_lookback:4} },
+  { id:"trend4_entry2_break7", p:{trend_swing:4,entry_swing:2,breakout_lookback:7} },
+  { id:"break3_body55", p:{breakout_lookback:3,candle_body_ratio:0.55,candle_range_atr:0.7} },
+  { id:"break10_body60", p:{breakout_lookback:10,candle_body_ratio:0.60,candle_range_atr:1.0} },
+  { id:"stop6_buffer15", p:{stop_lookback:6,stop_buffer_atr:0.15,stop_min_atr:0.4,stop_max_atr:3.0} },
+  { id:"stop12_buffer35", p:{stop_lookback:12,stop_buffer_atr:0.35,stop_min_atr:0.7,stop_max_atr:4.0} },
+  { id:"targets100_20", p:{tp1_r:1.0,tp2_r:2.0,min_net_rr:1.1} },
+  { id:"targets150_25", p:{tp1_r:1.5,tp2_r:2.5,min_net_rr:1.25} },
+  { id:"targets125_30", p:{tp1_r:1.25,tp2_r:3.0,min_net_rr:1.25} },
+  { id:"ema15_trend2", p:{ema_fast:15,ema_slow:40,trend_swing:2,entry_swing:2,breakout_lookback:4} },
+  { id:"ema25_trend4", p:{ema_fast:25,ema_slow:60,trend_swing:4,entry_swing:4,breakout_lookback:7} },
+  { id:"combined_tighter", p:{ema_fast:15,ema_slow:40,trend_swing:2,entry_swing:2,breakout_lookback:4,stop_lookback:6,stop_buffer_atr:0.20,candle_body_ratio:0.50,candle_range_atr:0.8,tp1_r:1.25,tp2_r:2.5,min_net_rr:1.25} },
+  { id:"combined_looser", p:{ema_fast:25,ema_slow:60,trend_swing:4,entry_swing:4,breakout_lookback:7,stop_lookback:10,stop_buffer_atr:0.35,candle_body_ratio:0.60,candle_range_atr:1.0,tp1_r:1.5,tp2_r:3.0,min_net_rr:1.5} },
 ];
 const firstIndex = Math.max(180, Math.floor(entry.length * 0.35));
 const oosSpan = Math.floor((entry.length - firstIndex) / folds);
