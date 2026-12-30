@@ -8,7 +8,7 @@ const symbol = process.env.SYMBOL || "XBTUSDTM";
 const days = Number(process.env.DAYS || 90);
 const folds = Number(process.env.FOLDS || 4);
 const fee = Number(process.env.TAKER_FEE || 0.0006);
-const slippageBps = Number(process.env.SLIPPAGE_BPS || 3);
+const slippageBps = Number(process.env.SLIPPAGE_BPS || 3);\nconst expiryBars = Number(process.env.EXPIRY_BARS || 24);\nconst cooldownBars = Number(process.env.COOLDOWN_BARS || 3);\nconst maxDailyLossR = Number(process.env.MAX_DAILY_LOSS_R || 3);
 const tf = "5m", htf = "4h", step = tfMs(tf), hstep = tfMs(htf);
 const kc = new KuCoin();
 const end = Math.floor(Date.now() / step) * step - step;
@@ -63,7 +63,7 @@ function runSegment(filters, from, to) {
   const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0};
   for(let i=from;i<to;i++){
     if(i<=busyUntil)continue;
-    const c=entry[i], now=c.ts+step, tc=trendAt(now);
+    const c=entry[i], now=c.ts+step, tc=trendAt(now);\n    const entryDay=new Date(now).toISOString().slice(0,10);\n    if((dailyR.get(entryDay)||0)<=-Math.abs(maxDailyLossR))continue;
     if(tc.length<60)continue;
     if(hasGap(tc,hstep)){diagnostics.skipped_trend_gap_windows++;continue;}
     const ec=entry.slice(Math.max(0,i-179),i+1);
@@ -76,7 +76,7 @@ function runSegment(filters, from, to) {
     const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,24,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
     if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;continue;}
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
-    busyUntil=i+r.bars_held+1;
+    const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);\n    dailyR.set(exitDay,(dailyR.get(exitDay)||0)+r.result_r);\n    busyUntil=i+r.bars_held+cooldownBars;
   }
   trades.diagnostics=diagnostics;
   return trades;
@@ -127,7 +127,7 @@ if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Frozen candidate 
 if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Frozen candidate beats baseline in only ${betterFolds}/${folds} folds`);
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
 const report={
- generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,
+ generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,expiry_bars:expiryBars,cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
  data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
  method:"Production evaluateMtf + production simulate; closed candles only; 24-bar expiry; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
  baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows.map((x,i)=>({...x,frozen_candidate_oos:frozenFoldRows[i].metrics,frozen_candidate_diagnostics:frozenFoldRows[i].diagnostics})),selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_parameters:modalParams,
