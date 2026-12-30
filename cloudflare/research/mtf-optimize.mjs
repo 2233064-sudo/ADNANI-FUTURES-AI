@@ -156,5 +156,5 @@ const report={
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
 await mkdir("artifacts",{recursive:true});
-await writeFile("artifacts/mtf-optimization-report.json",JSON.stringify(report,null,2));
+await writeFile(`artifacts/mtf-optimization-${symbol}.json`,JSON.stringify(report,null,2));
 console.log(JSON.stringify({baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,verdict:report.verdict,reasons},null,2));
