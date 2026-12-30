@@ -108,7 +108,7 @@ function metrics(ts){
  let eq=0,peak=0,dd=0;for(const x of rs){eq+=x;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq);}
  return {trades:rs.length,wins:wins.length,losses:loss.length,win_rate:rs.length?wins.length/rs.length:null,pf:grossLoss?grossWin/grossLoss:null,net_r:rs.reduce((a,b)=>a+b,0),expectancy_r:rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:null,max_drawdown_r:dd};
 }
-const foldRows=[], chosen=[];
+const foldRows=[], chosen=[], walkForwardOos=[];
 const baselineOos=[];
 for(const f of foldDefs){
   console.log(`Fold ${f.fold+1}/${folds}: selecting on ${f.isEnd-f.isStart} IS bars...`);
@@ -123,36 +123,39 @@ for(const f of foldDefs){
   }
   const base=runSegment(DEFAULT_MTF_FILTERS,f.oosStart,f.oosEnd);
   baselineOos.push(...base);
-  if(!best){foldRows.push({fold:f.fold,selected:null,baseline_oos:metrics(base),note:"No IS candidate reached five resolved trades"});continue;}
+  if(!best){
+    foldRows.push({fold:f.fold,selected:null,baseline_oos:metrics(base),note:"No IS candidate reached five resolved trades"});
+    continue;
+  }
+  // Strict walk-forward: only this fold's IS data selects its parameters.
+  // Evaluate that selected parameter set only on this fold's later OOS window.
   const selected=runSegment({...DEFAULT_MTF_FILTERS,...best.p},f.oosStart,f.oosEnd);
   chosen.push(best.id);
+  walkForwardOos.push(...selected);
   foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base),diagnostics:{candidate:selected.diagnostics,baseline:base.diagnostics}});
 }
 const baseM=metrics(baselineOos);
+const candidateOos=walkForwardOos;
+const candidateM=metrics(candidateOos);
 const freq={};for(const id of chosen)freq[id]=(freq[id]||0)+1;
 const modal=Object.entries(freq).sort((a,b)=>b[1]-a[1])[0]||null;
 const modalShare=modal?modal[1]/folds:0;
-// Freeze the modal IS-selected parameter set and re-run it on every OOS fold.
-// The aggregate verdict is based on this single frozen candidate, never on a mix of fold-specific winners.
-const modalParams=candidates.find(x=>x.id===modal?.[0])?.p||null;
-const frozenFoldRows=foldDefs.map(f=>{
-  const ts=modalParams?runSegment({...DEFAULT_MTF_FILTERS,...modalParams},f.oosStart,f.oosEnd):[];
-  return {fold:f.fold,metrics:metrics(ts),diagnostics:ts.diagnostics||{} ,trades:ts};
-});
-const candidateOos=frozenFoldRows.flatMap(x=>x.trades);
-const candidateM=metrics(candidateOos);
-const betterFolds=frozenFoldRows.filter((x,i)=>x.metrics.expectancy_r!==null&&x.metrics.expectancy_r>(foldRows[i]?.baseline_oos?.expectancy_r??-Infinity)).length;
+// Modal selection frequency is a stability diagnostic only. Do not replay a
+// candidate selected using later folds across earlier OOS periods: that leaks
+// future in-sample information into the past and invalidates the OOS estimate.
+const betterFolds=foldRows.filter(x=>x.selected&&x.candidate_oos?.expectancy_r!==null&&
+  x.candidate_oos.expectancy_r>(x.baseline_oos?.expectancy_r??-Infinity)).length;
 const reasons=[];
-if(!modalParams)reasons.push("No stable candidate was selected in-sample");
-if(candidateM.trades<30)reasons.push(`Only ${candidateM.trades} resolved OOS trades (<30)`);
-if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Frozen candidate OOS PF/expectancy is not positive");
-if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Frozen candidate beats baseline in only ${betterFolds}/${folds} folds`);
+if(!modal)reasons.push("No stable candidate was selected in-sample");
+if(candidateM.trades<30)reasons.push(`Only ${candidateM.trades} resolved walk-forward OOS trades (<30)`);
+if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Walk-forward OOS PF/expectancy is not positive");
+if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Selected candidate beats baseline in only ${betterFolds}/${folds} folds`);
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,issuance_window_bars:expiryBars,position_expiry:"disabled_after_entry (matches live tracker)",cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
  data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
- method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
- baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows.map((x,i)=>({...x,frozen_candidate_oos:frozenFoldRows[i].metrics,frozen_candidate_diagnostics:frozenFoldRows[i].diagnostics})),selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_parameters:modalParams,
+ method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; no pooled modal-candidate replay; no settings writes.",
+ baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_share:modalShare,candidate_oos_policy:"fold_specific_walk_forward_selection",
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
 await mkdir("artifacts",{recursive:true});
