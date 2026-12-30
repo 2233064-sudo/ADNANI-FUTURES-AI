@@ -1,0 +1,41 @@
+name: isolated-mtf-filter-research
+on:
+  push:
+    branches:
+      - research/mtf-filter-optimization
+    paths:
+      - "cloudflare/research/**"
+      - "cloudflare/src/mtf_strategy.js"
+      - "cloudflare/src/sim.js"
+      - ".github/workflows/isolated-mtf-filter-research.yml"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run existing Cloudflare regression tests
+        working-directory: cloudflare
+        run: node --test test/*.test.js
+      - name: Run isolated production-MTF walk-forward research
+        env:
+          SYMBOL: XBTUSDTM
+          DAYS: "90"
+          FOLDS: "4"
+          TAKER_FEE: "0.0006"
+          SLIPPAGE_BPS: "3"
+        run: node cloudflare/research/mtf-optimize.mjs
+      - name: Upload research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtf-filter-optimization-report
+          path: artifacts/mtf-optimization-report.json
+          if-no-files-found: warn
+          retention-days: 30
