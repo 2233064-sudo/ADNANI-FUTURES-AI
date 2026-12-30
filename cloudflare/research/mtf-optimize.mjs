@@ -78,7 +78,7 @@ function runSegment(filters, from, to) {
     const gapAt=nextEntryGap[i];
     const futureEnd=Math.min(to,gapAt);
     const future=entry.slice(i+1,futureEnd);
-    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
+    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:false,expire:false});
     if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;continue;}
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);
@@ -134,9 +134,9 @@ if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Frozen candidate 
 if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Frozen candidate beats baseline in only ${betterFolds}/${folds} folds`);
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
 const report={
- generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,expiry_bars:expiryBars,cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
+ generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,issuance_window_bars:expiryBars,position_expiry:"disabled_after_entry (matches live tracker)",cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
  data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
- method:"Production evaluateMtf + production simulate; closed candles only; 24-bar expiry; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
+ method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
  baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows.map((x,i)=>({...x,frozen_candidate_oos:frozenFoldRows[i].metrics,frozen_candidate_diagnostics:frozenFoldRows[i].diagnostics})),selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_parameters:modalParams,
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
