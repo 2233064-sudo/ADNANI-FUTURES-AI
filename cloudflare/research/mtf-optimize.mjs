@@ -70,6 +70,24 @@ const trendAt = (now) => {
   return trend.slice(Math.max(0,lo-180),lo);
 };
 const hasGap = (xs, interval) => xs.some((c,i)=>i>0&&c.ts-xs[i-1].ts!==interval);
+
+// Mirror the production scheduler: 75-symbol universe / 10 symbols per 1-minute
+// cron tick means each symbol is revisited in alternating 7- and 8-minute gaps.
+// At each scheduled scan, the live service evaluates the latest CLOSED 5m bar
+// available at that minute, not a candle that has not closed yet.
+const scanCadence = { min_minutes: 7, max_minutes: 8, mean_minutes: 7.5 };
+const scanDue = new Uint8Array(entry.length);
+const symbolPhaseMinutes = [...symbol].reduce((n,ch)=>n+ch.charCodeAt(0),0) % 8;
+let scanAt = Math.ceil(entry[0].ts / 60000) * 60000 + symbolPhaseMinutes * 60000;
+let scanInterval = 7 * 60000;
+let scanPointer = 0, scheduledScans = 0;
+while (scanAt <= entry.at(-1).ts + step) {
+  while (scanPointer < entry.length && entry[scanPointer].ts + step <= scanAt) scanPointer++;
+  const evaluatedIndex = scanPointer - 1;
+  if (evaluatedIndex >= 0) { scanDue[evaluatedIndex] = 1; scheduledScans++; }
+  scanAt += scanInterval;
+  scanInterval = scanInterval === 7 * 60000 ? 8 * 60000 : 7 * 60000;
+}
 const nextEntryGap = new Array(entry.length).fill(entry.length);
 let nextGap = entry.length;
 for(let i=entry.length-1;i>0;i--){
@@ -78,8 +96,10 @@ for(let i=entry.length-1;i>0;i--){
 }
 function runSegment(filters, from, to) {
   const trades=[]; let busyUntil=-1; const dailyR=new Map();
-  const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0};
+  const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0,scheduled_scan_bars:0};
   for(let i=from;i<to;i++){
+    if(!scanDue[i])continue;
+    diagnostics.scheduled_scan_bars++;
     if(i<=busyUntil)continue;
     const c=entry[i], now=c.ts+step, tc=trendAt(now);
     const entryDay=new Date(now).toISOString().slice(0,10);
@@ -153,8 +173,8 @@ if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Selected candidate beats base
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,issuance_window_bars:expiryBars,position_expiry:"disabled_after_entry (matches live tracker)",cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
- data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
- method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; no pooled modal-candidate replay; no settings writes.",
+ data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,scheduled_scans:scheduledScans,scan_cadence:scanCadence,scheduler_model:"10 symbols per 1-minute cron tick across 75 symbols; alternating 7m/8m per-symbol revisit; evaluate latest closed 5m candle available at scan time",policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
+ method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; per-symbol live scan cadence approximated as alternating 7m/8m revisits with latest-closed-5m-bar semantics; no pooled modal-candidate replay; no settings writes.",
  baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_share:modalShare,candidate_oos_policy:"fold_specific_walk_forward_selection",
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
