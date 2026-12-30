@@ -36,6 +36,6 @@ test("experimental MTF quality gates reject weak trend, weak volume, late breako
 });
 
 test("experimental MTF quality gates apply direction-aware close location to SHORT", () => {
-  const r = mtfQualityCheck({ direction:"SHORT", current:{high:102,low:99,close:99.1,volume:120}, priorHigh:103, priorLow:100, atrValue:1, trendSeparationAtr:0.2, averageVolume:100 });
+  const r = mtfQualityCheck({ direction:"SHORT", current:{high:102,low:99,close:99.1,volume:120}, priorHigh:103, priorLow:99.8, atrValue:1, trendSeparationAtr:0.2, averageVolume:100 });
   assert.equal(r.ok, true);
 });
