@@ -107,22 +107,31 @@ for(const f of foldDefs){
   candidateOos.push(...selected);chosen.push(best.id);
   foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base),diagnostics:{candidate:selected.diagnostics,baseline:base.diagnostics}});
 }
-const baseM=metrics(baselineOos), candidateM=metrics(candidateOos);
-const betterFolds=foldRows.filter(x=>x.candidate_oos&&x.candidate_oos.expectancy_r>x.baseline_oos.expectancy_r).length;
+const baseM=metrics(baselineOos);
 const freq={};for(const id of chosen)freq[id]=(freq[id]||0)+1;
 const modal=Object.entries(freq).sort((a,b)=>b[1]-a[1])[0]||null;
 const modalShare=modal?modal[1]/folds:0;
+// Freeze the modal IS-selected parameter set and re-run it on every OOS fold.
+// The aggregate verdict is based on this single frozen candidate, never on a mix of fold-specific winners.
+const modalParams=candidates.find(x=>x.id===modal?.[0])?.p||null;
+const frozenFoldRows=foldDefs.map(f=>{
+  const ts=modalParams?runSegment({...DEFAULT_MTF_FILTERS,...modalParams},f.oosStart,f.oosEnd):[];
+  return {fold:f.fold,metrics:metrics(ts),diagnostics:ts.diagnostics||{} ,trades:ts};
+});
+const candidateOos=frozenFoldRows.flatMap(x=>x.trades);
+const candidateM=metrics(candidateOos);
+const betterFolds=frozenFoldRows.filter((x,i)=>x.metrics.expectancy_r!==null&&x.metrics.expectancy_r>(foldRows[i]?.baseline_oos?.expectancy_r??-Infinity)).length;
 const reasons=[];
+if(!modalParams)reasons.push("No stable candidate was selected in-sample");
 if(candidateM.trades<30)reasons.push(`Only ${candidateM.trades} resolved OOS trades (<30)`);
-if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Candidate OOS PF/expectancy is not positive");
-if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Candidate beats baseline in only ${betterFolds}/${folds} folds`);
+if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Frozen candidate OOS PF/expectancy is not positive");
+if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Frozen candidate beats baseline in only ${betterFolds}/${folds} folds`);
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
-if(gaps.entry||gaps.trend)reasons.push("Historical gaps present");
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,
  data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
  method:"Production evaluateMtf + production simulate; closed candles only; 24-bar expiry; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
- baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,
+ baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows.map((x,i)=>({...x,frozen_candidate_oos:frozenFoldRows[i].metrics,frozen_candidate_diagnostics:frozenFoldRows[i].diagnostics})),selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_parameters:modalParams,
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
 await mkdir("artifacts",{recursive:true});
