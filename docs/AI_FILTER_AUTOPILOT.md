@@ -99,7 +99,19 @@ Start with the three existing local ML estimators plus the statistical optimizer
 
 A multi-model council is useful for independent critique, code review and hypothesis generation. It is not a substitute for reproducible statistical evidence. Model disagreement should lower confidence or cause abstention, never be averaged into a fabricated probability.
 
-## 8. Required delivery sequence
+## 8. Existing ML evidence (2026-12-17 report)
+
+The committed multi-market competition report tested nine engines across nine market/timeframe combinations (81 comparisons) with Bonferroni correction. No engine reached `ELIGIBLE_FOR_SHADOW_PROMOTION`.
+
+Examples:
+- ETH 1h Random Forest: 27 OOS trades, PF 2.252 and +11.982R, but rejected for insufficient sample and multiple-testing significance.
+- ETH 1h decision center: 38 OOS trades, PF 1.385 and +6.537R, but rejected because the result was not significant after correction and did not beat baseline with 95% confidence.
+- SOL 1h baseline: 90 OOS trades, PF 1.065 and +2.813R, but positive expectancy appeared in only 2/4 folds.
+- Most other ML and rule-engine results were negative or had too few trades.
+
+This is evidence that the project already contains real ML experiments, but none has demonstrated a sufficiently robust edge for promotion. The report is historical and must not be presented as current live performance.
+
+## 9. Required delivery sequence
 
 1. Correct live-cadence and censored-trade handling in the MTF research harness.
 2. Build a candidate schema that covers filter enable/disable, weights, required flags, parameters and MTF parameters.
@@ -110,7 +122,7 @@ A multi-model council is useful for independent critique, code review and hypoth
 7. Test on historical OOS data, then live shadow; only then consider automatic activation.
 8. Keep signal issuance paused until the owner deliberately resumes it after reviewing the verified release evidence.
 
-## 9. Acceptance criteria
+## 10. Acceptance criteria
 
 The feature is not complete until:
 - a filter can be automatically disabled or enabled in a research candidate and its parameters can be tuned;
