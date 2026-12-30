@@ -23,7 +23,7 @@ if (entry.length < 5000 || trend.length < 60) throw new Error(`Insufficient hist
 const gapCount = (xs, s) => xs.slice(1).reduce((n,c,i)=>n+(c.ts-xs[i].ts===s?0:1),0);
 const gaps = { entry: gapCount(entry,step), trend: gapCount(trend,hstep) };
 console.log(`Loaded entry=${entry.length}, trend=${trend.length}, funding=${funding.length}, gaps=${JSON.stringify(gaps)}`);
-if (gaps.entry || gaps.trend) throw new Error("Historical candle gaps found. Refusing to optimise on incomplete history.");
+// Do not fabricate missing candles. Exclude every signal window containing a gap and never simulate a trade across a gap.
 
 const candidates = [
   { id:"baseline", p:{} },
@@ -51,20 +51,34 @@ const trendAt = (now) => {
   while(lo<hi){const m=(lo+hi)>>1;if(trend[m].ts+hstep<=now)lo=m+1;else hi=m;}
   return trend.slice(Math.max(0,lo-180),lo);
 };
+const hasGap = (xs, interval) => xs.some((c,i)=>i>0&&c.ts-xs[i-1].ts!==interval);
+const nextEntryGap = new Array(entry.length).fill(entry.length);
+let nextGap = entry.length;
+for(let i=entry.length-1;i>0;i--){
+  if(entry[i].ts-entry[i-1].ts!==step)nextGap=i;
+  nextEntryGap[i-1]=nextGap;
+}
 function runSegment(filters, from, to) {
   const trades=[]; let busyUntil=-1;
+  const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0};
   for(let i=from;i<to;i++){
     if(i<=busyUntil)continue;
     const c=entry[i], now=c.ts+step, tc=trendAt(now);
     if(tc.length<60)continue;
+    if(hasGap(tc,hstep)){diagnostics.skipped_trend_gap_windows++;continue;}
     const ec=entry.slice(Math.max(0,i-179),i+1);
+    if(hasGap(ec,step)){diagnostics.skipped_entry_gap_windows++;continue;}
     const d=evaluateMtf({symbol,profile:"scalp5",trendCandles:tc,entryCandles:ec,now,fee,slippageBps,filters});
     if(d.decision!=="LONG"&&d.decision!=="SHORT")continue;
-    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,entry.slice(i+1,to),24,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
-    if(r.result_r===null)continue;
+    const gapAt=nextEntryGap[i];
+    const futureEnd=Math.min(to,gapAt);
+    const future=entry.slice(i+1,futureEnd);
+    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,24,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
+    if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;continue;}
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     busyUntil=i+r.bars_held+1;
   }
+  trades.diagnostics=diagnostics;
   return trades;
 }
 function metrics(ts){
@@ -91,7 +105,7 @@ for(const f of foldDefs){
   if(!best){foldRows.push({fold:f.fold,selected:null,baseline_oos:metrics(base),note:"No IS candidate reached five resolved trades"});continue;}
   const selected=runSegment({...DEFAULT_MTF_FILTERS,...best.p},f.oosStart,f.oosEnd);
   candidateOos.push(...selected);chosen.push(best.id);
-  foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base)});
+  foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base),diagnostics:{candidate:selected.diagnostics,baseline:base.diagnostics}});
 }
 const baseM=metrics(baselineOos), candidateM=metrics(candidateOos);
 const betterFolds=foldRows.filter(x=>x.candidate_oos&&x.candidate_oos.expectancy_r>x.baseline_oos.expectancy_r).length;
@@ -106,7 +120,7 @@ if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in
 if(gaps.entry||gaps.trend)reasons.push("Historical gaps present");
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,
- data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps},
+ data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
  method:"Production evaluateMtf + production simulate; closed candles only; 24-bar expiry; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
  baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
