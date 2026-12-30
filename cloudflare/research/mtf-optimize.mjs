@@ -62,7 +62,7 @@ for(let i=entry.length-1;i>0;i--){
   nextEntryGap[i-1]=nextGap;
 }
 function runSegment(filters, from, to) {
-  const trades=[]; let busyUntil=-1;
+  const trades=[]; let busyUntil=-1; const dailyR=new Map();
   const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0};
   for(let i=from;i<to;i++){
     if(i<=busyUntil)continue;
@@ -78,7 +78,7 @@ function runSegment(filters, from, to) {
     const gapAt=nextEntryGap[i];
     const futureEnd=Math.min(to,gapAt);
     const future=entry.slice(i+1,futureEnd);
-    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,24,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
+    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
     if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;continue;}
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);
