@@ -9,7 +9,9 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const db = env.DB, mode = await mtfMode(db);
   if (!mode.active) return { active: false, scanned: 0, symbols: 0 };
   const profile = mode.profile || "scalp", preset = MTF_PRESETS[profile] || MTF_PRESETS.scalp;
-  const filterConfig = normalizeMtfFilters(await kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+  const storedFilterConfig = await kvGet(db, "mtf:filters", null);
+  const filterConfig = normalizeMtfFilters(storedFilterConfig || DEFAULT_MTF_FILTERS);
+  if (!storedFilterConfig) await kvSet(db, "mtf:filters", filterConfig);
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
   const contracts = await kc.activeContracts();
