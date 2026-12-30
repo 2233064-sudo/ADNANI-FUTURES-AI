@@ -3,7 +3,8 @@ import { KuCoin, tfMs } from "../src/kucoin.js";
 import { evaluateMtf, DEFAULT_MTF_FILTERS } from "../src/mtf_strategy.js";
 import { simulate } from "../src/sim.js";
 
-// Trigger research workflow on branch updates; all settings remain read-only.\nconst symbol = process.env.SYMBOL || "XBTUSDTM";
+// Trigger research workflow on branch updates; all settings remain read-only.
+const symbol = process.env.SYMBOL || "XBTUSDTM";
 const days = Number(process.env.DAYS || 90);
 const folds = Number(process.env.FOLDS || 4);
 const fee = Number(process.env.TAKER_FEE || 0.0006);
