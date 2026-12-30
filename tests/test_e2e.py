@@ -8,7 +8,16 @@ from adnani.settings_store import SettingsStore
 from .conftest import FakeClient
 
 
-def test_scan_cycle_writes_decisions(dbp, real):
+def test_scan_cycle_writes_decisions(dbp, real, monkeypatch):
+    # Anchor candle synchronization to the recorded fixture, not wall-clock time.
+    # Otherwise the fixture ages out and the scanner has too few bars for EMA warm-up.
+    from adnani import marketdata as md
+    from adnani.exchange.kucoin import tf_ms
+    original_sync = md.sync_candles
+    fixture_now = real["1h"][-1].ts + 2 * tf_ms("1h")
+    def sync_at_fixture_time(client, db_path, symbol, tf, bars=500, now_ms=None):
+        return original_sync(client, db_path, symbol, tf, bars, now_ms=fixture_now)
+    monkeypatch.setattr(md, "sync_candles", sync_at_fixture_time)
     st = SettingsStore(dbp)
     st.set("symbols", ["XBTUSDTM"], "test")
     st.set("timeframes", ["1h"], "test")

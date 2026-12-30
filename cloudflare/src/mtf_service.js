@@ -2,13 +2,16 @@
 import { KuCoin, tfMs, findGaps } from "./kucoin.js";
 import { snapshot, kvGet, kvSet, log } from "./store.js";
 import { lastClosedBar, selectUniverse, issue } from "./service.js";
-import { MTF_PRESETS, evaluateMtf } from "./mtf_strategy.js";
+import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, evaluateMtf } from "./mtf_strategy.js";
 import { mtfMode } from "./mtf_mode.js";
 
 export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSymbols = 10, notify = async () => {} } = {}) {
   const db = env.DB, mode = await mtfMode(db);
   if (!mode.active) return { active: false, scanned: 0, symbols: 0 };
   const profile = mode.profile || "scalp", preset = MTF_PRESETS[profile] || MTF_PRESETS.scalp;
+  const storedFilterConfig = await kvGet(db, "mtf:filters", null);
+  const filterConfig = normalizeMtfFilters(storedFilterConfig || DEFAULT_MTF_FILTERS);
+  if (!storedFilterConfig) await kvSet(db, "mtf:filters", filterConfig);
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
   const contracts = await kc.activeContracts();
@@ -32,7 +35,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       const staleLimit = Math.max(1, Number(s.max_signal_delay_min) || 15);
       let d = gaps ? { decision: "WAIT", reason: "شکاف در داده کندل؛ تحلیل متوقف شد." } :
         lateMin > staleLimit ? { decision: "WAIT", reason: `کندل ورود ${Math.round(lateMin)} دقیقه قدیمی است.` } :
-        evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps });
+        evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: filterConfig });
       const stale = !entryCandles.length || entryCandles.at(-1)?.ts !== entryEnd || !trendCandles.length || trendCandles.at(-1)?.ts !== trendEnd;
       if (stale) { d.decision = "WAIT"; d.reason = "کندل بسته‌شده مورد انتظار دریافت نشد؛ داده قدیمی است."; }
       let signal = null, issueReason = d.reason || "بدون تریگر";
