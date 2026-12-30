@@ -24,9 +24,8 @@ jobs:
       - name: Run existing Cloudflare regression tests
         working-directory: cloudflare
         run: node --test test/*.test.js
-      - name: Run isolated production-MTF walk-forward research
+      - name: Run 90-day MTF walk-forward research on three liquid symbols
         env:
-          SYMBOL: XBTUSDTM
           DAYS: "90"
           FOLDS: "4"
           TAKER_FEE: "0.0006"
@@ -34,12 +33,17 @@ jobs:
           EXPIRY_BARS: "24"
           COOLDOWN_BARS: "3"
           MAX_DAILY_LOSS_R: "3"
-        run: node cloudflare/research/mtf-optimize.mjs
-      - name: Upload research report
+        run: |
+          set -euo pipefail
+          for symbol in XBTUSDTM ETHUSDTM SOLUSDTM; do
+            echo "=== MTF research: $symbol ==="
+            SYMBOL="$symbol" node cloudflare/research/mtf-optimize.mjs
+          done
+      - name: Upload research reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mtf-filter-optimization-report
-          path: artifacts/mtf-optimization-report.json
+          name: mtf-filter-optimization-three-symbols
+          path: artifacts/mtf-optimization-*.json
           if-no-files-found: warn
           retention-days: 30
