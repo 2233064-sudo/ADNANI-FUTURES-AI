@@ -2,6 +2,7 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { KuCoin, tfMs } from "../src/kucoin.js";
 import { evaluateMtf, DEFAULT_MTF_FILTERS } from "../src/mtf_strategy.js";
 import { simulate } from "../src/sim.js";
+import { features as buildFeatures, regime as classifyRegime } from "../src/engines.js";
 
 // Trigger research workflow on branch updates; all settings remain read-only.
 const symbol = process.env.SYMBOL || "XBTUSDTM";
@@ -64,10 +65,26 @@ const foldDefs = Array.from({length:folds},(_,k)=>{
   const o0=firstIndex+k*oosSpan, o1=k===folds-1?entry.length:o0+oosSpan;
   return {fold:k,isStart:180,isEnd:o0-24,oosStart:o0,oosEnd:o1};
 });
-const trendAt = (now) => {
+// Precompute 4h regime labels using only candles closed at each historical point.
+const trendRegimes = trend.map((_,i) => {
+  const from = Math.max(0, i - 219);
+  const history = trend.slice(from, i + 1);
+  if (history.length < 211) return "UNKNOWN";
+  const f = buildFeatures(history, htf);
+  return classifyRegime(f);
+});
+const trendIndexAt = (now) => {
   let lo=0,hi=trend.length;
   while(lo<hi){const m=(lo+hi)>>1;if(trend[m].ts+hstep<=now)lo=m+1;else hi=m;}
-  return trend.slice(Math.max(0,lo-180),lo);
+  return lo-1;
+};
+const trendAt = (now) => {
+  const i = trendIndexAt(now);
+  return trend.slice(Math.max(0,i-179),i+1);
+};
+const regimeAt = (now) => {
+  const i = trendIndexAt(now);
+  return i >= 0 ? (trendRegimes[i] || "UNKNOWN") : "UNKNOWN";
 };
 const hasGap = (xs, interval) => xs.some((c,i)=>i>0&&c.ts-xs[i-1].ts!==interval);
 
@@ -101,7 +118,7 @@ function runSegment(filters, from, to) {
     if(!scanDue[i])continue;
     diagnostics.scheduled_scan_bars++;
     if(i<=busyUntil)continue;
-    const c=entry[i], now=c.ts+step, tc=trendAt(now);
+    const c=entry[i], now=c.ts+step, tc=trendAt(now), marketRegime=regimeAt(now);
     const entryDay=new Date(now).toISOString().slice(0,10);
     if((dailyR.get(entryDay)||0)<=-Math.abs(maxDailyLossR))continue;
     if(tc.length<60)continue;
@@ -115,7 +132,7 @@ function runSegment(filters, from, to) {
     const future=entry.slice(i+1,futureEnd);
     const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:false,expire:false});
     if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;break;}
-    trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
+    trades.push({symbol,direction:d.decision,regime:marketRegime,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);
     dailyR.set(exitDay,(dailyR.get(exitDay)||0)+r.result_r);
     busyUntil=i+r.bars_held+cooldownBars;
@@ -157,6 +174,7 @@ for(const f of foldDefs){
 const baseM=metrics(baselineOos);
 const candidateOos=walkForwardOos;
 const candidateM=metrics(candidateOos);
+const byRegime = (trades) => Object.fromEntries([...new Set(trades.map(t=>t.regime || "UNKNOWN"))].sort().map(rg=>[rg,metrics(trades.filter(t=>t.regime===rg))]));
 const freq={};for(const id of chosen)freq[id]=(freq[id]||0)+1;
 const modal=Object.entries(freq).sort((a,b)=>b[1]-a[1])[0]||null;
 const modalShare=modal?modal[1]/folds:0;
@@ -174,8 +192,8 @@ if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,issuance_window_bars:expiryBars,position_expiry:"disabled_after_entry (matches live tracker)",cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
  data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,scheduled_scans:scheduledScans,scan_cadence:scanCadence,scheduler_model:"10 symbols per 1-minute cron tick across 75 symbols; alternating 7m/8m per-symbol revisit; evaluate latest closed 5m candle available at scan time",policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
- method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; per-symbol live scan cadence approximated as alternating 7m/8m revisits with latest-closed-5m-bar semantics; no pooled modal-candidate replay; no settings writes.",
- baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_share:modalShare,candidate_oos_policy:"fold_specific_walk_forward_selection",
+ method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; per-symbol live scan cadence approximated as alternating 7m/8m revisits with latest-closed-5m-bar semantics; market regime is derived from past-only 4h features; no pooled modal-candidate replay; no settings writes.",
+ baseline_oos:baseM,candidate_oos:candidateM,baseline_by_regime:byRegime(baselineOos),candidate_by_regime:byRegime(candidateOos),folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_share:modalShare,candidate_oos_policy:"fold_specific_walk_forward_selection",
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
 };
 await mkdir("artifacts",{recursive:true});
