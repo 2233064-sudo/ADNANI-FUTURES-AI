@@ -1,0 +1,115 @@
+import { writeFile, mkdir } from "node:fs/promises";
+import { KuCoin, tfMs } from "../src/kucoin.js";
+import { evaluateMtf, DEFAULT_MTF_FILTERS } from "../src/mtf_strategy.js";
+import { simulate } from "../src/sim.js";
+
+const symbol = process.env.SYMBOL || "XBTUSDTM";
+const days = Number(process.env.DAYS || 90);
+const folds = Number(process.env.FOLDS || 4);
+const fee = Number(process.env.TAKER_FEE || 0.0006);
+const slippageBps = Number(process.env.SLIPPAGE_BPS || 3);
+const tf = "5m", htf = "4h", step = tfMs(tf), hstep = tfMs(htf);
+const kc = new KuCoin();
+const end = Math.floor(Date.now() / step) * step - step;
+const start = end - days * 86400000;
+console.log(`Downloading ${symbol} ${days}d 5m + 4h closed KuCoin candles...`);
+const [entry, trend, funding] = await Promise.all([
+  kc.klines(symbol, tf, start, end, { nowMs: Date.now(), maxPages: 200 }),
+  kc.klines(symbol, htf, start - 400 * hstep, end, { nowMs: Date.now(), maxPages: 20 }),
+  kc.fundingHistory(symbol, start - 86400000, end + 86400000),
+]);
+if (entry.length < 5000 || trend.length < 60) throw new Error(`Insufficient history: entry=${entry.length}, trend=${trend.length}`);
+const gapCount = (xs, s) => xs.slice(1).reduce((n,c,i)=>n+(c.ts-xs[i].ts===s?0:1),0);
+const gaps = { entry: gapCount(entry,step), trend: gapCount(trend,hstep) };
+console.log(`Loaded entry=${entry.length}, trend=${trend.length}, funding=${funding.length}, gaps=${JSON.stringify(gaps)}`);
+if (gaps.entry || gaps.trend) throw new Error("Historical candle gaps found. Refusing to optimise on incomplete history.");
+
+const candidates = [
+  { id:"baseline", p:{} },
+  { id:"ema15_40_break4", p:{ema_fast:15,ema_slow:40,breakout_lookback:4} },
+  { id:"ema20_50_break4", p:{ema_fast:20,ema_slow:50,breakout_lookback:4} },
+  { id:"ema20_50_break7", p:{ema_fast:20,ema_slow:50,breakout_lookback:7} },
+  { id:"ema25_60_break5", p:{ema_fast:25,ema_slow:60,breakout_lookback:5} },
+  { id:"stop6_buffer20", p:{stop_lookback:6,stop_buffer_atr:0.20} },
+  { id:"stop10_buffer35", p:{stop_lookback:10,stop_buffer_atr:0.35} },
+  { id:"candle50_range08", p:{candle_body_ratio:0.50,candle_range_atr:0.8} },
+  { id:"candle60_range10", p:{candle_body_ratio:0.60,candle_range_atr:1.0} },
+  { id:"targets125_25", p:{tp1_r:1.25,tp2_r:2.5,min_net_rr:1.25} },
+  { id:"targets175_35", p:{tp1_r:1.75,tp2_r:3.5,min_net_rr:1.5} },
+  { id:"combined_conservative", p:{ema_fast:25,ema_slow:60,breakout_lookback:7,stop_lookback:10,stop_buffer_atr:0.30,candle_body_ratio:0.60,candle_range_atr:1.0,tp1_r:1.5,tp2_r:3.0,min_net_rr:1.5} },
+];
+const firstIndex = Math.max(180, Math.floor(entry.length * 0.35));
+const oosSpan = Math.floor((entry.length - firstIndex) / folds);
+if (oosSpan < 500) throw new Error("Insufficient OOS span per fold");
+const foldDefs = Array.from({length:folds},(_,k)=>{
+  const o0=firstIndex+k*oosSpan, o1=k===folds-1?entry.length:o0+oosSpan;
+  return {fold:k,isStart:180,isEnd:o0-24,oosStart:o0,oosEnd:o1};
+});
+const trendAt = (now) => {
+  let lo=0,hi=trend.length;
+  while(lo<hi){const m=(lo+hi)>>1;if(trend[m].ts+hstep<=now)lo=m+1;else hi=m;}
+  return trend.slice(Math.max(0,lo-180),lo);
+};
+function runSegment(filters, from, to) {
+  const trades=[]; let busyUntil=-1;
+  for(let i=from;i<to;i++){
+    if(i<=busyUntil)continue;
+    const c=entry[i], now=c.ts+step, tc=trendAt(now);
+    if(tc.length<60)continue;
+    const ec=entry.slice(Math.max(0,i-179),i+1);
+    const d=evaluateMtf({symbol,profile:"scalp5",trendCandles:tc,entryCandles:ec,now,fee,slippageBps,filters});
+    if(d.decision!=="LONG"&&d.decision!=="SHORT")continue;
+    const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,entry.slice(i+1,to),24,{fee,slipBps:slippageBps,funding,finalize:true,expire:true});
+    if(r.result_r===null)continue;
+    trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
+    busyUntil=i+r.bars_held+1;
+  }
+  return trades;
+}
+function metrics(ts){
+ const rs=ts.map(x=>x.result_r),wins=rs.filter(x=>x>0),loss=rs.filter(x=>x<=0),grossWin=wins.reduce((a,b)=>a+b,0),grossLoss=-loss.reduce((a,b)=>a+b,0);
+ let eq=0,peak=0,dd=0;for(const x of rs){eq+=x;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq);}
+ return {trades:rs.length,wins:wins.length,losses:loss.length,win_rate:rs.length?wins.length/rs.length:null,pf:grossLoss?grossWin/grossLoss:null,net_r:rs.reduce((a,b)=>a+b,0),expectancy_r:rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:null,max_drawdown_r:dd};
+}
+const foldRows=[], chosen=[];
+const baselineOos=[];
+const candidateOos=[];
+for(const f of foldDefs){
+  console.log(`Fold ${f.fold+1}/${folds}: selecting on ${f.isEnd-f.isStart} IS bars...`);
+  let best=null;
+  for(const cand of candidates){
+    const ts=runSegment({...DEFAULT_MTF_FILTERS,...cand.p},f.isStart,f.isEnd);
+    const m=metrics(ts);
+    if(m.trades>=5&&m.expectancy_r!==null&&Number.isFinite(m.expectancy_r)){
+      const score=(m.pf??0)>0?m.expectancy_r:-Infinity;
+      if(best===null||score>best.metrics.expectancy_r)best={id:cand.id,p:cand.p,metrics:m};
+    }
+  }
+  const base=runSegment(DEFAULT_MTF_FILTERS,f.oosStart,f.oosEnd);
+  baselineOos.push(...base);
+  if(!best){foldRows.push({fold:f.fold,selected:null,baseline_oos:metrics(base),note:"No IS candidate reached five resolved trades"});continue;}
+  const selected=runSegment({...DEFAULT_MTF_FILTERS,...best.p},f.oosStart,f.oosEnd);
+  candidateOos.push(...selected);chosen.push(best.id);
+  foldRows.push({fold:f.fold,selected:best.id,parameters:best.p,is:best.metrics,candidate_oos:metrics(selected),baseline_oos:metrics(base)});
+}
+const baseM=metrics(baselineOos), candidateM=metrics(candidateOos);
+const betterFolds=foldRows.filter(x=>x.candidate_oos&&x.candidate_oos.expectancy_r>x.baseline_oos.expectancy_r).length;
+const freq={};for(const id of chosen)freq[id]=(freq[id]||0)+1;
+const modal=Object.entries(freq).sort((a,b)=>b[1]-a[1])[0]||null;
+const modalShare=modal?modal[1]/folds:0;
+const reasons=[];
+if(candidateM.trades<30)reasons.push(`Only ${candidateM.trades} resolved OOS trades (<30)`);
+if(!(candidateM.pf>1&&candidateM.expectancy_r>0))reasons.push("Candidate OOS PF/expectancy is not positive");
+if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Candidate beats baseline in only ${betterFolds}/${folds} folds`);
+if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
+if(gaps.entry||gaps.trend)reasons.push("Historical gaps present");
+const report={
+ generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,
+ data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps},
+ method:"Production evaluateMtf + production simulate; closed candles only; 24-bar expiry; fee/slippage/historical funding; anchored purged walk-forward; IS-only selection; no settings writes.",
+ baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,
+ verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
+};
+await mkdir("artifacts",{recursive:true});
+await writeFile("artifacts/mtf-optimization-report.json",JSON.stringify(report,null,2));
+console.log(JSON.stringify({baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,verdict:report.verdict,reasons},null,2));
