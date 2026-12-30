@@ -8,6 +8,9 @@ on:
       - "cloudflare/src/mtf_strategy.js"
       - "cloudflare/src/sim.js"
       - ".github/workflows/isolated-mtf-filter-research.yml"
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
   actions: read
@@ -20,6 +23,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Build generated Cloudflare modules
+        working-directory: cloudflare
+        run: node build.mjs
       - name: Run existing Cloudflare regression tests
         working-directory: cloudflare
         run: node --test test/*.test.js
