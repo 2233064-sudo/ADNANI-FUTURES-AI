@@ -47,27 +47,34 @@ test("research council gates and baseline evidence are required", () => {
       ai_panel: { adjudication: { engines: { E_mtf: { decision: "KEEP_SHADOW_AND_RESEARCH" } } } },
     },
   };
-  assert.equal(councilEngineQualification(state, "baseline").allowed, false, "positive Shadow metrics must not substitute for OOS proof");
+  const context = { symbol: "BTCUSDTM", timeframe: "1h" };
+  assert.equal(councilEngineQualification(state, "baseline", undefined, context).allowed, false, "positive Shadow metrics must not substitute for OOS proof");
   const qualified = { ...state, last_report: { ...state.last_report, oos_evidence: [{
-    id: 1, engine: "baseline", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    id: 1, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
     oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] },
     verdict: { bootstrap_p: 0.03 },
   }] } };
-  assert.equal(councilEngineQualification(qualified, "baseline").allowed, true);
+  assert.equal(councilEngineQualification(qualified, "baseline", undefined, context).allowed, true);
+  assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "ETHUSDTM", timeframe: "1h" }).allowed, false,
+    "BTC OOS proof must never qualify an ETH candidate");
+  assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "BTCUSDTM", timeframe: "15m" }).allowed, false,
+    "1h OOS proof must never qualify a 15m candidate");
+  assert.equal(councilEngineQualification(qualified, "baseline", undefined, null).allowed, false,
+    "missing candidate identity fails closed");
   assert.equal(councilEngineQualification(qualified, "baseline", {
     trades: 92, profit_factor: 0.8487, expectancy_r: -0.0814,
-  }).allowed, false, "fresh negative shadow performance overrides a stale positive council snapshot");
-  assert.equal(councilEngineQualification(qualified, "baseline", null).allowed, false, "live metric query failure fails closed");
+  }, context).allowed, false, "fresh negative pair-specific shadow performance overrides a stale positive council snapshot");
+  assert.equal(councilEngineQualification(qualified, "baseline", null, context).allowed, false, "live metric query failure fails closed");
   assert.equal(councilEngineQualification(qualified, "baseline", {
     trades: 42, profit_factor: 1.35, expectancy_r: 0.11,
-  }).allowed, true, "fresh positive shadow performance can satisfy the live evidence gate");
+  }, context).allowed, true, "fresh positive pair-specific shadow performance can satisfy the live evidence gate");
   for (const invalid of [
     { oos: { trades: 29, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
     { oos: { trades: 36, pf: 0.9, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
     { oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, -0.01, 0.17] }, verdict: { bootstrap_p: 0.03 } },
     { oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.08 } },
   ]) {
-    assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, oos_evidence: [{ id: 2, engine: "baseline", status: "ELIGIBLE_FOR_SHADOW_PROMOTION", ...invalid }] } }, "baseline").allowed, false);
+    assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, oos_evidence: [{ id: 2, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION", ...invalid }] } }, "baseline", undefined, context).allowed, false);
   }
   assert.equal(councilEngineQualification(state, "E_mtf").allowed, false);
   assert.equal(councilEngineQualification({ ...state, enabled: false }, "baseline").allowed, false);
