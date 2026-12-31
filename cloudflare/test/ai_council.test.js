@@ -326,16 +326,16 @@ test("live shadow qualification names only non-baseline engines meeting all thre
     cohort: "shadow_rows_created_within_window",
     engines: {
       baseline: { trades: 37, profit_factor: 2.34, expectancy_r: 0.392 },
-      A_math: { trades: 154, profit_factor: 0.82, expectancy_r: -0.098 },
-      B_smc: { trades: 199, profit_factor: 0.98, expectancy_r: -0.007 },
+      A_math: { trades: 154, profit_factor: 1.08, expectancy_r: 0.02, delta_expectancy_vs_baseline: -0.01 },
+      B_smc: { trades: 199, profit_factor: 1.01, expectancy_r: 0.004, delta_expectancy_vs_baseline: 0.001 },
       C_quant: { trades: 55, profit_factor: 0.75, expectancy_r: -0.115 },
       D_orderflow: { trades: 310, profit_factor: 0.79, expectancy_r: -0.111 },
       E_mtf: { trades: 62, profit_factor: 0.95, expectancy_r: -0.028 },
       center: { trades: 3, profit_factor: 1.12, expectancy_r: 0.043 },
     }
   }});
-  assert.deepEqual(report.validated_live_shadow_engines, []);
-  assert.match(report.seats.find((s) => s.id === "skeptic").finding, /هیچ موتور Shadow/);
+  assert.deepEqual(report.preliminary_live_shadow_screen_passes, ["B_smc"]);
+  assert.match(report.seats.find((s) => s.id === "skeptic").finding, /غربال مقدماتی زنده/);
   assert.equal(report.engine_evidence_scope.days, 90);
   assert.equal(report.engine_evidence_scope.cohort, "shadow_rows_created_within_window");
 });
