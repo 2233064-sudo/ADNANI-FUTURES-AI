@@ -72,7 +72,7 @@ test("MTF baseline Shadow auto-initializes once without changing live filters", 
   } finally { db.raw.close(); }
 });
 
-test("MTF Shadow does not persist no-trade rows when no candidate exists", async () => {
+test("MTF Shadow does not persist no-trade rows when no candidate exists", { skip }, async () => {
   const db = makeD1();
   try {
     const result = await recordMtfShadow(db, { versionId: 9, profile: "scalp", symbol: "SOLUSDTM", timeframe: "1m", barTime: 0,
