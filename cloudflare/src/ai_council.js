@@ -93,9 +93,9 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
     if (!id || id === "baseline") continue;
     const o = row.oos || {};
     const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
-    const passes = Number(o.trades) >= 30 && Number(o.pf) > 1 && Number(o.expectancy_r) > 0 &&
-      folds.length >= 3 && folds.every((v) => v > 0) &&
-      Number.isFinite(Number(row.verdict?.bootstrap_p)) && Number(row.verdict.bootstrap_p) <= 0.05;
+    const passes = row.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && Number(o.trades) >= 30 && Number(o.pf) > 1 && Number(o.expectancy_r) > 0 &&
+      folds.length >= 3 && folds.every((v) => v > 0) && row.verdict?.bootstrap_p != null &&
+      Number.isFinite(Number(row.verdict.bootstrap_p)) && Number(row.verdict.bootstrap_p) <= 0.05;
     const prev = byEngine[id];
     if (!prev || Number(row.id) > Number(prev.id)) {
       byEngine[id] = { symbol: row.symbol, timeframe: row.timeframe, trades: Number(o.trades) || 0, pf: o.pf ?? null,
@@ -136,7 +136,7 @@ async function loadOosEvidence(db) {
 export function formatCouncilReport(state, report = state.last_report) {
   const panel = report?.ai_panel;
   const deliberation = report?.ai_panel?.adjudication;
-  const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه: ${state.last_cycle_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
