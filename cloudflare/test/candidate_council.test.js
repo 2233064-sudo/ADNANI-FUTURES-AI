@@ -6,7 +6,7 @@ import { parseReport } from "../src/api_engines.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
-  model: ["Gemma 4", "Llama 3.3 70B", "Qwen 3.8 27B"][i],
+  model: ["Meta Llama 3.3 70B", "DeepSeek R1 Distill Qwen 32B", "Hermes 2 Pro Mistral 7B"][i],
   status: "OK", candidate_id: candidate.id, vote, reason: "evidence reviewed",
 }));
 
