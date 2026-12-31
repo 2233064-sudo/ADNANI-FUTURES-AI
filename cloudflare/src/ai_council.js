@@ -223,12 +223,14 @@ export function formatCouncilReport(state, report = state.last_report) {
   if (deliberation) {
     lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `رأی ساختاریافته معتبر: ${deliberation.valid_structured_reviews ?? 0}/3`, `مواضع معتبر: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
     for (const [id, item] of Object.entries(deliberation.engines || {})) {
-      const pairs = (item.oos_pairs || []).map((p) => {
+      const pairItems = item.oos_pairs || [];
+      const pairs = pairItems.slice(0, 2).map((p) => {
         const ci = p.expectancy_ci95;
-        const ciText = ci ? `، CI95 [${ci.lower}, ${ci.upper}]` : "، CI95 ناموجود";
+        const ciText = ci ? `, CI95 [${ci.lower}, ${ci.upper}]` : "، CI95 ناموجود";
         return `${p.symbol}/${p.timeframe}: OOS ${p.oos_trades} معامله، PF ${p.oos_pf ?? "-"}، امیدریاضی ${p.oos_expectancy_r ?? "-"}${ciText}، p_adj=${p.bootstrap_p_adjusted ?? "-"}؛ زنده هم‌نماد ${p.live_trades} معامله؛ ${p.decision}`;
       }).join(" | ");
-      lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}`);
+      const more = pairItems.length > 2 ? `؛ ${pairItems.length - 2} جفت دیگر در گزارش کامل` : "";
+      lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}${more}`);
     }
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
