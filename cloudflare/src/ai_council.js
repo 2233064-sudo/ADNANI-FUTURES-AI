@@ -313,12 +313,16 @@ export function formatCouncilReport(state, report = state.last_report) {
     }
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
     const autonomous = state.autonomous_issuance_enabled === true;
+    const panelReady = state.external_inference_enabled === true && autonomous && state.enabled && !ownerPause &&
+      report.gates?.data_healthy === true && report.gates?.risk_safe === true &&
+      report.gates?.sample_sufficient === true && report.gates?.evidence_positive === true &&
+      report.ai_panel?.success_count === 3 && report.ai_panel?.valid_review_count === 3;
     if (deliberation?.baseline_oos_pairs?.length) {
       lines.push("📌 <b>صلاحیت Baseline به تفکیک نماد/تایم‌فریم:</b>");
       for (const p of deliberation.baseline_oos_pairs.slice(0, 8)) lines.push(`• ${p.symbol}/${p.timeframe}: OOS ${p.status}، ${p.oos_trades} نتیجه، PF ${p.oos_pf ?? "-"}، E ${p.oos_expectancy_r ?? "-"}، p=${p.bootstrap_p ?? "-"}؛ زنده هم‌نماد ${p.live_trades} نتیجه؛ ${p.decision}`);
     }
     lines.push("━━━━━━━━━━━━━━",
-      `درگاه بررسی سه‌مدلی: <b>${autonomous && state.enabled && !ownerPause ? "فعال" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
+      `درگاه بررسی سه‌مدلی: <b>${panelReady ? "آماده بررسی نامزدهای واجد شرایط" : "متوقف یا فاقد تمام شروط لازم"}</b>`,
       `وضعیت صدور: <b>این گزارش مجوز صدور نیست؛ هر نامزد Baseline باید OOS همان نماد/تایم‌فریم، داده سالم، ریسک مجاز و رأی متفق سه مدل را جداگانه بگذراند.</b>`,
       `موتورهای Shadow: <b>فقط پژوهشی؛ ارتقا نیازمند OOS معتبر و تأیید مالک است.</b>`,
       `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
@@ -428,6 +432,11 @@ export async function runExternalPanel(env, report) {
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
   let state = await councilState(db);
+  const externalEnabled = String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() === "true";
+  if (state.external_inference_enabled !== externalEnabled) {
+    state = { ...state, external_inference_enabled: externalEnabled };
+    await store.kvSet(db, KEY, state);
+  }
   if (!state.enabled) return { skipped: "disabled" };
   const settings = await store.allSettings(db);
   const autonomousEnabled = String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true";
@@ -533,7 +542,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, external_inference_enabled: externalEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
