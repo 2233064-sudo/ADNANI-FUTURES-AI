@@ -3,7 +3,8 @@
 import * as store from "./store.js";
 import { liveStats } from "./api_engines.js";
 const KEY = "ai:council:state";
-const INTERVAL_MS = 15 * 60 * 1000;
+// Conservative free-tier safeguard: at most one three-model panel per UTC day.
+const INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AI_MODELS = Object.freeze([
   { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4" },
   { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
@@ -136,7 +137,7 @@ export async function runExternalPanel(env, report) {
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB, state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
-  if (!force && state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) return { skipped: "interval" };
+  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) return { skipped: "daily-free-tier-limit" };
   const settings = await store.allSettings(db), heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
   const stats = await db.prepare("SELECT COUNT(*) AS trades, SUM(CASE WHEN result_r>0 THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, AVG(result_r) AS expectancy_r FROM af_signals WHERE result_r IS NOT NULL AND closed_at>=?").bind(cutoff).first();
