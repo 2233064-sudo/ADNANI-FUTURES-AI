@@ -149,7 +149,7 @@ export async function issue(db, d, s, contract, fundingRate, options = {}) {
   if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
   if (s.paused) return [null, "scanner paused: owner safety stop has priority"];
   if (String(options.env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
-    const council = await runCandidateCouncil(options.env, db, d, options.evidence, options.now || Date.now());
+    const council = await runCandidateCouncil(options.env, db, { ...d, engine_id: options.engine || "baseline" }, options.evidence, options.now || Date.now());
     if (!council.allowed) {
       await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
       return [null, `AI council veto: ${council.reason}`];

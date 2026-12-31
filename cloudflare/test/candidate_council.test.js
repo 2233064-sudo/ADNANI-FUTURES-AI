@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adjudicateCandidate } from "../src/candidate_council.js";
+import { adjudicateCandidate, councilEngineQualification } from "../src/candidate_council.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
@@ -33,4 +33,19 @@ test("missing, malformed, or mismatched reviews fail closed", () => {
   const failed = votes(["SUPPORT_LONG", "SUPPORT_LONG", "SUPPORT_LONG"]);
   failed[2].status = "ERROR";
   assert.equal(adjudicateCandidate(candidate, failed).unanimous, false);
+});
+
+test("research council gates and baseline evidence are required", () => {
+  const state = {
+    enabled: true,
+    last_report: {
+      gates: { data_healthy: true, risk_safe: true, sample_sufficient: true, evidence_positive: true },
+      engine_evidence: { baseline: { trades: 39, profit_factor: 2.35, expectancy_r: 0.385 } },
+      ai_panel: { adjudication: { engines: { E_mtf: { decision: "KEEP_SHADOW_AND_RESEARCH" } } } },
+    },
+  };
+  assert.equal(councilEngineQualification(state, "baseline").allowed, true);
+  assert.equal(councilEngineQualification(state, "E_mtf").allowed, false);
+  assert.equal(councilEngineQualification({ ...state, enabled: false }, "baseline").allowed, false);
+  assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, gates: { ...state.last_report.gates, data_healthy: false } } }, "baseline").allowed, false);
 });
