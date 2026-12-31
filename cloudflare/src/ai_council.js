@@ -331,8 +331,10 @@ export async function runExternalPanel(env, report) {
       required: ["stance", "strongest_evidence", "main_concern", "validation_step"],
       additionalProperties: false
     } }, chat_template_kwargs: { enable_thinking: false } });
-    const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
-    if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
+    const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
+    const finding = typeof rawFinding === "string" ? rawFinding :
+      rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
+    if (!finding.trim()) throw new Error("empty model response");
     return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), review: parseReview(finding), usage: response?.usage || null };
   }));
   const models = results.map((result, index) => result.status === "fulfilled" ? result.value :
