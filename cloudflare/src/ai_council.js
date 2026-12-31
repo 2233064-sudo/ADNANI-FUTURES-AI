@@ -6,10 +6,11 @@ const KEY = "ai:council:state";
 // Conservative free-tier safeguard: at most one three-model panel per UTC day.
 const INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AI_MODELS = Object.freeze([
-  // These three Workers AI models are explicitly listed by Cloudflare as JSON Mode compatible.
-  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
-  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill Qwen 32B" },
-  { id: "@hf/nousresearch/hermes-2-pro-mistral-7b", name: "Hermes 2 Pro Mistral 7B" },
+  // Current, distinct model families already observed in this account's Workers AI usage.
+  // JSON is requested in the prompt and accepted only after strict local schema validation.
+  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B", jsonMode: false },
+  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4 26B", jsonMode: false },
+  { id: "@cf/zai-org/glm-4.7-flash", name: "Z.ai GLM 4.7 Flash", jsonMode: false },
 ]);
 const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "AI binding not configured", last_cycle_at: null, last_report: null, last_actor: null });
 const htmlSafe = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -304,6 +305,12 @@ export async function runExternalPanel(env, report) {
   const evidence = { verdict: report.verdict, metrics: report.metrics, gates: report.gates,
     engines: report.engine_evidence, oos_evidence: (report.oos_evidence || []).slice(0, 24),
     policy: "Research only. Never propose entries, orders, setting changes, or engine activation." };
+  const evidenceText = JSON.stringify(evidence);
+  // Hard input-size ceiling bounds inference work; oversized evidence fails closed without calls.
+  if (evidenceText.length > 12000) {
+    return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
+  }
   const lenses = [
     "تمرکز تو: اعتبار آماری، اندازه نمونه، PF، امیدریاضی و خطر بیش‌برازش.",
     "تمرکز تو: کیفیت داده، ساختار بازار، رژیم‌ها و سازگاری شواهد موتورهای Shadow.",
@@ -316,21 +323,11 @@ export async function runExternalPanel(env, report) {
       "Do not recommend LONG/SHORT entries. Do not authorize trades, configuration changes, or engine promotion.",
       lenses[index],
       'Return ONLY valid JSON: {"stance":"SUPPORT|CONCERN|NEUTRAL","strongest_evidence":"...","main_concern":"...","validation_step":"..."}',
-      JSON.stringify(evidence)].join("\n\n");
+      evidenceText].join("\n\n");
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
       { role: "user", content: prompt }
-    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_schema", json_schema: {
-      type: "object",
-      properties: {
-        stance: { type: "string", enum: ["SUPPORT", "CONCERN", "NEUTRAL"] },
-        strongest_evidence: { type: "string" },
-        main_concern: { type: "string" },
-        validation_step: { type: "string" }
-      },
-      required: ["stance", "strongest_evidence", "main_concern", "validation_step"],
-      additionalProperties: false
-    } }, chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 180, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
     const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
     const finding = typeof rawFinding === "string" ? rawFinding :
       rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
