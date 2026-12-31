@@ -438,3 +438,21 @@ test("missing model evidence snapshot is never replaced with a newer aggregate r
   assert.match(html, /آخرین به‌روزرسانی گزارش تجمیعی: 2026-12-31T12:38:19.242Z/);
   assert.doesNotMatch(html, /زمان مبنای شواهد مدل‌ها: 2026-12-31T12:38:19.242Z/);
 });
+
+
+test("council warns when aggregate evidence is newer than the last model review", () => {
+  const report = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T12:38:19.242Z", ai_panel: {
+    checked_at: "2026-12-31T12:12:14.660Z", evidence_snapshot_at: null, models: []
+  } };
+  const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_report: report });
+  assert.match(html, /گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است/);
+  assert.match(html, /پاسخ مدل‌ها لزوماً این نسخهٔ جدید را پوشش نمی‌دهند/);
+});
+
+test("council does not warn when the model review is at least as recent as the aggregate report", () => {
+  const report = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T12:38:19.242Z", ai_panel: {
+    checked_at: "2026-12-31T12:38:19.242Z", evidence_snapshot_at: "2026-12-31T12:38:19.242Z", models: []
+  } };
+  const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_report: report });
+  assert.doesNotMatch(html, /گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است/);
+});
