@@ -11,7 +11,7 @@ const MODELS = [
   { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
 ];
 
-export function councilEngineQualification(councilState, engineId = "baseline", currentBaselineEvidence = undefined) {
+export function councilEngineQualification(councilState, engineId = "baseline", currentBaselineEvidence = undefined, candidateContext = null) {
   const research = councilState?.last_report;
   const gates = research?.gates || {};
   if (councilState?.enabled !== true || !research || gates.data_healthy !== true || gates.risk_safe !== true ||
@@ -37,7 +37,8 @@ export function councilEngineQualification(councilState, engineId = "baseline", 
   // Shadow/live metrics are not OOS proof. Require a separately persisted, fully
   // qualified baseline OOS report before any autonomous candidate review can run.
   const baselineOos = (Array.isArray(research.oos_evidence) ? research.oos_evidence : [])
-    .filter((row) => row?.engine === "baseline")
+    .filter((row) => row?.engine === "baseline" && candidateContext &&
+      row.symbol === candidateContext.symbol && row.timeframe === candidateContext.timeframe)
     .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))[0];
   const oos = baselineOos?.oos || {};
   const folds = Array.isArray(oos.folds) ? oos.folds.map(Number) : [];
@@ -112,9 +113,9 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
         "SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, " +
         "SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, " +
         "AVG(result_r) AS expectancy_r " +
-        "FROM af_engine_shadow WHERE engine='baseline' AND created_at>=? " +
+        "FROM af_engine_shadow WHERE engine='baseline' AND symbol=? AND timeframe=? AND created_at>=? " +
         "AND status IN ('SL','TP1_BE','TP1_TP2','TP2','EXPIRED','TP1_EXPIRED') AND result_r IS NOT NULL"
-      ).bind(since).first();
+      ).bind(draft.symbol, draft.timeframe, since).first();
       const grossWin = Number(live?.gross_win_r) || 0;
       const grossLoss = Number(live?.gross_loss_r) || 0;
       currentBaselineEvidence = {
@@ -127,7 +128,9 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
       currentBaselineEvidence = null;
     }
   }
-  const qualification = councilEngineQualification(councilState, engineId, currentBaselineEvidence);
+  const qualification = councilEngineQualification(councilState, engineId, currentBaselineEvidence, {
+    symbol: draft.symbol, timeframe: draft.timeframe,
+  });
   if (!qualification.allowed) return qualification;
   const candidate = {
     id: [engineId, draft.symbol, draft.timeframe, barTime, direction].join("|"),
