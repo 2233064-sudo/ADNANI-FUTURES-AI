@@ -195,7 +195,8 @@ export async function mtfShadowReport(db, versionId) {
   const grossWin = wins.reduce((a, b) => a + b, 0), grossLoss = -losses.reduce((a, b) => a + b, 0);
   const counts = {};
   for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
-  return { evaluations: null, candidate_records: rows.length, decisions: rows.length,
+  const candidateRecords = rows.filter((r) => r.decision !== "NO_TRADE").length;
+  return { evaluations: null, candidate_records: candidateRecords, decisions: candidateRecords,
     closed_trades: closed.length, open_trades: (counts.OPEN || 0) + (counts.TP1_OPEN || 0),
     unresolved: counts.UNRESOLVED || 0, win_rate: closed.length ? wins.length / closed.length : null,
     profit_factor: grossLoss > 0 ? grossWin / grossLoss : null,
