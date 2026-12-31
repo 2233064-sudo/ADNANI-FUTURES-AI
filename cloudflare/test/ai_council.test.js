@@ -43,3 +43,18 @@ test("report explicitly distinguishes local-only council from connected external
   assert.match(html, /اتصال OpenAI \/ Claude \/ Gemini: <b>انجام نشده<\/b>/);
   assert.match(html, /صدور سیگنال توسط شورا: <b>غیرفعال<\/b>/);
 });
+
+test("specialist roles use independent Shadow engine evidence without granting promotion", () => {
+  const engine_stats = { engines: {
+    baseline: { evaluations: 100, trades: 45, profit_factor: 1.1, expectancy_r: 0.02, delta_expectancy_vs_baseline: null },
+    C_quant: { evaluations: 90, trades: 32, profit_factor: 1.3, expectancy_r: 0.12, delta_expectancy_vs_baseline: 0.1 },
+    B_smc: { evaluations: 80, trades: 12, profit_factor: 1.4, expectancy_r: 0.2, delta_expectancy_vs_baseline: 0.18 },
+    E_mtf: { evaluations: 80, trades: 40, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.12 }
+  }};
+  const r = evaluateCouncilEvidence({ ...base, engine_stats });
+  assert.equal(r.seats.find((s) => s.id === "quant").status, "POSITIVE_NOT_PROMOTED");
+  assert.equal(r.seats.find((s) => s.id === "skeptic").status, "NO_PROMOTION");
+  assert.equal(r.engine_evidence.C_quant.trades, 32);
+  assert.equal(r.publish_allowed, false);
+  assert.equal(r.settings_change_allowed, false);
+});
