@@ -23,7 +23,8 @@ import { liveStats } from "./api_engines.js";
 import { marketView, coinView, coinPicker, marketSymbols, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 import { mtfMode, mtfStatusText, activateMtfMode, restoreMtfFilters } from "./mtf_mode.js";
-import { MTF_PRESETS } from "./mtf_strategy.js";
+import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, validateMtfFilters } from "./mtf_strategy.js";
+import * as versions from "./versions.js";
 import { councilState, setCouncilEnabled, formatCouncilReport } from "./ai_council.js";
 
 export const FA_ALIASES = {
@@ -58,7 +59,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
-/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی (Scalp/Day/Swing)
+/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters و /mtf set
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /ai status – وضعیت شورای هوش مصنوعی؛ دکمه اختصاصی برای روشن/خاموش کردن
@@ -350,6 +351,21 @@ async function doAdmin(env, cmd, args, actor) {
       return { html: formatCouncilReport(current) + scopeNote, markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
     }
     case "mtf": {
+      if (args[0] === "filters") {
+        const f = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+        return "🎚 <b>تنظیمات فیلترهای MTF</b>\\n" + Object.entries(f).map(([k, v]) => "• <code>" + k + "</code> = <b>" + v + "</b>").join("\\n") +
+          "\\n\\nبرای تغییر: <code>/mtf set نام_پارامتر مقدار</code>\\nهر تغییر ابتدا نسخه پشتیبان می‌سازد.";
+      }
+      if (args[0] === "set") {
+        if (args.length !== 3) return "استفاده: <code>/mtf set ema_fast 21</code>";
+        const current = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+        const candidate = validateMtfFilters({ ...current, [args[1]]: Number(args[2]) });
+        const backup = await versions.save(db, { label: "before MTF filter update", source: "auto-before-mtf-update", actor, note: "Telegram MTF filter change" });
+        await store.kvSet(db, "mtf:filters", candidate);
+        await db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('mtf_filter',?,?,?,?,?)")
+          .bind(args[1], JSON.stringify(current[args[1]]), JSON.stringify(candidate[args[1]]), String(actor), "Telegram change; rollback version " + backup).run();
+        return "✅ فیلتر MTF به‌روزرسانی شد.\\n<code>" + args[1] + "</code>: " + candidate[args[1]] + "\\nنسخه بازگشت خودکار: #" + backup + "\\nاین تغییر فقط موتور پژوهشی MTF را تنظیم می‌کند.";
+      }
       const mode = await mtfMode(db);
       const buttons = mode.active
         ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
