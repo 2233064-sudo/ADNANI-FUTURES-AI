@@ -73,13 +73,17 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   const previous = report.market_data || {};
   const changed = previous.enabled !== marketData?.enabled ||
     previous.healthy !== marketData?.healthy ||
+    previous.universe_symbols !== marketData?.universe_symbols ||
     previous.fresh_symbols !== marketData?.fresh_symbols ||
     previous.stale_symbols !== marketData?.stale_symbols ||
     previous.missing_symbols !== marketData?.missing_symbols ||
+    previous.data_errors_last_hour !== Number(dataErrors || 0) ||
     report.gates?.data_healthy !== healthy ||
     report.gates?.market_data_fresh !== (marketData?.healthy !== false);
+  // Persist only material health changes. The live /health endpoint reports the moving heartbeat age.
+  if (!changed) return state;
   const checkedAt = new Date(now).toISOString();
-  const checkedMarketData = marketData ? { ...marketData, as_of: checkedAt } : null;
+  const checkedMarketData = marketData ? { ...marketData, data_errors_last_hour: Number(dataErrors || 0), as_of: checkedAt } : null;
   const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
     ...seat,
     status: healthy ? "HEALTHY" : "WARNING",
