@@ -89,7 +89,7 @@ export function evaluateCouncilEvidence(input) {
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
-    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline }])),
+    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {} }])),
     gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
@@ -101,47 +101,79 @@ function parseReview(raw) {
   if (candidate) {
     try {
       const x = JSON.parse(candidate);
-      const stance = ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance) ? x.stance : "NEUTRAL";
-      return { stance, strongest_evidence: String(x.strongest_evidence || "").slice(0, 500), main_concern: String(x.main_concern || "").slice(0, 500), validation_step: String(x.validation_step || "").slice(0, 300) };
+      const validStance = ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance);
+      const complete = ["strongest_evidence", "main_concern", "validation_step"].every((key) =>
+        typeof x[key] === "string" && x[key].trim().length > 0);
+      if (validStance && complete) return {
+        stance: x.stance, structured: true,
+        strongest_evidence: x.strongest_evidence.slice(0, 500),
+        main_concern: x.main_concern.slice(0, 500),
+        validation_step: x.validation_step.slice(0, 300),
+      };
     } catch {}
   }
   const lower = text.toLowerCase();
-  const stance = /weak|negative|concern|risk|insufficient|ضعف|منفی|نگران|ناکافی|رد/.test(lower) ? "CONCERN" : /positive|strong|supports|مثبت|قوی|تأیید/.test(lower) ? "SUPPORT" : "NEUTRAL";
-  return { stance, strongest_evidence: "", main_concern: text.slice(0, 500), validation_step: "خروجی ساختاریافته نبود؛ بازبینی در چرخه بعد." };
+  const inferred = /weak|negative|concern|risk|insufficient|ضعف|منفی|نگران|ناکافی|رد/.test(lower) ? "CONCERN" :
+    /positive|strong|supports|مثبت|قوی|تأیید/.test(lower) ? "SUPPORT" : "NEUTRAL";
+  return { stance: inferred, structured: false, strongest_evidence: "",
+    main_concern: text.slice(0, 500), validation_step: "خروجی ساختاریافته و کامل نبود؛ این برداشت رأی معتبر محسوب نمی‌شود." };
 }
 export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], reviews = []) {
-  const byEngine = {};
+  const rowsByEngine = {};
   for (const row of oosEvidence || []) {
-    const id = row.engine;
-    if (!id || id === "baseline") continue;
-    const o = row.oos || {};
-    const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
-    const passes = row.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && Number(o.trades) >= 30 && Number(o.pf) > 1 && Number(o.expectancy_r) > 0 &&
-      folds.length >= 3 && folds.every((v) => v > 0) && row.verdict?.bootstrap_p != null &&
-      Number.isFinite(Number(row.verdict.bootstrap_p)) && Number(row.verdict.bootstrap_p) <= 0.05;
-    const prev = byEngine[id];
-    if (!prev || Number(row.id) > Number(prev.id)) {
-      byEngine[id] = { symbol: row.symbol, timeframe: row.timeframe, trades: Number(o.trades) || 0, pf: o.pf ?? null,
-        expectancy_r: o.expectancy_r ?? null, folds_positive: folds.length >= 3 && folds.every((v) => v > 0),
-        bootstrap_p: row.verdict?.bootstrap_p ?? null, status: row.status, passes };
-    }
+    if (!row?.engine || row.engine === "baseline" || !row.symbol || !row.timeframe) continue;
+    (rowsByEngine[row.engine] ||= []).push(row);
   }
   const engines = {};
+  const baselinePairs = engineEvidence?.baseline?.by_pair || {};
   for (const [id, live] of Object.entries(engineEvidence || {})) {
     if (id === "baseline") continue;
-    const livePass = Number(live.trades) >= 30 && Number(live.profit_factor) > 1 && Number(live.expectancy_r) > 0 &&
+    const pairRows = rowsByEngine[id] || [];
+    const oosPairs = pairRows.map((row) => {
+      const key = [row.symbol, row.timeframe].join("|");
+      const livePair = live.by_pair?.[key] || null;
+      const basePair = baselinePairs[key] || null;
+      const o = row.oos || {};
+      const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
+      const ciLower = Number(o.expectancy_ci95?.lower);
+      const pairedLower = Number(row.verdict?.paired_vs_baseline?.ci95?.[0]);
+      const p = Number(row.verdict?.bootstrap_p);
+      const oosPass = row.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && Number(o.trades) >= 30 &&
+        Number(o.pf) > 1 && Number(o.expectancy_r) > 0 && folds.length >= 3 && folds.every((v) => v > 0) &&
+        Number.isFinite(ciLower) && ciLower > 0 && Number.isFinite(p) && p <= 0.05 &&
+        Number.isFinite(pairedLower) && pairedLower > 0;
+      const livePass = Boolean(livePair && basePair && Number(livePair.trades) >= 30 &&
+        Number(livePair.profit_factor) > 1 && Number(livePair.expectancy_r) > 0 &&
+        Number(livePair.delta_expectancy_vs_baseline) > 0 && Number(basePair.trades) >= 30);
+      return { symbol: row.symbol, timeframe: row.timeframe, oos_trades: Number(o.trades) || 0,
+        oos_pf: o.pf ?? null, oos_expectancy_r: o.expectancy_r ?? null,
+        expectancy_ci95: o.expectancy_ci95 || null, bootstrap_p: row.verdict?.bootstrap_p ?? null,
+        paired_vs_baseline: row.verdict?.paired_vs_baseline || null, oos_pass: oosPass,
+        live_pair_pass: livePass, live_trades: Number(livePair?.trades) || 0,
+        live_pf: livePair?.profit_factor ?? null, live_expectancy_r: livePair?.expectancy_r ?? null,
+        decision: oosPass && livePass ? "ELIGIBLE_FOR_OWNER_REVIEW" : "KEEP_SHADOW_AND_RESEARCH" };
+    });
+    const liveTrades = Number(live.trades) || 0;
+    const livePass = liveTrades >= 30 && Number(live.profit_factor) > 1 && Number(live.expectancy_r) > 0 &&
       Number(live.delta_expectancy_vs_baseline) > 0;
-    const oos = byEngine[id] || null;
-    engines[id] = { live_pass: livePass, live_trades: Number(live.trades) || 0, live_pf: live.profit_factor ?? null,
-      live_expectancy_r: live.expectancy_r ?? null, oos, decision: livePass && oos?.passes ? "ELIGIBLE_FOR_OWNER_REVIEW" :
-        Number(live.trades) < 30 ? "INSUFFICIENT_LIVE_SAMPLE" : !livePass ? "KEEP_SHADOW_AND_RESEARCH" : "OOS_VALIDATION_REQUIRED" };
+    const pairQualified = oosPairs.some((pair) => pair.decision === "ELIGIBLE_FOR_OWNER_REVIEW");
+    engines[id] = { live_pass: livePass, live_trades: liveTrades, live_pf: live.profit_factor ?? null,
+      live_expectancy_r: live.expectancy_r ?? null, oos_pairs: oosPairs,
+      decision: pairQualified ? "ELIGIBLE_FOR_OWNER_REVIEW" :
+        liveTrades < 30 ? "INSUFFICIENT_LIVE_SAMPLE" : !livePass ? "KEEP_SHADOW_AND_RESEARCH" :
+        "OOS_VALIDATION_REQUIRED" };
   }
-  const stances = reviews.map((r) => r.review?.stance || "NEUTRAL");
+  const validReviews = reviews.filter((r) => r.review?.structured === true);
+  const stances = validReviews.map((r) => r.review.stance);
   const counts = Object.fromEntries(["SUPPORT","CONCERN","NEUTRAL"].map((s) => [s, stances.filter((x) => x === s).length]));
-  const disagreement = new Set(stances.filter((s) => s !== "NEUTRAL")).size > 1 || counts.NEUTRAL > 0 && stances.some((s) => s !== "NEUTRAL");
-  return { stage: "DETERMINISTIC_STATISTICAL_ADJUDICATION", model_reviews: reviews.length, stance_counts: counts,
-    disagreement: disagreement ? "اختلاف نظر ثبت شد؛ هیچ رأیی به‌تنهایی ملاک نیست." : "اختلاف صریح در برچسب موضع شناسایی نشد.",
-    engines, policy: "هیچ موتور با این داوری فعال نمی‌شود. نتیجه ELIGIBLE_FOR_OWNER_REVIEW فقط اجازه بررسی انسانی و PR مستقل است؛ فعال‌سازی خودکار ممنوع است." };
+  const disagreement = validReviews.length !== 3
+    ? `اجماع معتبر تشکیل نشد: فقط ${validReviews.length} از ۳ پاسخ، ساختاریافته و کامل بود؛ برداشت متنی رأی محسوب نمی‌شود.`
+    : new Set(stances.filter((s) => s !== "NEUTRAL")).size > 1 || counts.NEUTRAL > 0 && stances.some((s) => s !== "NEUTRAL")
+      ? "اختلاف نظر ثبت شد؛ هیچ رأیی به‌تنهایی ملاک نیست."
+      : "اختلاف صریح در برچسب موضع شناسایی نشد.";
+  return { stage: "DETERMINISTIC_STATISTICAL_ADJUDICATION", model_reviews: reviews.length,
+    valid_structured_reviews: validReviews.length, stance_counts: counts, disagreement, engines,
+    policy: "هیچ موتور با این داوری فعال نمی‌شود. نتیجه ELIGIBLE_FOR_OWNER_REVIEW فقط اجازه بررسی انسانی و PR مستقل است؛ فعال‌سازی خودکار ممنوع است." };
 }
 export function backfillDeliberation(report, oosEvidence = []) {
   if (!report?.ai_panel) return report;
@@ -174,13 +206,13 @@ export function formatCouncilReport(state, report = state.last_report) {
       const stanceFa = { SUPPORT: "موافق", CONCERN: "نگران", NEUTRAL: "بی‌طرف" };
       const review = model.review;
       const detail = review
-        ? `موضع: ${stanceFa[review.stance] || "نامشخص"} | شواهد: ${htmlSafe(review.strongest_evidence || "ذکر نشده")} | نگرانی: ${htmlSafe(review.main_concern || "ذکر نشده")} | گام بعدی: ${htmlSafe(review.validation_step || "ذکر نشده")}`
+        ? `${review.structured ? "رأی ساختاریافته معتبر" : "تحلیل متنی غیرساختاریافته، موضع استنباطی و غیرقابل استناد به‌عنوان رأی"} | موضع: ${stanceFa[review.stance] || "نامشخص"} | شواهد: ${htmlSafe(review.strongest_evidence || "ذکر نشده")} | نگرانی: ${htmlSafe(review.main_concern || "ذکر نشده")} | گام بعدی: ${htmlSafe(review.validation_step || "ذکر نشده")}`
         : htmlSafe(model.finding || "در این چرخه پاسخ نداد");
-      lines.push(`${model.status === "OK" ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? detail : "در این چرخه پاسخ نداد"}`);
+      lines.push(`${model.status === "OK" && review?.structured === true ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? detail : "در این چرخه پاسخ نداد"}`);
     }
   }
   if (deliberation) {
-    lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `مواضع مستقل: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
+    lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `رأی ساختاریافته معتبر: ${deliberation.valid_structured_reviews ?? 0}/3`, `مواضع معتبر: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
     for (const [id, item] of Object.entries(deliberation.engines || {})) lines.push(`• ${id}: ${item.decision} | زنده ${item.live_trades} معامله | OOS ${item.oos ? `${item.oos.trades} معامله، PF ${item.oos.pf ?? "-"}, امیدریاضی ${item.oos.expectancy_r ?? "-"}` : "فاقد گزارش معتبر"}`);
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
