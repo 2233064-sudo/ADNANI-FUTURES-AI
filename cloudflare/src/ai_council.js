@@ -444,28 +444,45 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const oosChanged = latestId > savedMaxId;
       const legacyReview = !Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean");
+      const scopeMissing = !state.last_report.engine_evidence_scope || !Array.isArray(state.last_report.validated_live_shadow_engines);
+      const metricsMissing = !Number.isFinite(Number(state.last_report.metrics?.signals_issued_90d));
       const diagnosticsMissing = Object.values(state.last_report.engine_evidence || {}).some((m) =>
         !m || !m.by_trade_reason_family || !m.by_rejection_reason_family);
-      if (oosChanged || legacyReview || diagnosticsMissing) {
+      if (oosChanged || legacyReview || diagnosticsMissing || scopeMissing || metricsMissing) {
         const freshOos = await loadOosEvidence(db);
         let sourceReport = state.last_report;
-        if (diagnosticsMissing) {
-          const refreshed = await liveStats(db, 90).catch(() => null);
-          if (refreshed?.engines) {
-            const engine_evidence = Object.fromEntries(Object.entries(refreshed.engines).map(([id, m]) => [id, {
-              evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
-              delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
-              by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
-              by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
-            }]));
-            sourceReport = { ...sourceReport, engine_evidence };
-          }
+        const refreshed = diagnosticsMissing || scopeMissing ? await liveStats(db, 90).catch(() => null) : null;
+        const issuedStats = metricsMissing
+          ? await db.prepare("SELECT COUNT(*) AS n FROM af_signal_events WHERE event='ISSUED' AND created_at>=?")
+            .bind(new Date(now - 90 * 86400000).toISOString()).first().catch(() => ({ n: 0 }))
+          : null;
+        if (refreshed?.engines) {
+          const engine_evidence = Object.fromEntries(Object.entries(refreshed.engines).map(([id, m]) => [id, {
+            evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
+            delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
+            by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
+            by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
+          }]));
+          const metrics = sourceReport.metrics || {};
+          const rebuilt = evaluateCouncilEvidence({
+            trades: metrics.trades, wins: metrics.wins, gross_win_r: metrics.gross_win_r, gross_loss_r: metrics.gross_loss_r,
+            expectancy_r: metrics.expectancy_r, heartbeat_age_ms: sourceReport.gates?.data_healthy ? 0 : null,
+            data_errors: sourceReport.gates?.data_healthy ? 0 : 1, paused: Boolean(settings.paused), risk_pct: settings.risk_pct,
+            active_signals: metrics.signals_active_now ?? 0,
+            signals_issued_90d: metricsMissing ? Number(issuedStats?.n) || 0 : metrics.signals_issued_90d,
+            engine_stats: refreshed, now_ms: now,
+          });
+          sourceReport = { ...rebuilt, engine_evidence, ai_panel: sourceReport.ai_panel, oos_evidence: sourceReport.oos_evidence };
+        } else if (metricsMissing) {
+          sourceReport = { ...sourceReport, metrics: { ...sourceReport.metrics, signals_issued_90d: Number(issuedStats?.n) || 0 } };
         }
         const report = backfillDeliberation(sourceReport, freshOos, oosChanged);
         const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
         await store.kvSet(db, KEY, next);
         const reason = oosChanged ? "new OOS evidence adjudicated against matching live symbol/timeframe" :
           legacyReview ? "legacy model reviews reclassified; unstructured prose is not counted as votes" :
+          scopeMissing ? "live evidence cohort and explicit engine qualification refreshed" :
+          metricsMissing ? "actual issued research-signal count backfilled separately from closed outcomes" :
           "live engine reason-family diagnostics refreshed";
         await store.log(db, "INFO", "ai_council", reason + "; no new model inference");
         return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged,
