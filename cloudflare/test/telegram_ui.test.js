@@ -135,7 +135,7 @@ test("Telegram slash command menus expose member tools and admin diagnostics", (
   const users = USER_BOT_COMMANDS.map((x) => x.command);
   const admins = ADMIN_BOT_COMMANDS.map((x) => x.command);
   for (const command of ["start", "help", "status", "scan", "active", "signals", "watchlist", "history", "performance", "market", "coin", "alerts", "alert", "size", "plans", "mysub", "report"]) assert.ok(users.includes(command), command);
-  for (const command of ["pattern", "pattern5m", "patternstatus", "backtest", "engines", "filters", "settings", "symbols", "timeframes", "errors", "audit", "pause", "resume", "cleanup", "groups"]) assert.ok(admins.includes(command), command);
+  for (const command of ["pattern", "pattern5m", "patternstatus", "backtest", "engines", "mtf", "filters", "settings", "symbols", "timeframes", "errors", "audit", "pause", "resume", "cleanup", "groups"]) assert.ok(admins.includes(command), command);
   assert.equal(new Set(admins).size, admins.length);
   assert.ok(admins.length <= 100);
 });
