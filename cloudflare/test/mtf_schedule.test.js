@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildMtfScanSchedule } from "../research/mtf-schedule.js";
+
+const stepMs = 5 * 60 * 1000;
+const bars = (count) => Array.from({ length: count }, (_, i) => ({ ts: i * stepMs }));
+
+test("75-symbol / 10-per-minute schedule alternates 7m and 8m revisits", () => {
+  const result = buildMtfScanSchedule(bars(100), "XBTUSDTM", { stepMs });
+  assert.equal(result.minMinutes, 7);
+  assert.equal(result.maxMinutes, 8);
+  assert.equal(result.meanMinutes, 7.5);
+  assert.deepEqual(result.events.slice(0, 6).map(x => x.interval_minutes), [7, 8, 7, 8, 7, 8]);
+  assert.equal(result.scheduledScans, result.events.length);
+});
+
+test("each scheduled scan uses the latest fully closed candle and never a future candle", () => {
+  const candles = bars(120);
+  const result = buildMtfScanSchedule(candles, "ETHUSDTM", { stepMs });
+  for (const event of result.events) {
+    assert.ok(candles[event.index].ts + stepMs <= event.at);
+    const next = candles[event.index + 1];
+    assert.ok(!next || next.ts + stepMs > event.at);
+    assert.equal(result.scanDue[event.index], 1);
+  }
+  const indexes = result.events.map(x => x.index);
+  assert.equal(new Set(indexes).size, indexes.length);
+});
+
+test("symbol phase is deterministic and bounded by the maximum revisit interval", () => {
+  const first = buildMtfScanSchedule(bars(80), "SOLUSDTM", { stepMs });
+  const second = buildMtfScanSchedule(bars(80), "SOLUSDTM", { stepMs });
+  assert.equal(first.phaseMinutes, second.phaseMinutes);
+  assert.ok(first.phaseMinutes >= 0 && first.phaseMinutes < 8);
+  assert.deepEqual(first.events, second.events);
+});
+
+test("custom universe and batch sizes derive the revisit interval", () => {
+  const result = buildMtfScanSchedule(bars(80), "TEST", { stepMs, universeSize: 24, batchSize: 6 });
+  assert.equal(result.minMinutes, 4);
+  assert.equal(result.maxMinutes, 4);
+  assert.equal(result.meanMinutes, 4);
+  assert.ok(result.events.every(x => x.interval_minutes === 4));
+});
+
+test("invalid candle data and scheduler dimensions fail closed", () => {
+  assert.throws(() => buildMtfScanSchedule([], "BTC", { stepMs }), /non-empty/);
+  assert.throws(() => buildMtfScanSchedule(bars(2), "BTC", { stepMs: 0 }), /stepMs/);
+  assert.throws(() => buildMtfScanSchedule(bars(2), "BTC", { stepMs, universeSize: 10, batchSize: 11 }), /universeSize/);
+  assert.throws(() => buildMtfScanSchedule([{ ts: 5 }, { ts: 5 }], "BTC", { stepMs }), /strictly increasing/);
+});
