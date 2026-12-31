@@ -6,7 +6,7 @@ import { kvGet } from "../src/store.js";
 
 test("scan lease expiry uses the D1 clock, not a stale Worker clock argument", async () => {
   const db = makeD1();
-  const first = await acquireScanLease(db, { token: "first", ttl: 5000, now: 0 });
+  const first = await acquireScanLease(db, { token: "first", ttl: 5000 });
   assert.equal(first, "first");
 
   const row = await kvGet(db, "lock:tick");
@@ -14,11 +14,11 @@ test("scan lease expiry uses the D1 clock, not a stale Worker clock argument", a
   assert.ok(row.until >= clientNow - 1000, `lease unexpectedly used client clock: ${row.until}`);
   assert.ok(row.until <= clientNow + 6000, `lease expiry is outside expected TTL: ${row.until}`);
 
-  const blocked = await acquireScanLease(db, { token: "second", ttl: 5000, now: 0 });
+  const blocked = await acquireScanLease(db, { token: "second", ttl: 5000 });
   assert.equal(blocked, null);
 
   await releaseScanLease(db, "first");
-  const reclaimed = await acquireScanLease(db, { token: "second", ttl: 5000, now: 0 });
+  const reclaimed = await acquireScanLease(db, { token: "second", ttl: 5000 });
   assert.equal(reclaimed, "second");
 });
 
