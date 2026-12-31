@@ -1,6 +1,10 @@
 name: fresh-oos-research
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fresh-oos-research.yml"
   workflow_dispatch:
     inputs:
       symbol:
@@ -31,6 +35,10 @@ jobs:
   research:
     if: ${{ github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
+    env:
+      SYMBOL: ${{ inputs.symbol || 'XBTUSDTM' }}
+      TIMEFRAME: ${{ inputs.timeframe || '1h' }}
+      DAYS: ${{ inputs.days || '365' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -44,10 +52,6 @@ jobs:
         with:
           node-version: "22"
       - name: Validate research inputs
-        env:
-          SYMBOL: ${{ inputs.symbol }}
-          TIMEFRAME: ${{ inputs.timeframe }}
-          DAYS: ${{ inputs.days }}
         run: |
           python - <<'PY'
           import os, re
@@ -58,10 +62,6 @@ jobs:
               raise SystemExit("invalid timeframe or day range")
           PY
       - name: Fetch fresh KuCoin candles and run purged walk-forward competition
-        env:
-          SYMBOL: ${{ inputs.symbol }}
-          TIMEFRAME: ${{ inputs.timeframe }}
-          DAYS: ${{ inputs.days }}
         run: |
           mkdir -p artifacts
           python -m adnani compete "$SYMBOL" "$TIMEFRAME" --days "$DAYS" --folds 4 --no-ml --refresh --out artifacts
@@ -74,7 +74,7 @@ jobs:
       - name: Upload research artifact
         uses: actions/upload-artifact@v4
         with:
-          name: adnani-oos-${{ inputs.symbol }}-${{ inputs.timeframe }}
+          name: adnani-oos-${{ inputs.symbol || 'XBTUSDTM' }}-${{ inputs.timeframe || '1h' }}
           path: artifacts/compete_*.json
           if-no-files-found: error
           retention-days: 30
