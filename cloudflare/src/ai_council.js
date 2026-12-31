@@ -55,7 +55,7 @@ export function refreshCouncilSafetySnapshot(state, settings, autonomousEnabled,
     last_report: {
       ...report,
       seats,
-      gates: { ...(report.gates || {}), owner_pause_preserved: paused, owner_pause_active: paused },
+      gates: { ...(report.gates || {}), risk_safe: Number.isFinite(Number(settings?.risk_pct)) && Number(settings.risk_pct) > 0 && Number(settings.risk_pct) <= 1, owner_pause_preserved: paused, owner_pause_active: paused },
     },
   };
 }
@@ -195,7 +195,7 @@ export function formatCouncilReport(state, report = state.last_report) {
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
     const autonomous = state.autonomous_issuance_enabled === true;
     lines.push("━━━━━━━━━━━━━━",
-      `صدور سیگنال پژوهشی با اجماع سه مدل: <b>${autonomous && !ownerPause ? "فعال، مشروط به اجماع و کنترل ریسک" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
+      `صدور سیگنال پژوهشی با اجماع سه مدل: <b>${autonomous && state.enabled && !ownerPause ? "فعال، مشروط به اجماع و کنترل ریسک" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
       `ارتقای خودکار موتورهای Shadow: <b>غیرفعال؛ نیازمند OOS و بررسی مالک</b>`,
       `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
       state.safety_status_refreshed_at ? `آخرین تازه‌سازی وضعیت ایمنی: ${state.safety_status_refreshed_at}` : "");
