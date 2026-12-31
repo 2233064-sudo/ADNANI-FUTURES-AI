@@ -49,8 +49,14 @@ export async function contracts(env, symbols, { kc = new KuCoin(), maxAgeMs = 60
     await store.kvSet(env.DB, CACHE_KEY, cache);
   }
   const m = {}; let t = now;
-  for (const s of symbols) if (cache[s]?.r) { m[s] = cache[s].r; t = Math.min(t, cache[s].t); }
-  return { t, m, failed, rateLimited };
+  for (const s of symbols) if (cache[s]?.r) { m[s] = cache[s].r; const stamp = Number(cache[s].t); if (Number.isFinite(stamp)) t = Math.min(t, stamp); }
+  const staleSymbols = symbols.filter((s) => {
+    if (!cache[s]?.r) return false;
+    const stamp = Number(cache[s].t);
+    return !Number.isFinite(stamp) || stamp > now + 5000 || now - stamp > maxAgeMs;
+  });
+  const cacheAgeMs = staleSymbols.reduce((age, s) => Math.max(age, now - Number(cache[s].t)), 0);
+  return { t, m, failed, rateLimited, staleSymbols, cacheAgeMs };
 }
 const C = (row) => row && { last: row[0], mark: row[1], chg: row[2], turnover: row[3], funding: row[4], nextFunding: row[5], oi: row[6], mult: row[7], lot: row[8], high: row[9], low: row[10], maxLev: row[11] };
 
@@ -75,14 +81,18 @@ export async function marketView(env, opts = {}) {
   const rows = symbols.map((s) => [s, C(cs.m[s])]).filter(([, c]) => c && Number.isFinite(c.last));
   rows.sort((a, b) => b[1].turnover - a[1].turnover);
   const shown = rows.slice(0, 12);
+  const staleSet = new Set(cs.staleSymbols || []);
+  const staleCount = staleSet.size;
   const modeLabel = strategy
     ? `استراتژی خطوط + کپی الگو · زنده ${strategy.timeframe.toUpperCase()} · بک‌تست ${strategy.backtestTimeframe.toUpperCase()}`
     : `فیلترهای چندتایم‌فریمی · ${(await store.snapshot(env.DB)).settings.timeframes.join("/")}`;
-  const L = ["🌐 <b>نمای بازار زنده</b> | Market overview", `<i>KuCoin USDT-M · ${esc(tsTehran(cs.t))} تهران · یونیورس فعال ${faNum(symbols.length)} ارز</i>`, `🧠 ${esc(modeLabel)}`, "━━━━━━━━━━━━━━"];
+  const title = staleCount ? "نمای بازار · دادهٔ ذخیره‌شده" : "نمای بازار زنده";
+  const freshness = staleCount ? ` · کهنه‌ترین داده ${faNum(Math.ceil(cs.cacheAgeMs / 60000))} دقیقه` : "";
+  const L = [`🌐 <b>${title}</b> | Market overview`, `<i>KuCoin USDT-M · snapshot ${esc(tsTehran(cs.t))} تهران · یونیورس فعال ${faNum(symbols.length)} ارز${freshness}</i>`, `🧠 ${esc(modeLabel)}`, "━━━━━━━━━━━━━━"];
   for (const [s, c] of shown) {
     const ch = c.chg * 100, dot = ch >= 0.05 ? "🟢" : ch <= -0.05 ? "🔴" : "⚪";
     const oiUsd = c.oi * c.mult * c.mark;
-    L.push(`${dot} <b>${SYM(s)}</b>  <code>${esc(fmtPrice(c.last))}</code>  <b>${esc(sign(ch))}%</b>`);
+    L.push(`${staleSet.has(s) ? "🕒 " : ""}${dot} <b>${SYM(s)}</b>  <code>${esc(fmtPrice(c.last))}</code>  <b>${esc(sign(ch))}%</b>`);
     L.push(`     حجم ${esc(usd(c.turnover))} · OI ${esc(usd(oiUsd))} · فاندینگ ${esc(sign(c.funding * 100, 4))}%`);
   }
   if (!shown.length) L.push("⏳ دادهٔ بازار هنوز آماده نیست؛ چند لحظه بعد به‌روزرسانی کنید.");
@@ -90,6 +100,7 @@ export async function marketView(env, opts = {}) {
   const fundHot = rows.filter(([, c]) => Math.abs(c.funding) >= 0.0005).map(([s]) => coinName(s));
   L.push("━━━━━━━━━━━━━━", `📊 ${faNum(up)} از ${faNum(rows.length)} ارزِ دارای داده در ۲۴ ساعت گذشته مثبت بوده‌اند.`);
   L.push(`📌 نمایش ${faNum(shown.length)} ارز برتر از ${faNum(symbols.length)} نماد فعال؛ برای انتخاب همهٔ نمادها از دکمه‌های تحلیل استفاده کنید.`);
+  if (staleCount) L.push(`🕒 دادهٔ ${faNum(staleCount)} نماد از cache قدیمی است؛ ردیف‌های دارای علامت ساعت قیمت زنده نیستند و صرفاً آخرین snapshot ذخیره‌شده‌اند.`);
   if (cs.rateLimited) L.push(`⚠️ محدودیت موقت KuCoin: ${faNum(cs.rateLimited)} درخواست با HTTP 429 پاسخ گرفت؛ داده‌های قبلیِ موجود حفظ شده و نمادهای بدون داده پس از وقفه دوباره تلاش می‌شوند.`);
   else if (cs.failed) L.push(`⚠️ دریافت اطلاعات ${faNum(cs.failed)} نماد ناموفق بود؛ داده‌های قبلی حفظ شده و تلاش مجدد زمان‌بندی می‌شود.`);
   if (fundHot.length) L.push(`⚠️ فاندینگ غیرعادی (≥ ۰٫۰۵٪): ${esc(fundHot.slice(0, 8).join("، "))}${fundHot.length > 8 ? " و ..." : ""}`);
@@ -112,8 +123,9 @@ export async function coinView(env, symInput) {
   const sym = parseSymbolInput(symInput);
   if (!symbols.includes(sym)) return { html: `این ارز در یونیورس فعال ربات نیست: <b>${SYM(sym)}</b>\nنمادهای فعال: ${esc(symbols.slice(0, 50).map(coinName).join("، "))}` };
   const L = [`🔬 <b>تحلیل ${SYM(sym)}</b> | Coin analysis`, "━━━━━━━━━━━━━━"];
-  let cs = null; try { cs = C((await contracts(env, [sym])).m[sym]); } catch { /* market data optional here */ }
-  if (cs) L.push(`💵 قیمت <code>${esc(fmtPrice(cs.last))}</code> · ۲۴ساعته <b>${esc(sign(cs.chg * 100))}%</b> · فاندینگ ${esc(sign(cs.funding * 100, 4))}%`, `📏 سقف/کف ۲۴ساعته: <code>${esc(fmtPrice(cs.high))}</code> / <code>${esc(fmtPrice(cs.low))}</code>`, "");
+  let cs = null, quoteStale = false, quoteAgeMs = 0;
+  try { const quote = await contracts(env, [sym]); cs = C(quote.m[sym]); quoteStale = (quote.staleSymbols || []).includes(sym); quoteAgeMs = quote.cacheAgeMs || 0; } catch { /* market data optional here */ }
+  if (cs) L.push(`${quoteStale ? `🕒 قیمت ذخیره‌شده، نه زنده (سن ${faNum(Math.ceil(quoteAgeMs / 60000))} دقیقه): ` : "💵 قیمت "}<code>${esc(fmtPrice(cs.last))}</code> · ۲۴ساعته <b>${esc(sign(cs.chg * 100))}%</b> · فاندینگ ${esc(sign(cs.funding * 100, 4))}%`, `📏 سقف/کف ۲۴ساعته: <code>${esc(fmtPrice(cs.high))}</code> / <code>${esc(fmtPrice(cs.low))}</code>`, "");
   const mode = await patternMode(db);
   if (mode.active) {
     const config = await patternConfig(db);

@@ -52,6 +52,18 @@ test("a missing quote is not retried repeatedly during the 429 cooldown", async 
   assert.equal(calls, 1);
 });
 
+test("an expired cached quote in an existing cooldown is explicitly returned as stale", async () => {
+  const db = mockDb({ BTCUSDTM: { t: 1000, r: packed, retryAfter: 260000 } });
+  let calls = 0;
+  const kc = { async get() { calls++; throw new Error("must not be called during cooldown"); } };
+  const result = await contracts({ DB: db }, ["BTCUSDTM"], { kc, maxAgeMs: 1000, now: 200000 });
+  assert.deepEqual(result.staleSymbols, ["BTCUSDTM"]);
+  assert.equal(result.cacheAgeMs, 199000);
+  assert.equal(result.failed, 0);
+  assert.equal(result.rateLimited, 0);
+  assert.equal(calls, 0);
+});
+
 test("a symbol is retried after cooldown and a successful quote clears retryAfter", async () => {
   const db = mockDb();
   let calls = 0;
