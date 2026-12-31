@@ -1,0 +1,122 @@
+// Candidate-specific unanimous AI review. Research-only, fail-closed, and tightly budgeted.
+function timeframeMs(tf) {
+  const m = String(tf || "").match(/^(\d+)(m|h|d)$/i);
+  if (!m) return 0;
+  return Number(m[1]) * ({ m: 60000, h: 3600000, d: 86400000 }[m[2].toLowerCase()]);
+}
+
+const MODELS = [
+  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Gemma 4" },
+  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Llama 3.3 70B" },
+  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+];
+
+export function adjudicateCandidate(candidate, reviews) {
+  const expected = candidate.direction === "LONG" ? "SUPPORT_LONG"
+    : candidate.direction === "SHORT" ? "SUPPORT_SHORT" : null;
+  const valid = expected && Array.isArray(reviews) && reviews.length === 3 &&
+    reviews.every((r, i) => r && r.status === "OK" && r.model === MODELS[i].name &&
+      r.candidate_id === candidate.id && ["SUPPORT_LONG", "SUPPORT_SHORT", "REJECT", "ABSTAIN"].includes(r.vote));
+  const unanimous = Boolean(valid && reviews.every((r) => r.vote === expected));
+  return {
+    stage: "CANDIDATE_SPECIFIC_UNANIMOUS_REVIEW",
+    candidate_id: candidate.id,
+    direction: candidate.direction,
+    votes: (reviews || []).map((r) => ({ model: r.model, vote: r.vote, reason: String(r.reason || "").slice(0, 280) })),
+    unanimous,
+    decision: unanimous ? "UNANIMOUS_SUPPORT" : "REJECT_OR_ABSTAIN",
+    levels_immutable: true,
+  };
+}
+
+function parseModelJson(raw) {
+  const s = String(raw || "").trim();
+  const match = s.match(/\{[\s\S]*\}/);
+  if (!match) throw new Error("model returned no JSON object");
+  const x = JSON.parse(match[0]);
+  if (!x || typeof x !== "object" || Array.isArray(x)) throw new Error("invalid model JSON");
+  return x;
+}
+
+export async function runCandidateCouncil(env, db, draft, evidence, now = Date.now()) {
+  const enabled = String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true";
+  if (!enabled) return { allowed: false, reason: "autonomous candidate review is disabled" };
+  if (!env?.AI || typeof env.AI.run !== "function") return { allowed: false, reason: "Workers AI binding unavailable" };
+
+  const direction = String(draft?.decision || "");
+  const candles = Array.isArray(evidence) ? evidence.slice(-40) : [];
+  const barTime = Number(draft?.bar_time);
+  const step = timeframeMs(draft?.timeframe);
+  const last = candles[candles.length - 1];
+  if (!draft?.symbol || !draft?.timeframe || !["LONG", "SHORT"].includes(direction) ||
+      !Number.isFinite(barTime) || !step || !last || Number(last.ts) !== barTime ||
+      now - (barTime + step) > 15 * 60 * 1000 || barTime + step > now ||
+      candles.some((c) => ![c.ts,c.open,c.high,c.low,c.close].every((v) => Number.isFinite(Number(v))))) {
+    return { allowed: false, reason: "candidate data missing, malformed, or stale" };
+  }
+  const levels = draft.levels || {};
+  if (![levels.entry, levels.stop_loss, levels.tp1, levels.tp2].every((v) => Number.isFinite(Number(v)) && Number(v) > 0)) {
+    return { allowed: false, reason: "candidate levels invalid" };
+  }
+  const candidate = {
+    id: [draft.symbol, draft.timeframe, barTime, direction].join("|"),
+    symbol: draft.symbol, timeframe: draft.timeframe, bar_time: barTime, direction,
+    levels: { entry: Number(levels.entry), stop_loss: Number(levels.stop_loss), tp1: Number(levels.tp1), tp2: Number(levels.tp2) },
+    score: Number(draft.setup_score) || 0, quality: String(draft.quality || ""),
+    net_rr: Number(draft.net_rr) || null,
+    reasons: (draft.reasons || []).slice(0, 6).map((v) => String(v).slice(0, 180)),
+    closed_candles: candles.map((c) => ({ ts:Number(c.ts),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close),volume:Number(c.volume)||0 })),
+  };
+
+  // Hard cap: exactly one candidate panel per UTC day (three model calls total).
+  // Atomic reservation prevents parallel cron/manual/mode scans multiplying free-tier use.
+  const day = new Date(now).toISOString().slice(0, 10);
+  const key = "ai:council:candidate-budget:" + day;
+  const reservation = await db.prepare(
+    "INSERT OR IGNORE INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+  ).bind(key, JSON.stringify({ candidate_id: candidate.id, status: "RUNNING", reserved_at: now })).run();
+  if (!reservation?.meta?.changes) {
+    const row = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
+    let saved = null; try { saved = JSON.parse(row?.value || "null"); } catch {}
+    if (saved?.candidate_id === candidate.id && saved?.status === "COMPLETE" && saved?.adjudication) {
+      return { allowed: saved.adjudication.unanimous === true, reason: "cached candidate council result", adjudication: saved.adjudication };
+    }
+    return { allowed: false, reason: "daily three-model review budget already used" };
+  }
+
+  const lenses = [
+    "تمرکز: ساختار کندل‌ها و شواهد مستقل جهت بازار؛ شواهد مخالف را بررسی کن.",
+    "تمرکز: ریسک نامتقارن، کیفیت نقطه ورود و احتمال شکست سناریو.",
+    "تمرکز: اعتبار داده، تازگی کندل بسته‌شده و ابطال‌پذیری فرضیه.",
+  ];
+  const reviews = await Promise.allSettled(MODELS.map(async (model, i) => {
+    const prompt = [
+      "Review this exact deterministic research candidate using only the supplied closed candles.",
+      "Vote only SUPPORT_LONG, SUPPORT_SHORT, REJECT, or ABSTAIN. Support only the exact supplied direction.",
+      "Never change or propose entry, stop loss, targets, leverage, size, or risk. Never place orders.",
+      "If evidence is insufficient, vote ABSTAIN. Return only JSON with candidate_id, vote, reason.",
+      lenses[i], JSON.stringify(candidate),
+    ].join("\n\n");
+    const result = await env.AI.run(model.id, {
+      messages: [
+        { role: "system", content: "You are an independent skeptical reviewer. Answer in Persian. Output only JSON." },
+        { role: "user", content: prompt },
+      ],
+      max_tokens: 120, temperature: 0.1, chat_template_kwargs: { enable_thinking: false },
+    });
+    const raw = result?.response || result?.choices?.[0]?.message?.content || result?.result?.response || "";
+    const x = parseModelJson(raw);
+    if (String(x.candidate_id || "") !== candidate.id ||
+        !["SUPPORT_LONG","SUPPORT_SHORT","REJECT","ABSTAIN"].includes(x.vote)) throw new Error("malformed or mismatched model vote");
+    return { model: model.name, status: "OK", candidate_id: candidate.id, vote: x.vote, reason: String(x.reason || "").slice(0, 280) };
+  }));
+
+  const normalized = reviews.map((r, i) => r.status === "fulfilled" ? r.value :
+    ({ model: MODELS[i].name, status: "ERROR", candidate_id: candidate.id, vote: "ABSTAIN", reason: String(r.reason?.message || "model error").slice(0, 180) }));
+  const adjudication = adjudicateCandidate(candidate, normalized);
+  await db.prepare("UPDATE af_kv SET value=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key=?")
+    .bind(JSON.stringify({ candidate_id: candidate.id, status: "COMPLETE", adjudication, completed_at: now }), key).run();
+  await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+    .bind("ai:council:candidate:" + candidate.id, JSON.stringify(adjudication)).run();
+  return { allowed: adjudication.unanimous, reason: adjudication.unanimous ? "three-model unanimous support" : "no unanimous three-model support", adjudication };
+}

@@ -60,7 +60,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
           quality: d.quality, reasons: d.reasons, results: [], net_rr: d.net_rr,
           levels: { entry: d.entry, stop_loss: d.stop_loss, tp1: d.tp1, tp2: d.tp2, risk_per_unit: d.risk_per_unit, sl_atr: d.sl_atr },
         };
-        [signal, issueReason] = await issue(db, draft, s, contract, Number(funding.value));
+        [signal, issueReason] = await issue(db, draft, s, contract, Number(funding.value), { env, evidence: entryCandles, now });
         if (signal) { out.issued.push(signal.id); await notify("signal", signal); }
         }
       } else out.waiting++;

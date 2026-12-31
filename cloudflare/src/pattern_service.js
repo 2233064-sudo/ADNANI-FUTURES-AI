@@ -299,7 +299,7 @@ export async function tickPattern(env, { kc = new KuCoin(), now = Date.now(), no
         levels: { entry: p.entry, stop_loss: p.stopLoss, tp1: p.takeProfit, tp2: p.takeProfit, risk_per_unit: riskPerUnit, sl_atr: riskPerUnit / best.analysis.lines.atr },
         net_rr: p.netRR,
       };
-      const [signal, msg] = await issue(db, d, snap.settings, contract, fundingRate);
+      const [signal, msg] = await issue(db, d, snap.settings, contract, fundingRate, { env, evidence: best.candles, now });
       issueMessage = msg;
       if (signal) {
         const meta = {
