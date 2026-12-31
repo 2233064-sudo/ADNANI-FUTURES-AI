@@ -6,9 +6,9 @@ function timeframeMs(tf) {
 }
 
 const MODELS = [
-  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Gemma 4" },
-  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Llama 3.3 70B" },
-  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
+  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill Qwen 32B" },
+  { id: "@hf/nousresearch/hermes-2-pro-mistral-7b", name: "Hermes 2 Pro Mistral 7B" },
 ];
 
 export async function loadCandidateOosEvidence(db, symbol, timeframe) {
@@ -209,7 +209,18 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
         { role: "system", content: "You are an independent skeptical reviewer. Answer in Persian. Output only JSON." },
         { role: "user", content: prompt },
       ],
-      max_tokens: 120, temperature: 0.1, chat_template_kwargs: { enable_thinking: false },
+      max_tokens: 120, temperature: 0.1,
+      response_format: { type: "json_schema", json_schema: {
+        type: "object",
+        properties: {
+          candidate_id: { type: "string" },
+          vote: { type: "string", enum: ["SUPPORT_LONG", "SUPPORT_SHORT", "REJECT", "ABSTAIN"] },
+          reason: { type: "string" }
+        },
+        required: ["candidate_id", "vote", "reason"],
+        additionalProperties: false
+      } },
+      chat_template_kwargs: { enable_thinking: false },
     });
     const raw = result?.response || result?.choices?.[0]?.message?.content || result?.result?.response || "";
     const x = parseModelJson(raw);
