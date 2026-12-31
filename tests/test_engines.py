@@ -159,3 +159,17 @@ def test_competition_refreshes_all_timeframes_and_funding(monkeypatch, tmp_path)
     assert start == 2_000_000_000_000 - 365 * 86_400_000
     assert [x[1] for x in calls if x[0] == "history"] == ["1h", "1d", "4h"]
     assert calls[-1][0] == "funding"
+
+def test_reason_family_diagnostics_collapse_numeric_c_and_mtf_reasons():
+    trades = [
+        {"why": "momentum er 0.38", "result_r": 1.0},
+        {"why": "momentum er 0.47", "result_r": -1.0},
+        {"why": "mean reversion z 2.45", "result_r": 0.5},
+        {"why": "HTF 4h/1d +1, EMA20 re-cross", "result_r": 0.25},
+        {"why": "HTF 1d -1, EMA20 re-cross", "result_r": -0.25},
+    ]
+    grouped = h.by_reason_family(trades)
+    assert grouped["momentum_continuation"]["total_trades"] == 2
+    assert grouped["mean_reversion"]["total_trades"] == 1
+    assert grouped["mtf_ema20_recross"]["total_trades"] == 2
+
