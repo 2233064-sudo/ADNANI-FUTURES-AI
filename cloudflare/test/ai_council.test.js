@@ -65,8 +65,8 @@ test("live council data snapshot refreshes stale market coverage without changin
   assert.equal(next.last_report.evidence_snapshot_at, report.evidence_snapshot_at,
     "a data-only refresh must not pretend that the AI evidence was rebuilt");
   const repeated = refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000);
-  assert.notEqual(repeated, next);
-  assert.equal(repeated.last_report.market_data.as_of, new Date(1790000002000).toISOString());
+  assert.equal(repeated, next, "unchanged health data must not trigger another D1 row write");
+  assert.equal(repeated.last_report.market_data.as_of, new Date(1790000001000).toISOString());
   assert.equal(repeated.last_report.evidence_snapshot_at, report.evidence_snapshot_at);
 });
 
