@@ -69,3 +69,16 @@ test("MTF baseline Shadow auto-initializes once without changing live filters", 
     assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions WHERE status='SHADOW'").get().n, 0);
   } finally { db.raw.close(); }
 });
+
+
+test("MTF Shadow does not persist no-trade rows when no candidate exists", { skip }, async () => {
+  const db = makeD1();
+  try {
+    const result = await recordMtfShadow(db, { versionId: 9, profile: "scalp", symbol: "SOLUSDTM", timeframe: "1m", barTime: 0,
+      candles: [{ ts: 0, open: 100, high: 101, low: 99, close: 100, volume: 10 }],
+      decision: { decision: "WAIT", reason: "insufficient setup" }, expiryBars: 10 });
+    assert.equal(result.decision, "NO_TRADE");
+    assert.equal(result.persisted, false);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=9").get().n, 0);
+  } finally { db.raw.close(); }
+});
