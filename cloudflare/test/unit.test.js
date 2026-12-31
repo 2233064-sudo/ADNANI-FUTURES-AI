@@ -97,16 +97,16 @@ test("portfolio query supplies real LONG and SHORT counts to the issuance gate",
 
 test("shared scan lease blocks overlap and only its owner can release it", async () => {
   let lock = null;
+  const d1Now = 1000;
   const db = {
     prepare(sql) {
       let args = [];
       return {
         bind(...values) { args = values; return this; },
         async run() {
-          if (sql.startsWith("INSERT INTO af_kv")) {
-            const next = JSON.parse(args[0]);
-            const now = args[1];
-            if (!lock || Number(lock.until) < now) { lock = next; return { meta: { changes: 1 } }; }
+          if (sql.startsWith("INSERT INTO af_kv") && sql.includes("json_object")) {
+            const [ttl, token] = args;
+            if (!lock || Number(lock.until) < d1Now) { lock = { until: d1Now + ttl, token }; return { meta: { changes: 1 } }; }
             return { meta: { changes: 0 } };
           }
           if (sql.startsWith("UPDATE af_kv") && sql.includes("json_extract(value,'$.token')")) {
@@ -118,13 +118,13 @@ test("shared scan lease blocks overlap and only its owner can release it", async
       };
     },
   };
-  assert.equal(await acquireScanLease(db, { now: 1000, ttl: 170000, token: "cron-A" }), "cron-A");
-  assert.equal(await acquireScanLease(db, { now: 1001, ttl: 170000, token: "manual-B" }), null);
+  assert.equal(await acquireScanLease(db, { ttl: 170000, token: "cron-A" }), "cron-A");
+  assert.equal(await acquireScanLease(db, { ttl: 170000, token: "manual-B" }), null);
   await releaseScanLease(db, "wrong-owner");
   assert.equal(lock.token, "cron-A", "a different invocation must not release the current lease");
   await releaseScanLease(db, "cron-A");
   assert.equal(lock.until, 0);
-  assert.equal(await acquireScanLease(db, { now: 1002, ttl: 170000, token: "manual-C" }), "manual-C");
+  assert.equal(await acquireScanLease(db, { ttl: 170000, token: "manual-C" }), "manual-C");
   await releaseScanLease(db, "cron-A");
   assert.equal(lock.token, "manual-C", "an expired invocation cannot clear a newer lease");
 });
