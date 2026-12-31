@@ -9,6 +9,24 @@ import { mtfShadowVersion, ensureMtfShadowBaseline } from "./versions.js";
 import { simulate } from "./sim.js";
 
 /** Select due symbols by oldest completed MTF bar, with stable tie-breaking and retry cooldowns. */
+/** Validate continuity only across the recent 60 closed bars used by the live strategy.
+ * Older sparse history is reported separately and cannot permanently block a current clean window.
+ */
+export function assessMtfCandleContinuity(trendCandles, entryCandles, trendTf, entryTf, windowSize = 60) {
+  const trendWindow = (Array.isArray(trendCandles) ? trendCandles : []).slice(-windowSize);
+  const entryWindow = (Array.isArray(entryCandles) ? entryCandles : []).slice(-windowSize);
+  const trendRecentGaps = findGaps(trendWindow, trendTf).length;
+  const entryRecentGaps = findGaps(entryWindow, entryTf).length;
+  const trendAllGaps = findGaps(Array.isArray(trendCandles) ? trendCandles : [], trendTf).length;
+  const entryAllGaps = findGaps(Array.isArray(entryCandles) ? entryCandles : [], entryTf).length;
+  return {
+    trendWindow, entryWindow,
+    recentGaps: trendRecentGaps + entryRecentGaps,
+    historicalGaps: Math.max(0, trendAllGaps - trendRecentGaps) + Math.max(0, entryAllGaps - entryRecentGaps),
+    trendRecentGaps, entryRecentGaps, windowSize,
+  };
+}
+
 export function selectMtfBatch(symbols, { lastBars = {}, retryAfter = {}, expectedBar, maxSymbols = 10, cursor = 0, now = Date.now() } = {}) {
   const stable = [...new Set((Array.isArray(symbols) ? symbols : []).filter((s) => typeof s === "string" && s))].sort();
   if (!stable.length) return { batch: [], dueCount: 0, stableSymbols: stable };
@@ -101,19 +119,20 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
       ]);
       const trendEnd = lastClosedBar(preset.trendTf, now), entryEnd = lastClosedBar(preset.entryTf, now);
-      const gaps = findGaps(trendCandles, preset.trendTf).length + findGaps(entryCandles, preset.entryTf).length;
+      const continuity = assessMtfCandleContinuity(trendCandles, entryCandles, preset.trendTf, preset.entryTf, 60);
+      const { trendWindow, entryWindow, recentGaps: gaps, historicalGaps } = continuity;
       const lateMin = (now - (entryEnd + tfMs(preset.entryTf))) / 60000;
       const staleLimit = Math.max(1, Number(s.max_signal_delay_min) || 15);
-      let d = gaps ? { decision: "WAIT", reason: "شکاف در داده کندل؛ تحلیل متوقف شد." } :
+      let d = gaps ? { decision: "WAIT", reason: "شکاف در پنجرهٔ اخیر کندل‌ها؛ تحلیل متوقف شد." } :
         lateMin > staleLimit ? { decision: "WAIT", reason: `کندل ورود ${Math.round(lateMin)} دقیقه قدیمی است.` } :
-        evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: filterConfig });
+        evaluateMtf({ symbol, profile, trendCandles: trendWindow, entryCandles: entryWindow, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: filterConfig });
       const stale = !entryCandles.length || entryCandles.at(-1)?.ts !== entryEnd || !trendCandles.length || trendCandles.at(-1)?.ts !== trendEnd;
       if (stale) { d.decision = "WAIT"; d.reason = "کندل بسته‌شده مورد انتظار دریافت نشد؛ داده قدیمی است."; }
       if (shadowFilters && entryCandles.length && entryCandles.at(-1)?.ts === entryEnd) {
         try {
           const shadowDecision = gaps || stale || lateMin > staleLimit
-            ? { decision: "WAIT", reason: gaps ? "شکاف در داده کندل." : "کندل ورود کهنه یا ناقص است." }
-            : evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: shadowFilters });
+            ? { decision: "WAIT", reason: gaps ? "شکاف در پنجرهٔ اخیر کندل‌ها." : "کندل ورود کهنه یا ناقص است." }
+            : evaluateMtf({ symbol, profile, trendCandles: trendWindow, entryCandles: entryWindow, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: shadowFilters });
           await recordMtfShadow(db, { versionId: shadow.id, profile, symbol, timeframe: preset.entryTf, barTime: entryEnd,
             candles: entryCandles, decision: shadowDecision, fee: s.taker_fee, slippageBps: s.slippage_bps,
             expiryBars: s.signal_expiry_bars, dataValid: !gaps && !stale && lateMin <= staleLimit });
@@ -153,7 +172,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       }
       await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
-          JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps }),
+          JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps, historical_gaps: historicalGaps, validation_bars: continuity.windowSize, trend_recent_gaps: continuity.trendRecentGaps, entry_recent_gaps: continuity.entryRecentGaps }),
           0).run();
       out.scanned++;
     } catch (e) {
