@@ -22,7 +22,10 @@ test("MTF shadow stores decisions separately and resolves outcomes with the shar
       decision: { decision: "WAIT", reason: "no setup" }, fee: 0, slippageBps: 0, expiryBars: 10 });
     const closed = db.raw.prepare("SELECT * FROM af_mtf_shadow WHERE version_id=7 AND bar_time=0").get();
     assert.equal(closed.status, "TP1_BE"); assert.ok(Number.isFinite(closed.result_r));
-    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7").get().n, 2);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7").get().n, 1,
+      "only directional candidates are persisted in the Shadow outcome table");
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7 AND bar_time=120000").get().n, 0,
+      "NO_TRADE evaluations remain in af_scan_log rather than duplicating Shadow rows");
   } finally { db.raw.close(); }
 });
 
