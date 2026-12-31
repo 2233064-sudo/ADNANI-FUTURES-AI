@@ -134,3 +134,28 @@ def test_ml_engine_abstains_with_insufficient_data(real):
     fl = v.purged_folds(bars, 2, 0.5, 27, 27)
     res, info = h.ml_fold("logit", c, bars, fl[0], feats, s, [], "1h", ("4h",), 27)
     assert res is None and info["status"] in ("INSUFFICIENT_DATA", "ABSTAIN_NO_POSITIVE_VALIDATION")
+
+
+def test_competition_refreshes_all_timeframes_and_funding(monkeypatch, tmp_path):
+    from adnani.engines import competition as cpm
+
+    calls = []
+    candles = [type("Candle", (), {"ts": 1_000_000_000_000})(), type("Candle", (), {"ts": 1_000_003_600_000})()]
+    def history(client, db_path, symbol, timeframe, start_ms, end_ms):
+        calls.append(("history", timeframe, start_ms, end_ms))
+        return candles
+    def sync_funding(client, db_path, symbol, start_ms, end_ms):
+        calls.append(("funding", symbol, start_ms, end_ms))
+        return [(1, 0.0001)]
+    monkeypatch.setattr(cpm.md, "history", history)
+    monkeypatch.setattr(cpm.md, "sync_funding", sync_funding)
+    client = type("Client", (), {"server_time": lambda self: 2_000_000_000_000})()
+    got, htf, funding, keys, start = cpm.load(tmp_path / "db.sqlite", "XBTUSDTM", "1h", 365, client=client)
+    assert got is candles
+    assert set(htf) == {"4h", "1d"}
+    assert all(value is candles for value in htf.values())
+    assert funding == [(1, 0.0001)]
+    assert keys == ("4h", "1d")
+    assert start == 2_000_000_000_000 - 365 * 86_400_000
+    assert [x[1] for x in calls if x[0] == "history"] == ["1h", "1d", "4h"]
+    assert calls[-1][0] == "funding"
