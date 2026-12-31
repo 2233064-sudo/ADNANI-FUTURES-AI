@@ -79,7 +79,7 @@ export function evaluateCouncilEvidence(input) {
   const quantReady = Number(quant.trades) >= 30;
   const quantPositive = quantReady && Number(quant.profit_factor) > 1 && Number(quant.expectancy_r) > 0;
   const validatedEngineIds = Object.entries(engines).filter(([id, m]) => id !== "baseline" && Number(m.trades) >= 30 && Number(m.profit_factor) > 1 && Number(m.expectancy_r) > 0).map(([id]) => id).sort();
-  const liveWindow = input.engine_stats ? { days: Number(input.engine_stats.days) || null, window_start: input.engine_stats.window_start || null, as_of: input.engine_stats.as_of || null, cohort: input.engine_stats.cohort || "unspecified" } : null;
+  const liveWindow = input.engine_stats ? { days: Number(input.engine_stats.days) || null, window_start: input.engine_stats.window_start || null, as_of: input.engine_stats.as_of || null, cohort: input.engine_stats.cohort || "unspecified", rows: Number(input.engine_stats.rows) || 0, resolved_statuses: Array.isArray(input.engine_stats.resolved_statuses) ? input.engine_stats.resolved_statuses : [] } : null;
   return {
     verdict: "MONITORING_ONLY", publish_allowed: false, settings_change_allowed: false,
     metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss, signals_issued_90d: Math.max(0, Number(input.signals_issued_90d) || 0), signals_active_now: active, window_days: 90 },
