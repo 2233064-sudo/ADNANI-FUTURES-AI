@@ -42,8 +42,8 @@ test("report explicitly distinguishes local-only council from connected external
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
-  assert.match(html, /درگاه بررسی سه‌مدلی: <b>غیرفعال/);
-  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>متوقف یا فاقد تمام شروط لازم/);
+  assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /موتورهای Shadow: <b>فقط پژوهشی/);
 });
 
@@ -279,16 +279,16 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
 });
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
-  report.ai_panel = { success_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
-  const state = { enabled: true, last_report: report, autonomous_issuance_enabled: false };
+  report.ai_panel = { success_count: 3, valid_review_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
+  const state = { enabled: true, external_inference_enabled: true, last_report: report, autonomous_issuance_enabled: false };
   const refreshed = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1 }, true, 1790000001000);
   assert.equal(refreshed.autonomous_issuance_enabled, true);
   assert.equal(refreshed.last_report.gates.owner_pause_active, false);
   assert.equal(refreshed.last_report.seats.find((s) => s.id === "risk").status, "GUARDED");
   assert.equal(refreshed.last_report.ai_panel.models[0].review.stance, "CONCERN");
   const html = formatCouncilReport(refreshed);
-  assert.match(html, /درگاه بررسی سه‌مدلی: <b>فعال/);
-  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>آماده بررسی نامزدهای واجد شرایط/);
+  assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /مکث ایمنی مالک: <b>خاموش/);
   const unsafe = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1.5 }, true, 1790000002000);
   assert.equal(unsafe.last_report.gates.risk_safe, false);
@@ -317,4 +317,67 @@ test("Workers AI JSON schema object payloads are normalized into valid reviews",
   const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { return { response }; } } }, evaluateCouncilEvidence(base));
   assert.equal(panel.valid_review_count, 3);
   assert.ok(panel.models.every((model) => model.review.structured === true));
+});
+
+
+test("live shadow qualification names only non-baseline engines meeting all three aggregate gates", () => {
+  const report = evaluateCouncilEvidence({ ...base, engine_stats: {
+    days: 90, window_start: "2026-10-02T00:00:00.000Z", as_of: "2026-12-31T12:00:00.000Z",
+    cohort: "shadow_rows_created_within_window",
+    engines: {
+      baseline: { trades: 37, profit_factor: 2.34, expectancy_r: 0.392 },
+      A_math: { trades: 154, profit_factor: 0.82, expectancy_r: -0.098 },
+      B_smc: { trades: 199, profit_factor: 0.98, expectancy_r: -0.007 },
+      C_quant: { trades: 55, profit_factor: 0.75, expectancy_r: -0.115 },
+      D_orderflow: { trades: 310, profit_factor: 0.79, expectancy_r: -0.111 },
+      E_mtf: { trades: 62, profit_factor: 0.95, expectancy_r: -0.028 },
+      center: { trades: 3, profit_factor: 1.12, expectancy_r: 0.043 },
+    }
+  }});
+  assert.deepEqual(report.validated_live_shadow_engines, []);
+  assert.match(report.seats.find((s) => s.id === "skeptic").finding, /هیچ موتور Shadow/);
+  assert.equal(report.engine_evidence_scope.days, 90);
+  assert.equal(report.engine_evidence_scope.cohort, "shadow_rows_created_within_window");
+});
+
+test("research signal issuance is reported separately from closed research outcomes", () => {
+  const report = evaluateCouncilEvidence({ ...base, trades: 43, signals_issued_90d: 87, active_signals: 2 });
+  assert.equal(report.metrics.trades, 43);
+  assert.equal(report.metrics.signals_issued_90d, 87);
+  assert.equal(report.metrics.signals_active_now, 2);
+});
+
+test("baseline OOS qualification is visible per symbol and timeframe", () => {
+  const r = adjudicateResearch({
+    baseline: { by_pair: { "BNBUSDTM|1h": { trades: 40, profit_factor: 1.2, expectancy_r: 0.1 } } },
+  }, [{
+    id: 1, engine: "baseline", symbol: "BNBUSDTM", timeframe: "1h",
+    status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    oos: { trades: 31, pf: 2.19, expectancy_r: 0.3599, folds: [0.2, 0.3, 0.4], expectancy_ci95: { lower: 0.0688, upper: 0.6771 } },
+    verdict: { bootstrap_p: 0.0076 }
+  }], []);
+  assert.equal(r.baseline_oos_pairs.length, 1);
+  assert.equal(r.baseline_oos_pairs[0].decision, "BASELINE_PAIR_QUALIFIED");
+  assert.equal(r.baseline_oos_pairs[0].symbol, "BNBUSDTM");
+});
+
+test("external council receives all compact OOS rows up to the explicit cap", async () => {
+  const prompts = [];
+  const evidence = Array.from({ length: 22 }, (_, i) => ({
+    id: i + 1, engine: i % 2 ? "A_math" : "baseline", symbol: `COIN${String(i).padStart(2, "0")}USDTM`,
+    timeframe: "1h", status: "REJECTED",
+    oos: { trades: 40, pf: 0.8, expectancy_r: -0.1, folds: [-0.1, -0.2, -0.1],
+      expectancy_ci95: { lower: -0.2, upper: 0.01, n: 40 } },
+    verdict: { bootstrap_p: 0.9, bootstrap_p_adjusted: 1 }
+  }));
+  const report = { ...evaluateCouncilEvidence(base), oos_evidence: evidence };
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: {
+    async run(_model, input) {
+      prompts.push(input.messages[1].content);
+      return { response: { stance: "CONCERN", strongest_evidence: "نمونه محدود", main_concern: "عدم قطعیت", validation_step: "تکرار آزمون" } };
+    }
+  } }, report);
+  assert.equal(panel.valid_review_count, 3);
+  assert.match(prompts[0], /COIN21USDTM/);
+  assert.equal(prompts[0].includes("COIN00USDTM"), true);
 });
