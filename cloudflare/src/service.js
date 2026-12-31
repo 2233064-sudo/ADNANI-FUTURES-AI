@@ -378,7 +378,7 @@ export async function releaseScanLease(db, token) {
 }
 
 /** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
-export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = DEFAULT_CRON_PAIR_BUDGET, notify = async () => {} } = {})
+export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = DEFAULT_CRON_PAIR_BUDGET, notify = async () => {} } = {}) {
   const db = env.DB;
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) return { skipped: "locked" };
@@ -494,7 +494,7 @@ export function manualScanLockResult(patternActive, timeframe = "1m", symbols = 
 /**
  * Manual scan. A pair already evaluated on its latest closed candle is not re-fetched (same closed data -> same result);
  * its stored decision is reported. Stale pairs are evaluated now, at most `budget` per request (Free plan: 50
- * subrequests / invocation); the rest are reported as queued for the cron, which evaluates 4 pairs per minute.
+ * subrequests / invocation); the rest are reported as queued for the cron, which evaluates up to 7 pairs/min normally, 4 in pattern mode, or 2 alongside MTF.
  */
 export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify = async () => {}, source = "manual", budget = 6 } = {}) {
   const db = env.DB, snap = await snapshot(db);
