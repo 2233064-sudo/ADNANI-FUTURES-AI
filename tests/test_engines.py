@@ -140,7 +140,7 @@ def test_competition_refreshes_all_timeframes_and_funding(monkeypatch, tmp_path)
     from adnani.engines import competition as cpm
 
     calls = []
-    candles = [object(), object()]
+    candles = [type("Candle", (), {"ts": 1_000_000_000_000})(), type("Candle", (), {"ts": 1_000_003_600_000})()]
     def history(client, db_path, symbol, timeframe, start_ms, end_ms):
         calls.append(("history", timeframe, start_ms, end_ms))
         return candles
