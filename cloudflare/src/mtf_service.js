@@ -70,8 +70,8 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
   const contracts = await kc.activeContracts();
-  // Keep the 5m MTF scan responsive while retaining a broad, liquidity-ranked universe.
-  // Ten symbols per cron tick across 75 symbols yields an ~8-minute full cycle.
+  // Keep the broad liquidity-ranked universe, but schedule oldest due bars first.
+  // Stable tie-breaking prevents turnover-rank reordering from starving lower-ranked symbols.
   const symbols = selectUniverse(contracts, s.symbols, 75);
   if (!symbols.length) throw new Error("هیچ قرارداد فعال USDT-M برای اسکن معتبر نیست.");
   await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
