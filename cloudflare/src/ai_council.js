@@ -302,9 +302,49 @@ export async function runExternalPanel(env, report) {
   if (!env?.AI || typeof env.AI.run !== "function") {
     return { status: "unavailable", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "UNAVAILABLE" })) };
   }
-  const evidence = { verdict: report.verdict, metrics: report.metrics, gates: report.gates,
-    engines: report.engine_evidence, oos_evidence: (report.oos_evidence || []).slice(0, 24),
-    policy: "Research only. Never propose entries, orders, setting changes, or engine activation." };
+  // Keep the model context useful but compact: aggregate engine metrics and only the
+  // statistical fields required to understand OOS evidence. Large by_pair/reason
+  // diagnostics stay in D1 and are never copied into model prompts.
+  const engines = Object.fromEntries(Object.entries(report.engine_evidence || {}).map(([id, engine]) => [id, {
+    evaluations: engine?.evaluations ?? null,
+    trades: engine?.trades ?? null,
+    profit_factor: engine?.profit_factor ?? null,
+    expectancy_r: engine?.expectancy_r ?? null,
+    delta_expectancy_vs_baseline: engine?.delta_expectancy_vs_baseline ?? null,
+  }]));
+  const oosEvidence = (report.oos_evidence || []).slice(0, 16).map((row) => ({
+    id: row?.id ?? null,
+    engine: row?.engine ?? null,
+    symbol: row?.symbol ?? null,
+    timeframe: row?.timeframe ?? null,
+    status: row?.status ?? null,
+    oos: {
+      trades: row?.oos?.trades ?? null,
+      pf: row?.oos?.pf ?? null,
+      expectancy_r: row?.oos?.expectancy_r ?? null,
+      folds: Array.isArray(row?.oos?.folds) ? row.oos.folds.slice(0, 4) : [],
+      expectancy_ci95: row?.oos?.expectancy_ci95 ? {
+        lower: row.oos.expectancy_ci95.lower ?? null,
+        upper: row.oos.expectancy_ci95.upper ?? null,
+        n: row.oos.expectancy_ci95.n ?? null,
+      } : null,
+    },
+    verdict: {
+      bootstrap_p: row?.verdict?.bootstrap_p ?? null,
+      bootstrap_p_adjusted: row?.verdict?.bootstrap_p_adjusted ?? null,
+      paired_vs_baseline: row?.verdict?.paired_vs_baseline ? {
+        ci95: row.verdict.paired_vs_baseline.ci95 ?? null,
+      } : null,
+    },
+  }));
+  const evidence = {
+    verdict: report.verdict,
+    metrics: report.metrics,
+    gates: report.gates,
+    engines,
+    oos_evidence: oosEvidence,
+    policy: "Research only. Never propose entries, orders, setting changes, or engine activation.",
+  };
   const evidenceText = JSON.stringify(evidence);
   // Hard input-size ceiling bounds inference work; oversized evidence fails closed without calls.
   if (evidenceText.length > 12000) {
