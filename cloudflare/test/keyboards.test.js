@@ -28,3 +28,14 @@ test("admin keyboard exposes the AI Council entry without removing the existing 
   assert.ok(labels.includes("🤖 تمام ربات تلگرام در اختیار AI"));
   assert.deepEqual(BUTTONS["🤖 تمام ربات تلگرام در اختیار AI"], ["ai"]);
 });
+
+test("admin keyboard routes MTF Shadow controls to the safe MTF research commands", () => {
+  const keyboard = adminKeyboard();
+  const labels = keyboard.keyboard.flat().map((button) => button.text);
+  assert.ok(labels.includes("🧪 شروع Shadow MTF"));
+  assert.ok(labels.includes("📊 گزارش Shadow MTF"));
+  assert.ok(labels.includes("⏹ توقف Shadow MTF"));
+  assert.deepEqual(BUTTONS["🧪 شروع Shadow MTF"], ["mtf", ["shadow", "start"]]);
+  assert.deepEqual(BUTTONS["📊 گزارش Shadow MTF"], ["mtf", ["shadow"]]);
+  assert.deepEqual(BUTTONS["⏹ توقف Shadow MTF"], ["mtf", ["shadow", "off"]]);
+});
