@@ -211,8 +211,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     if (state.last_report && !state.last_report.ai_panel &&
         String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() === "true") {
       const report = { ...state.last_report, oos_evidence: await loadOosEvidence(db) };
-      report.oos_evidence = await loadOosEvidence(db);
-  const aiPanel = await runExternalPanel(env, report).catch((e) => ({
+      const aiPanel = await runExternalPanel(env, report).catch((e) => ({
         status: "failed", success_count: 0,
         models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) }))
       }));
@@ -239,6 +238,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
   const engineStats = await liveStats(db, 90).catch((e) => { store.log(db, "WARN", "ai_council", `engine stats unavailable: ${e.message}`); return null; });
   const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, engine_stats: engineStats, now_ms: now });
+  report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
   const next = { ...state, mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
