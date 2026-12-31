@@ -381,6 +381,11 @@ export async function runExternalPanel(env, report) {
     policy: "Research only. Never propose entries, orders, setting changes, or engine activation.",
   };
   const evidenceText = JSON.stringify(evidence);
+  if (allOosRows.length > oosEvidence.length) {
+    return { status: "blocked_oos_evidence_truncated", success_count: 0, valid_review_count: 0,
+      oos_report_count: allOosRows.length, oos_reports_included: oosEvidence.length,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_OOS_EVIDENCE_TRUNCATED" })) };
+  }
   // Hard input-size ceiling bounds inference work; oversized evidence fails closed without calls.
   if (evidenceText.length > 12000) {
     return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
