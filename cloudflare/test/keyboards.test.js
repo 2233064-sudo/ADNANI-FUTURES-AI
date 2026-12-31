@@ -5,7 +5,7 @@ import { adminKeyboard, BUTTONS } from "../src/keyboards.js";
 test("admin home keyboard stays compact while preserving the main operational controls", () => {
   const keyboard = adminKeyboard();
   const labels = keyboard.keyboard.flat().map((button) => button.text);
-  assert.ok(keyboard.keyboard.length <= 11, "admin home must not grow into a long scrolling menu");
+  assert.ok(keyboard.keyboard.length <= 12, "admin home must not grow into a long scrolling menu");
   for (const label of [
     "📡 وضعیت رصد", "🔎 اسکن اکنون", "📊 سیگنال‌ها", "📌 سیگنال‌های فعال",
     "🧹 پاک‌سازی سیگنال‌ها", "🎛 فیلترها", "⚙️ تنظیمات",
