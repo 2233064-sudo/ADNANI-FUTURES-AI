@@ -3,6 +3,8 @@
 import * as cleanup from "./cleanup.js";
 import * as groups from "./groups.js";
 import * as versions from "./versions.js";
+import { DEFAULT_MTF_FILTERS, normalizeMtfFilters, validateMtfFilters } from "./mtf_strategy.js";
+import { kvGet } from "./store.js";
 import * as lifecycle from "./lifecycle.js";
 import { rowOut } from "./service.js";
 import { snapshot } from "./store.js";
@@ -76,6 +78,21 @@ export async function handleExt(ctxt) {
     if (path === "roles" && method === "GET") { need("read.sensitive"); return J({ ok: true, roles: await groups.roles(db), env_super_admins: [...ctxt.envAdmins] }); }
     if (path === "roles" && method === "POST") { const b = await readBody(); return J({ ok: true, changed: await groups.grantRole(db, pr, b.telegram_user_id, String(b.role || ""), b.group_id ?? null, !!b.revoke) }); }
 
+    // ------------------------------------------------------------ MTF strategy filter pack (versioned, admin-write only)
+    if (path === "mtf/filters" && method === "GET") {
+      need("read"); const filters = normalizeMtfFilters(await kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+      return J({ ok: true, filters });
+    }
+    if (path === "mtf/filters" && method === "POST") {
+      need("filters.write"); const b = await readBody(); const filters = validateMtfFilters(b.filters);
+      const rollback_version = await versions.save(db, { label: "before MTF filter update", source: "auto-before-mtf-update", note: "Automatic rollback point before changing MTF strategy filters.", actor });
+      await db.batch([
+        db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('mtf:filters',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(JSON.stringify(filters)),
+        db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('mtf_filter','mtf:filters',?,?,?,?)")
+          .bind(null, JSON.stringify(filters), String(actor), "Validated MTF filter update; rollback version " + rollback_version),
+      ]);
+      return J({ ok: true, filters, rollback_version });
+    }
     // ------------------------------------------------------------ configuration versions / shadow
     if (path === "versions" && method === "GET") { need("read"); const sh = await versions.shadowVersion(db); return J({ ok: true, versions: await versions.list(db), shadow: sh ? { id: sh.id, report: await versions.shadowReport(db, sh.id) } : null }); }
     if (path === "versions" && method === "POST") { need("filters.write"); const b = await readBody(); return J({ ok: true, id: await versions.save(db, { label: b.label, note: b.note, actor }) }); }
@@ -90,7 +107,7 @@ export async function handleExt(ctxt) {
     if (path === "filters/bulk" && method === "POST") {
       // enable all / disable selected, applied atomically through a version restore (rollback point saved first)
       need("filters.write"); const b = await readBody();
-      const live = versions.canonical(await snapshot(db));
+      const live = await versions.currentSnapshot(db);
       const ids = Array.isArray(b.ids) ? b.ids.map(String) : Object.keys(live.filters);
       for (const id of ids) { if (!live.filters[id]) throw new groups.GroupError(`unknown filter ${id}`); live.filters[id].enabled = !!b.enabled; }
       return J({ ok: true, ...(await versions.restore(db, `bulk:${b.enabled ? "enable" : "disable"}`, actor, { target: versions.validateSnapshot(live) })) });
