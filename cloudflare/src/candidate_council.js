@@ -27,9 +27,24 @@ export function councilEngineQualification(councilState, engineId = "baseline") 
   }
   const baseline = research.engine_evidence?.baseline;
   if (!baseline || Number(baseline.trades) < 30 || !(Number(baseline.profit_factor) > 1) || !(Number(baseline.expectancy_r) > 0)) {
-    return { allowed: false, reason: "baseline engine has insufficient or non-positive research evidence" };
+    return { allowed: false, reason: "baseline engine has insufficient or non-positive live research evidence" };
   }
-  return { allowed: true, reason: "baseline engine and council research gates qualified" };
+  // Shadow/live metrics are not OOS proof. Require a separately persisted, fully
+  // qualified baseline OOS report before any autonomous candidate review can run.
+  const baselineOos = (Array.isArray(research.oos_evidence) ? research.oos_evidence : [])
+    .filter((row) => row?.engine === "baseline")
+    .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))[0];
+  const oos = baselineOos?.oos || {};
+  const folds = Array.isArray(oos.folds) ? oos.folds.map(Number) : [];
+  const bootstrapP = Number(baselineOos?.verdict?.bootstrap_p);
+  const oosQualified = baselineOos?.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" &&
+    Number(oos.trades) >= 30 && Number(oos.pf) > 1 && Number(oos.expectancy_r) > 0 &&
+    folds.length >= 3 && folds.every((value) => Number.isFinite(value) && value > 0) &&
+    baselineOos?.verdict?.bootstrap_p != null && Number.isFinite(bootstrapP) && bootstrapP <= 0.05;
+  if (!oosQualified) {
+    return { allowed: false, reason: "baseline has no qualifying OOS report: 30+ trades, PF>1, positive expectancy, 3+ positive folds, and bootstrap p<=0.05 required" };
+  }
+  return { allowed: true, reason: "baseline live and OOS evidence qualified; candidate still requires unanimous three-model support" };
 }
 
 export function adjudicateCandidate(candidate, reviews) {
