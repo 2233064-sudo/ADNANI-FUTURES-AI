@@ -95,9 +95,9 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
     const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
     const passes = Number(o.trades) >= 30 && Number(o.pf) > 1 && Number(o.expectancy_r) > 0 &&
       folds.length >= 3 && folds.every((v) => v > 0) &&
-      (row.verdict?.bootstrap_p == null || Number(row.verdict.bootstrap_p) <= 0.05);
+      Number.isFinite(Number(row.verdict?.bootstrap_p)) && Number(row.verdict.bootstrap_p) <= 0.05;
     const prev = byEngine[id];
-    if (!prev || String(row.created_at || "") > String(prev.created_at || "")) {
+    if (!prev || Number(row.id) > Number(prev.id)) {
       byEngine[id] = { symbol: row.symbol, timeframe: row.timeframe, trades: Number(o.trades) || 0, pf: o.pf ?? null,
         expectancy_r: o.expectancy_r ?? null, folds_positive: folds.length >= 3 && folds.every((v) => v > 0),
         bootstrap_p: row.verdict?.bootstrap_p ?? null, status: row.status, passes };
@@ -122,7 +122,7 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
 }
 async function loadOosEvidence(db) {
   try {
-    const rows = (await db.prepare("SELECT engine,symbol,timeframe,status,oos,verdict,created_at FROM af_engine_reports ORDER BY id DESC LIMIT 500").all()).results || [];
+    const rows = (await db.prepare("SELECT id,engine,symbol,timeframe,status,oos,verdict FROM af_engine_reports ORDER BY id DESC LIMIT 500").all()).results || [];
     const seen = new Set(), out = [];
     for (const row of rows) {
       const key = [row.engine,row.symbol,row.timeframe].join("|");
