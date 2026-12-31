@@ -196,8 +196,9 @@ export function formatCouncilReport(state, report = state.last_report) {
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
     const autonomous = state.autonomous_issuance_enabled === true;
     lines.push("━━━━━━━━━━━━━━",
-      `صدور سیگنال پژوهشی با اجماع سه مدل: <b>${autonomous && state.enabled && !ownerPause ? "فعال، مشروط به اجماع و کنترل ریسک" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
-      `ارتقای خودکار موتورهای Shadow: <b>غیرفعال؛ نیازمند OOS و بررسی مالک</b>`,
+      `درگاه بررسی سه‌مدلی: <b>${autonomous && state.enabled && !ownerPause ? "فعال" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
+      `صدور سیگنال: <b>فقط برای Baseline و پس از احراز OOS همان نماد/تایم‌فریم، سلامت داده، کنترل ریسک و اجماع اختصاصی هر سه مدل؛ این گزارش به‌تنهایی مجوز صدور نیست.</b>`,
+      `موتورهای Shadow: <b>فقط پژوهشی؛ ارتقا نیازمند OOS معتبر و تأیید مالک است.</b>`,
       `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
       state.safety_status_refreshed_at ? `آخرین تازه‌سازی وضعیت ایمنی: ${state.safety_status_refreshed_at}` : "");
   }
