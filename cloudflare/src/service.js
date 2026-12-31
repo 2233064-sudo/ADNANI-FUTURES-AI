@@ -66,7 +66,11 @@ export function shouldRefreshUniverse(current, symbols, now = Date.now(), minAge
   const previous = Array.isArray(current?.symbols) ? current.symbols : [];
   const previousSet = new Set(previous);
   const same = previous.length === symbols.length && symbols.every((symbol) => previousSet.has(symbol));
-  const updatedAt = Date.parse(current?.updated_at || "");
+  const rawUpdatedAt = current?.updated_at;
+  const numericUpdatedAt = Number(rawUpdatedAt);
+  const updatedAt = Number.isFinite(numericUpdatedAt) && numericUpdatedAt > 0
+    ? numericUpdatedAt
+    : Date.parse(rawUpdatedAt || "");
   return !same || !Number.isFinite(updatedAt) || now - updatedAt >= minAgeMs;
 }
 
