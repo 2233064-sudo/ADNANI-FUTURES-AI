@@ -434,7 +434,7 @@ export async function handleTelegramUpdate(update,env,ctx,manualScan) {
     const r=await env.DB.prepare("SELECT completed_at,scanned_count,status FROM scan_runs ORDER BY id DESC LIMIT ?").bind(limit).all();
     return send(env,chat,(r.results||[]).map(x=>x.completed_at+" | "+x.scanned_count+" | "+x.status).join("\n")||"تاریخچه خالی است.",keyboard);
   }
-  if(text==="📊 بررسی سیگنال‌ها"||cmd==="/signals"){
+  if(text==="📊 بررسی سیگنال‌ها"||text==="📊 سیگنال‌ها"||cmd==="/signals"){
     if(!admin&&!features.has("signals"))return send(env,chat,"این قابلیت در طرح فعلی شما فعال نیست.",keyboard);
     return signalDashboard(env,chat,keyboard,admin);
   }
