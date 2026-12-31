@@ -263,7 +263,7 @@ test("research council displays normalized live cause families and rejection rea
     }
   }};
   const report = evaluateCouncilEvidence({ ...base, engine_stats });
-  const html = formatCouncilReport({ enabled: true, mode: "local-only", provider_status: "3/3 پاسخ؛ 0/3 رأی معتبر", last_report: report });
+  const html = formatCouncilReport({ enabled: true, mode: "local-only", provider_status: "3/3 پاسخ؛ 0/3 رأی ساختاریافته معتبر", last_report: report });
   assert.match(html, /momentum_continuation/);
   assert.match(html, /quant_setup_not_found/);
   assert.match(html, /0\/3 رأی ساختاریافته معتبر/);
