@@ -12,6 +12,7 @@ crons = ["*/1 * * * *"]
 [vars]
 ADMIN_TELEGRAM_IDS = "1729032800"
 PUBLIC_BASE_URL = "https://adnani-kucoin-staging.tir140412.workers.dev"
+AI_COUNCIL_EXTERNAL_ENABLED = "false"
 
 [[d1_databases]]
 binding = "DB"
@@ -23,3 +24,6 @@ migrations_dir = "migrations"
 type = "ESModule"
 globs = ["**/*.js", "**/*.mjs"]
 fallthrough = false
+
+[ai]
+binding = "AI"
