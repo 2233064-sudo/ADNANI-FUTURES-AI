@@ -398,6 +398,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   const db = env.DB;
   const out = { scanned: [], tracked: 0, oi: null };
   const cronRequestOptions = { retries: 0, timeoutMs: 5000, maxPages: 10 };
+  // Persist only operational milestones to protect the D1 Free row-write budget.
   const progress = async (phase, details = {}) => {
     try { await kvSet(db, "heartbeat:cron:progress", { at: Date.now(), scheduled_at: now, phase, ...details }); } catch {}
   };
@@ -411,22 +412,18 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   await progress("started");
   try {
     const snap = await snapshot(db);
-    await progress("snapshot-loaded");
     const s = snap.settings;
     const scanSettings = await effectiveScanSettings(db, kc, s, cronRequestOptions);
-    await progress("universe-ready", { universe_symbols: scanSettings.symbols?.length || 0 });
     const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
     if (snap.filters.open_interest.enabled) {
-      await progress("open-interest");
       const sym = scanSettings.symbols[minute % scanSettings.symbols.length];
       try { out.oi = [sym, await snapshotOI(db, kc, sym, cronRequestOptions)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
     const act = prioritizeTrackingSignals(await activeSignals(db, null, null, { tracking: true }));
     const seen = new Set();
-    await progress("tracking", { active_signals: act.length });
     for (const a of act) {
       const key = `${a.symbol}|${a.timeframe}`;
       if (seen.has(key) || (a.last_tracked_bar || a.bar_time) >= lastClosedBar(a.timeframe, now)) continue;
@@ -472,7 +469,6 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
           .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
           .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
           .slice(0, cronPairBudget(patternActive, mtfActive, autonomousBaseline, maxPairs));
-        await progress("legacy-start", { max_pairs: cronPairBudget(patternActive, mtfActive, autonomousBaseline, maxPairs) });
         const loader = new DataLoader(kc, db, scanSettings, now, cronRequestOptions);
         const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
         for (const [sym, tf] of due) {
@@ -506,7 +502,6 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
         }
       } catch (e) { await log(db, "WARN", "pattern-backtest", e.message); }
     }
-    await progress("legacy-complete", { scanned_pairs: out.scanned.length });
     if (minute % 30 === 0) await import("./store.js").then((m) => m.prune(db));
     await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('heartbeat:cron',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
       .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();

@@ -55,6 +55,6 @@ jobs:
           set -e
           base="https://adnani-kucoin-staging.tir140412.workers.dev"
           health="$(curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$base/health")"
-          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected")process.exit(1);console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron?.healthy);});'
+          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected"||!x.cron?.healthy){console.error("Worker health check failed; database:",x.database,"; cron healthy:",x.cron?.healthy,"; cron age (s):",x.cron?.age_s);process.exit(1);}console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron.healthy);});'
           telegram="$(curl --retry 3 --retry-delay 3 --retry-all-errors -fsS "$base/telegram-health")"
-          echo "$telegram" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.botUsername!=="CryptoSignalPersianBot")process.exit(1);console.log("Telegram Bot API: OK; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured,"; pending updates:",x.pendingUpdates);});'
+          echo "$telegram" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.botUsername!=="CryptoSignalPersianBot"||!x.webhookConfigured){console.error("Telegram health check failed; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured);process.exit(1);}console.log("Telegram Bot API: OK; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured,"; pending updates:",x.pendingUpdates);});'
