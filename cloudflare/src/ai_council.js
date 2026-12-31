@@ -38,6 +38,28 @@ export async function setCouncilEnabled(db, enabled, actor) {
   ]);
   return next;
 }
+export function refreshCouncilSafetySnapshot(state, settings, autonomousEnabled, now = Date.now()) {
+  if (!state?.last_report) return { ...state, autonomous_issuance_enabled: Boolean(autonomousEnabled) };
+  const paused = Boolean(settings?.paused);
+  const report = state.last_report;
+  const seats = (report.seats || []).map((seat) => seat.id !== "risk" ? seat : ({
+    ...seat,
+    status: !Number.isFinite(Number(settings?.risk_pct)) || Number(settings.risk_pct) <= 0 || Number(settings.risk_pct) > 1
+      ? "VETO_RISK_CONFIG" : paused ? "VETO_PAUSED" : "GUARDED",
+    finding: `مکث صدور سیگنال: ${paused ? "روشن" : "خاموش"}؛ ریسک تنظیم‌شده: ${Number(settings?.risk_pct)}%； وضعیت مکث از تنظیم زنده D1 تازه‌سازی شد.`,
+  }));
+  return {
+    ...state,
+    autonomous_issuance_enabled: Boolean(autonomousEnabled),
+    safety_status_refreshed_at: new Date(now).toISOString(),
+    last_report: {
+      ...report,
+      seats,
+      gates: { ...(report.gates || {}), owner_pause_preserved: paused, owner_pause_active: paused },
+    },
+  };
+}
+
 export function evaluateCouncilEvidence(input) {
   const trades = Math.max(0, Number(input.trades) || 0), wins = Math.max(0, Number(input.wins) || 0);
   const grossWin = Math.max(0, Number(input.gross_win_r) || 0), grossLoss = Math.max(0, Number(input.gross_loss_r) || 0);
@@ -67,7 +89,7 @@ export function evaluateCouncilEvidence(input) {
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
     engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline }])),
-    gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused },
+    gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
 }
@@ -170,9 +192,15 @@ export function formatCouncilReport(state, report = state.last_report) {
       lines.push("🧩 <b>موتورهای Shadow در ۹۰ روز اخیر:</b>");
       for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
     }
-    lines.push("━━━━━━━━━━━━━━", "صدور سیگنال توسط شورا: <b>غیرفعال</b>", `مکث ایمنی صدور سیگنال: <b>${report.gates.owner_pause_preserved ? "روشن و حفظ‌شده" : "خاموش"}</b>`);
+    const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
+    const autonomous = state.autonomous_issuance_enabled === true;
+    lines.push("━━━━━━━━━━━━━━",
+      `صدور سیگنال پژوهشی با اجماع سه مدل: <b>${autonomous && !ownerPause ? "فعال، مشروط به اجماع و کنترل ریسک" : "غیرفعال یا متوقف با مکث مالک"}</b>`,
+      `ارتقای خودکار موتورهای Shadow: <b>غیرفعال؛ نیازمند OOS و بررسی مالک</b>`,
+      `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
+      state.safety_status_refreshed_at ? `آخرین تازه‌سازی وضعیت ایمنی: ${state.safety_status_refreshed_at}` : "");
   }
-  lines.push("", "⚠️ مدل‌ها فقط شواهد را نقد و خلاصه می‌کنند؛ اجازه صدور سیگنال، تغییر تنظیمات یا ثبت سفارش ندارند.");
+  lines.push("", "⚠️ مدل‌ها فقط فرصت مشخص را بررسی می‌کنند؛ حق تغییر Entry/SL/TP، ریسک یا ثبت سفارش ندارند. انتشار پژوهشی فقط پس از اجماع هر سه مدل و عبور از کنترل‌های قطعی ممکن است.");
   return lines.join("\n");
 }
 export async function runExternalPanel(env, report) {
@@ -250,9 +278,9 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       await store.log(db, "INFO", "ai_council", `one-time activation panel complete; models=${aiPanel.success_count}/${AI_MODELS.length}`);
       return { report, state: next, activation_panel: true };
     }
-    return { skipped: "daily-free-tier-limit" };
+    if (safetyChanged) return { report: state.last_report, state, safety_refresh: true };\n    return { skipped: "daily-free-tier-limit" };
   }
-  const settings = await store.allSettings(db), heartbeat = await store.kvGet(db, "heartbeat:cron", null);
+  const heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
   const stats = await db.prepare("SELECT COUNT(*) AS trades, SUM(CASE WHEN result_r>0 THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, AVG(result_r) AS expectancy_r FROM af_signals WHERE result_r IS NOT NULL AND closed_at>=?").bind(cutoff).first();
   const active = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL").first();
@@ -263,7 +291,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
