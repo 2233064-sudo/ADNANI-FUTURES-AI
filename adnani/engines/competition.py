@@ -138,9 +138,16 @@ def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int
         ev["oos"]["expectancy_ci95"] = h.bootstrap_mean_ci(rs)
         ev["oos"]["bootstrap_method"] = "iid_trade_percentile_bootstrap"
         paired = None if name == "baseline" else h.paired_bar_diff_vs_baseline(tr, evs["baseline"]["trades"], fl, bars)
+        engine_verdict = (verdict(ev, base_rs, paired_cmp=paired, n_tests=n_tests) if name != "baseline"
+                          else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_mean_p(base_rs),
+                                    expectancy_ci95=h.bootstrap_mean_ci(base_rs), t_stat=h.t_stat(base_rs)))
+        if name == "D_orderflow" and not tr:
+            engine_verdict = dict(engine_verdict, status="INSUFFICIENT_SAMPLE",
+                                  reasons=list(engine_verdict.get("reasons", [])) +
+                                  ["Historical KuCoin tape/CVD/open-interest series are unavailable; D_orderflow correctly abstains on NO_DATA and is not statistically scored."])
         out["engines"][name] = {
             "oos": ev["oos"], "is_last_fold": ev["is_last"], "folds": ev["folds"],
-            "verdict": verdict(ev, base_rs, paired_cmp=paired, n_tests=n_tests) if name != "baseline" else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_mean_p(base_rs), expectancy_ci95=h.bootstrap_mean_ci(base_rs), t_stat=h.t_stat(base_rs)),
+            "verdict": engine_verdict,
             "by_direction": h.by_key(tr, "direction"), "by_regime": h.by_key(tr, "regime"),
             "monte_carlo": v.monte_carlo(tr) if len(tr) >= 10 else None,
         }
