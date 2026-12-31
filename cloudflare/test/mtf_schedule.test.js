@@ -10,7 +10,9 @@ test("75-symbol / 10-per-minute schedule alternates 7m and 8m revisits", () => {
   assert.equal(result.minMinutes, 7);
   assert.equal(result.maxMinutes, 8);
   assert.equal(result.meanMinutes, 7.5);
-  assert.deepEqual(result.events.slice(0, 6).map(x => x.interval_minutes), [7, 8, 7, 8, 7, 8]);
+  const gaps = result.events.slice(1, 7).map((event, i) => (event.at - result.events[i].at) / 60000);
+  assert.ok(gaps.every(x => x === 7 || x === 8));
+  for (let i = 1; i < gaps.length; i++) assert.notEqual(gaps[i], gaps[i - 1]);
   assert.equal(result.scheduledScans, result.events.length);
 });
 
