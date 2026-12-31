@@ -99,14 +99,17 @@ export function parseReport(rep) {
     // the evidence in the same file. Baseline uses the stricter OOS gate above.
     const pairedCi = vd.paired_vs_baseline?.ci95;
     const ci = vd.expectancy_ci95;
+    const adjustedP = num(vd.bootstrap_p_adjusted);
+    const correctionTests = num(vd.multiple_testing_tests);
     const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 &&
-      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && Number(vd.bootstrap_p) <= 0.05 &&
-      Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
+      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && adjustedP !== null && adjustedP <= 0.05 &&
+      correctionTests !== null && correctionTests >= 1 && Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
     if (e !== "baseline" && status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && !consistent) status = "REJECTED";
     out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: {
       edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [],
-      bootstrap_p: num(vd.bootstrap_p), expectancy_ci95: ci || null,
-      paired_vs_baseline: vd.paired_vs_baseline || null, vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
+      bootstrap_p: num(vd.bootstrap_p), bootstrap_p_adjusted: adjustedP, multiple_testing_tests: correctionTests,
+      expectancy_ci95: ci || null, paired_vs_baseline: vd.paired_vs_baseline || null,
+      vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
   }
   if (!out.length) throw new Error("invalid report: no engines");
   return out;
