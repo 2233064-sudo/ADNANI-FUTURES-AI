@@ -214,6 +214,15 @@ test("Workers AI panel blocks legacy reports without an explicit evidence snapsh
   assert.equal(calls, 0);
 });
 
+test("Workers AI panel blocks reports refreshed after their frozen evidence snapshot", async () => {
+  let calls = 0;
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { calls += 1; return { response: "{}" }; } } },
+    { ...evaluateCouncilEvidence(base), evidence_snapshot_at: "2026-12-31T00:00:00.000Z", generated_at: "2026-12-31T00:10:00.000Z" });
+  assert.equal(panel.status, "blocked_report_newer_than_evidence");
+  assert.equal(panel.success_count, 0);
+  assert.equal(calls, 0);
+});
+
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
   const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true" }, evaluateCouncilEvidence(base));
   assert.equal(panel.status, "unavailable");
