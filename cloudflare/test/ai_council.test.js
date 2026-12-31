@@ -184,6 +184,22 @@ test("complete structured model reviews are counted, but prose is not", () => {
   assert.equal(next.ai_panel.adjudication.stance_counts.CONCERN, 2);
   assert.equal(next.ai_panel.adjudication.stance_counts.NEUTRAL, 1);
 });
+test("new OOS evidence refreshes saved adjudication without additional model inference", () => {
+  const prior = { engine_evidence: {
+    baseline: { trades: 40, profit_factor: 1.2, expectancy_r: 0.1, by_pair: {} },
+    A_math: { trades: 40, profit_factor: 1.1, expectancy_r: 0.05, delta_expectancy_vs_baseline: -0.05, by_pair: {} }
+  }, oos_evidence: [], ai_panel: {
+    adjudication: { valid_structured_reviews: 3, model_reviews: 3, stance_counts: { SUPPORT: 1, CONCERN: 1, NEUTRAL: 1 } },
+    models: [{ name: "Gemma", status: "OK", finding: "", review: { stance: "SUPPORT", structured: true } }]
+  } };
+  const fresh = [{ id: 7, engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h",
+    status: "REJECTED", oos: { trades: 20, pf: 0.8, expectancy_r: -0.1, folds: [-0.1, -0.2],
+      expectancy_ci95: { lower: -0.2, upper: 0.1 } }, verdict: { bootstrap_p_adjusted: 0.9 } }];
+  const next = backfillDeliberation(prior, fresh, true);
+  assert.equal(next.oos_evidence[0].id, 7);
+  assert.equal(next.ai_panel.adjudication.engines.A_math.oos_pairs[0].symbol, "XBTUSDTM");
+  assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 3);
+});
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
   report.ai_panel = { success_count: 3, models: [{ name: "Gemma", status: "OK", review: { stance: "CONCERN" } }] };
