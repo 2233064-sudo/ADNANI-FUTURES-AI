@@ -242,8 +242,18 @@ export async function runExternalPanel(env, report) {
     success_count, models, adjudication, checked_at: new Date().toISOString() };
 }
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
-  const db = env.DB, state = await councilState(db);
+  const db = env.DB;
+  let state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
+  const settings = await store.allSettings(db);
+  const autonomousEnabled = String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true";
+  const refreshed = refreshCouncilSafetySnapshot(state, settings, autonomousEnabled, now);
+  const safetyChanged = refreshed.autonomous_issuance_enabled !== state.autonomous_issuance_enabled ||
+    Boolean(refreshed.last_report?.gates?.owner_pause_active) !== Boolean(state.last_report?.gates?.owner_pause_active);
+  if (safetyChanged) {
+    state = refreshed;
+    await store.kvSet(db, KEY, state);
+  }
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
     // Backfill the new deliberation stage from already-saved model answers.
     // This uses no additional inference and does not reset the daily model-call budget.
