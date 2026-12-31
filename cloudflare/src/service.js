@@ -61,19 +61,40 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   return chosen.slice(0, limit);
 }
 
+/** Avoid rewriting an unchanged active universe on every cron tick. */
+export function shouldRefreshUniverse(current, symbols, now = Date.now(), minAgeMs = 5 * 60 * 1000) {
+  const previous = Array.isArray(current?.symbols) ? current.symbols : [];
+  const previousSet = new Set(previous);
+  const same = previous.length === symbols.length && symbols.every((symbol) => previousSet.has(symbol));
+  const rawUpdatedAt = current?.updated_at;
+  const numericUpdatedAt = Number(rawUpdatedAt);
+  const updatedAt = Number.isFinite(numericUpdatedAt) && numericUpdatedAt > 0
+    ? numericUpdatedAt
+    : Date.parse(rawUpdatedAt || "");
+  return !same || !Number.isFinite(updatedAt) || now - updatedAt >= minAgeMs;
+}
+
 export async function effectiveScanSettings(db, kc, settings, requestOptions = {}) {
   try {
     const contracts = Object.keys(requestOptions).length
       ? await kc.activeContracts(requestOptions.retries, requestOptions.timeoutMs)
       : await kc.activeContracts();
-    const symbols = selectUniverse(contracts, settings.symbols, 50);
+    const mtfModeModule = await import("./mtf_mode.js");
+    const mtfActive = (await mtfModeModule.mtfMode(db)).active;
+    const symbols = selectUniverse(contracts, settings.symbols, mtfActive ? 75 : 50);
     if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
-    if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
-    await kvSet(db, "universe:active", { symbols, updated_at: Date.now(), source: "kucoin-active-contracts" });
+    if (symbols.length < (mtfActive ? 75 : 50)) await log(db, "WARN", "universe", `only ${symbols.length}/${mtfActive ? 75 : 50} eligible active USDT-M contracts returned`);
+    const currentUniverse = await kvGet(db, "universe:active", null);
+    if (shouldRefreshUniverse(currentUniverse, symbols, Date.now())) {
+      await kvSet(db, "universe:active", { symbols, updated_at: Date.now(), source: "kucoin-active-contracts" });
+    }
     return { ...settings, symbols };
   } catch (e) {
     await log(db, "WARN", "universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
-    await kvSet(db, "universe:active", { symbols: settings.symbols, updated_at: Date.now(), source: "configured-fallback", error: String(e.message || e).slice(0, 240) });
+    const currentUniverse = await kvGet(db, "universe:active", null);
+    if (currentUniverse?.source !== "configured-fallback" || shouldRefreshUniverse(currentUniverse, settings.symbols, Date.now())) {
+      await kvSet(db, "universe:active", { symbols: settings.symbols, updated_at: Date.now(), source: "configured-fallback", error: String(e.message || e).slice(0, 240) });
+    }
     return settings;
   }
 }
