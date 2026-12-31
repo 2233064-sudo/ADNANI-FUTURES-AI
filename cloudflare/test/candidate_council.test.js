@@ -109,7 +109,8 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
   const makeReport = (overrides = {}) => ({
     symbol: "BTCUSDTM", timeframe: "1h", days: 365,
     engines: { baseline: {
-      oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11, net_r: 4.62 },
+      oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11, net_r: 4.62,
+        expectancy_ci95: { lower: 0.02, upper: 0.19, n: 42, method: "iid_trade_percentile_bootstrap" } },
       folds: [
         { oos: { expectancy_r: 0.08 } },
         { oos: { expectancy_r: 0.12 } },
@@ -121,6 +122,9 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
     } },
   });
   assert.equal(parseReport(makeReport())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
+  assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11,
+    expectancy_ci95: { lower: -0.01, upper: 0.19, n: 42 } } }))[0].status, "REJECTED",
+    "point expectancy cannot qualify when the bootstrap interval crosses zero");
   assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.08 } }))[0].status, "REJECTED");
   assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.03 }, folds: [
     { oos: { expectancy_r: 0.08 } }, { oos: { expectancy_r: -0.02 } }, { oos: { expectancy_r: 0.09 } },
