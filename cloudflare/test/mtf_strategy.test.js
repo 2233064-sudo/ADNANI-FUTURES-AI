@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MTF_PRESETS, validateMtfProfile, evaluateMtf } from "../src/mtf_strategy.js";
+import { MTF_PRESETS, validateMtfProfile, evaluateMtf, validateMtfFilters } from "../src/mtf_strategy.js";
 
 test("MTF presets use higher timeframe for trend and lower timeframe for entry", () => {
   assert.deepEqual([MTF_PRESETS.scalp.trendTf, MTF_PRESETS.scalp.entryTf], ["4h", "15m"]);
@@ -22,4 +22,12 @@ test("MTF result never issues without an aligned higher timeframe trend", () => 
   const r=evaluateMtf({symbol:"XBTUSDTM",profile:"scalp",trendCandles:h,entryCandles:l,now});
   assert.ok(["WAIT","LONG","SHORT"].includes(r.decision));
   if(r.decision!=="WAIT") assert.equal(r.trendTf,"4h");
+});
+
+test("MTF filters reject unknown, out-of-range and internally inconsistent parameters", () => {
+  assert.equal(validateMtfFilters({ ema_fast: 21, ema_slow: 55 }).ema_fast, 21);
+  assert.throws(() => validateMtfFilters({ magic: 1 }), /unknown MTF filter/);
+  assert.throws(() => validateMtfFilters({ ema_fast: 200 }), /between/);
+  assert.throws(() => validateMtfFilters({ ema_fast: 60, ema_slow: 50 }), /lower than/);
+  assert.throws(() => validateMtfFilters({ tp1_r: 4, tp2_r: 3 }), /lower than/);
 });
