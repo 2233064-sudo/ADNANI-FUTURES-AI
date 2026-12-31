@@ -411,8 +411,10 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   await progress("started");
   try {
     const snap = await snapshot(db);
+    await progress("snapshot-loaded");
     const s = snap.settings;
     const scanSettings = await effectiveScanSettings(db, kc, s, cronRequestOptions);
+    await progress("universe-ready", { universe_symbols: scanSettings.symbols?.length || 0 });
     const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
