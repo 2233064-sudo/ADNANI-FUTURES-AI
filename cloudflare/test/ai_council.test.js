@@ -127,7 +127,7 @@ test("statistical adjudication requires same-symbol live/OOS evidence and paired
   assert.equal(r.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
   assert.equal(r.engines.A_math.decision, "ELIGIBLE_FOR_OWNER_REVIEW");
   const mixed = adjudicateResearch({
-    baseline: { by_pair: { "ETHUSDTM|1h": pair } },
+    baseline: { trades: 50, profit_factor: 1.4, expectancy_r: 0.2, by_pair: { "ETHUSDTM|1h": pair } },
     A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05, by_pair: {} }
   }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
     oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09], expectancy_ci95: { lower: 0.02, upper: 0.14 } },
@@ -161,6 +161,17 @@ test("unstructured model prose is never counted as a valid council vote", () => 
   assert.deepEqual(next.ai_panel.adjudication.stance_counts, { SUPPORT: 0, CONCERN: 0, NEUTRAL: 0 });
   assert.match(next.ai_panel.adjudication.disagreement, /اجماع معتبر تشکیل نشد/);
   assert.ok(next.ai_panel.models.every((m) => m.review.structured === false));
+});
+test("complete structured model reviews are counted, but prose is not", () => {
+  const prior = { engine_evidence: {}, ai_panel: { models: [
+    { name: "Gemma", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"داده‌های بسته و معتبر\",\"main_concern\":\"نمونه محدود\",\"validation_step\":\"آزمون چندبخشی\"}" },
+    { name: "Llama", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"نمونه کافی نیست\",\"main_concern\":\"تعداد معاملات\",\"validation_step\":\"افزایش داده\"}" },
+    { name: "Qwen", status: "OK", finding: "{\"stance\":\"NEUTRAL\",\"strongest_evidence\":\"گزارش موجود\",\"main_concern\":\"عدم قطعیت\",\"validation_step\":\"تکرار آزمون\"}" }
+  ] } };
+  const next = backfillDeliberation(prior, []);
+  assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 3);
+  assert.equal(next.ai_panel.adjudication.stance_counts.CONCERN, 2);
+  assert.equal(next.ai_panel.adjudication.stance_counts.NEUTRAL, 1);
 });
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
