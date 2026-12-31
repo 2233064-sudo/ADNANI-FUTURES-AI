@@ -11,6 +11,7 @@ import { round } from "./pyfmt.js";
 import { snapshot, log, kvGet, kvSet } from "./store.js";
 import { shadowVersion } from "./versions.js";
 import { shadowStatements, MTF_KEYS } from "./engines.js";
+import { runCandidateCouncil } from "./candidate_council.js";
 
 export async function sha1Hex(s) {
   const b = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s));
@@ -144,9 +145,17 @@ export async function portfolio(db) {
 }
 
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
-export async function issue(db, d, s, contract, fundingRate) {
+export async function issue(db, d, s, contract, fundingRate, options = {}) {
   if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
-  if (s.paused) return [null, "scanner paused"];
+  if (s.paused) return [null, "scanner paused: owner safety stop has priority"];
+  if (String(options.env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
+    const council = await runCandidateCouncil(options.env, db, d, options.evidence, options.now || Date.now());
+    if (!council.allowed) {
+      await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
+      return [null, `AI council veto: ${council.reason}`];
+    }
+    d.council_adjudication = council.adjudication;
+  }
   const act = await activeSignals(db, d.symbol, d.timeframe);
   if (act.length) {
     const same = act.filter((a) => a.direction === d.decision);
@@ -289,7 +298,7 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron", shad
   if (lateMin > maxDelay) d.rejections.push(`stale: evaluated ${Math.round(lateMin)} min after candle close (> ${maxDelay})`);
   if (d.rejections.length && d.decision !== "NO_TRADE") d.decision = "NO_TRADE";
   let signal = null, msg = "no trade";
-  if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate); if (!signal) d.rejections.push(`not issued: ${msg}`); }
+  if (d.decision !== "NO_TRADE") { [signal, msg] = await issue(db, d, s, contract, ctx.fundingRate, { env, evidence: ctx.candles, now: loader.now }); if (!signal) d.rejections.push(`not issued: ${msg}`); }
   const det = compactDecision(d); det.source = source; det.issue = msg; det.data_errors = ctx.dataErrors; det.bars = ctx.candles.length;
   // SHADOW: the candidate configuration is evaluated on the very same candles; it is only logged, never issued or sent.
   let shadowStmt = null;
