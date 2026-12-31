@@ -343,13 +343,10 @@ async function doAdmin(env, cmd, args, actor) {
   switch (cmd) {
     case "engines": return enginesText(env);
     case "ai": {
-      if ((args[0] || "").toLowerCase() === "status") {
-        const current = await councilState(db);
-        return { html: formatCouncilReport(current), markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
-      }
+      // Opening the AI menu is read-only. State changes require the explicit
+      // inline "on" or "off" button; repeated menu taps are safe.
       const current = await councilState(db);
-      const next = await setCouncilEnabled(db, !current.enabled, actor);
-      return { html: formatCouncilReport(next), markup: { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] } };
+      return { html: formatCouncilReport(current), markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
     }
     case "mtf": {
       const mode = await mtfMode(db);

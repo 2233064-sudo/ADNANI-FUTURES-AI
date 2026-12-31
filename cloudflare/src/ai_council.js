@@ -71,14 +71,81 @@ export function evaluateCouncilEvidence(input) {
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
 }
+
+function parseReview(raw) {
+  const text = String(raw || "").trim();
+  const candidate = text.match(/\{[\s\S]*\}/)?.[0];
+  if (candidate) {
+    try {
+      const x = JSON.parse(candidate);
+      const stance = ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance) ? x.stance : "NEUTRAL";
+      return { stance, strongest_evidence: String(x.strongest_evidence || "").slice(0, 500), main_concern: String(x.main_concern || "").slice(0, 500), validation_step: String(x.validation_step || "").slice(0, 300) };
+    } catch {}
+  }
+  const lower = text.toLowerCase();
+  const stance = /weak|negative|concern|risk|insufficient|ضعف|منفی|نگران|ناکافی|رد/.test(lower) ? "CONCERN" : /positive|strong|supports|مثبت|قوی|تأیید/.test(lower) ? "SUPPORT" : "NEUTRAL";
+  return { stance, strongest_evidence: "", main_concern: text.slice(0, 500), validation_step: "خروجی ساختاریافته نبود؛ بازبینی در چرخه بعد." };
+}
+export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], reviews = []) {
+  const byEngine = {};
+  for (const row of oosEvidence || []) {
+    const id = row.engine;
+    if (!id || id === "baseline") continue;
+    const o = row.oos || {};
+    const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
+    const passes = row.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && Number(o.trades) >= 30 && Number(o.pf) > 1 && Number(o.expectancy_r) > 0 &&
+      folds.length >= 3 && folds.every((v) => v > 0) && row.verdict?.bootstrap_p != null &&
+      Number.isFinite(Number(row.verdict.bootstrap_p)) && Number(row.verdict.bootstrap_p) <= 0.05;
+    const prev = byEngine[id];
+    if (!prev || Number(row.id) > Number(prev.id)) {
+      byEngine[id] = { symbol: row.symbol, timeframe: row.timeframe, trades: Number(o.trades) || 0, pf: o.pf ?? null,
+        expectancy_r: o.expectancy_r ?? null, folds_positive: folds.length >= 3 && folds.every((v) => v > 0),
+        bootstrap_p: row.verdict?.bootstrap_p ?? null, status: row.status, passes };
+    }
+  }
+  const engines = {};
+  for (const [id, live] of Object.entries(engineEvidence || {})) {
+    if (id === "baseline") continue;
+    const livePass = Number(live.trades) >= 30 && Number(live.profit_factor) > 1 && Number(live.expectancy_r) > 0 &&
+      Number(live.delta_expectancy_vs_baseline) > 0;
+    const oos = byEngine[id] || null;
+    engines[id] = { live_pass: livePass, live_trades: Number(live.trades) || 0, live_pf: live.profit_factor ?? null,
+      live_expectancy_r: live.expectancy_r ?? null, oos, decision: livePass && oos?.passes ? "ELIGIBLE_FOR_OWNER_REVIEW" :
+        Number(live.trades) < 30 ? "INSUFFICIENT_LIVE_SAMPLE" : !livePass ? "KEEP_SHADOW_AND_RESEARCH" : "OOS_VALIDATION_REQUIRED" };
+  }
+  const stances = reviews.map((r) => r.review?.stance || "NEUTRAL");
+  const counts = Object.fromEntries(["SUPPORT","CONCERN","NEUTRAL"].map((s) => [s, stances.filter((x) => x === s).length]));
+  const disagreement = new Set(stances.filter((s) => s !== "NEUTRAL")).size > 1 || counts.NEUTRAL > 0 && stances.some((s) => s !== "NEUTRAL");
+  return { stage: "DETERMINISTIC_STATISTICAL_ADJUDICATION", model_reviews: reviews.length, stance_counts: counts,
+    disagreement: disagreement ? "اختلاف نظر ثبت شد؛ هیچ رأیی به‌تنهایی ملاک نیست." : "اختلاف صریح در برچسب موضع شناسایی نشد.",
+    engines, policy: "هیچ موتور با این داوری فعال نمی‌شود. نتیجه ELIGIBLE_FOR_OWNER_REVIEW فقط اجازه بررسی انسانی و PR مستقل است؛ فعال‌سازی خودکار ممنوع است." };
+}
+async function loadOosEvidence(db) {
+  try {
+    const rows = (await db.prepare("SELECT id,engine,symbol,timeframe,status,oos,verdict FROM af_engine_reports ORDER BY id DESC LIMIT 500").all()).results || [];
+    const seen = new Set(), out = [];
+    for (const row of rows) {
+      const key = [row.engine,row.symbol,row.timeframe].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      try { out.push({ ...row, oos: JSON.parse(row.oos || "{}"), verdict: JSON.parse(row.verdict || "{}") }); } catch {}
+    }
+    return out;
+  } catch { return []; }
+}
 export function formatCouncilReport(state, report = state.last_report) {
   const panel = report?.ai_panel;
-  const lines = ["🤖 <b>شورای هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه: ${state.last_cycle_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  const deliberation = report?.ai_panel?.adjudication;
+  const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
   if (panel?.models?.length) {
-    lines.push("🧠 <b>اعضای مستقل شورا:</b>");
+    lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
       lines.push(`${model.status === "OK" ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? htmlSafe(model.finding) : "در این چرخه پاسخ نداد"}`);
     }
+  }
+  if (deliberation) {
+    lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `مواضع مستقل: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
+    for (const [id, item] of Object.entries(deliberation.engines || {})) lines.push(`• ${id}: ${item.decision} | زنده ${item.live_trades} معامله | OOS ${item.oos ? `${item.oos.trades} معامله، PF ${item.oos.pf ?? "-"}, امیدریاضی ${item.oos.expectancy_r ?? "-"}` : "فاقد گزارش معتبر"}`);
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
   else {
@@ -96,48 +163,43 @@ export function formatCouncilReport(state, report = state.last_report) {
   return lines.join("\n");
 }
 export async function runExternalPanel(env, report) {
-  // External inference stays disabled until the owner verifies a zero-cost account limit.
   if (String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() !== "true") {
     return { status: "paused_free_tier_verification", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "PAUSED" })) };
   }
   if (!env?.AI || typeof env.AI.run !== "function") {
     return { status: "unavailable", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "UNAVAILABLE" })) };
   }
-  const evidence = {
-    verdict: report.verdict,
-    metrics: report.metrics,
-    gates: report.gates,
-    engines: report.engine_evidence,
-    policy: "Research-only. Do not generate trade entries or orders. Identify data-quality concerns, contradictory evidence, and validation gaps."
-  };
-  const prompt = [
-    "You are an independent reviewer in the ADNANI Futures research council.",
-    "Review only the supplied verified summary. Do not invent market facts, prices, signals, or performance.",
-    "Do not recommend LONG/SHORT entries. Do not authorize trades or configuration changes.",
-    "Return a concise Persian assessment (maximum 70 words): strongest evidence, main concern, and one validation step.",
-    JSON.stringify(evidence)
-  ].join("\n\n");
-  const results = await Promise.allSettled(AI_MODELS.map(async (model) => {
-    const response = await env.AI.run(model.id, {
-      messages: [
-        { role: "system", content: "Be skeptical, evidence-bound, concise, and answer in Persian. Never issue trading instructions." },
-        { role: "user", content: prompt }
-      ],
-      max_tokens: 180,
-      temperature: 0.1,
-      chat_template_kwargs: { enable_thinking: false }
-    });
+  const evidence = { verdict: report.verdict, metrics: report.metrics, gates: report.gates,
+    engines: report.engine_evidence, oos_evidence: report.oos_evidence || [],
+    policy: "Research only. Never propose entries, orders, setting changes, or engine activation." };
+  const lenses = [
+    "تمرکز تو: اعتبار آماری، اندازه نمونه، PF، امیدریاضی و خطر بیش‌برازش.",
+    "تمرکز تو: کیفیت داده، ساختار بازار، رژیم‌ها و سازگاری شواهد موتورهای Shadow.",
+    "تمرکز تو: ریسک، افت سرمایه، آزمون خارج از نمونه و امکان ابطال نتیجه."
+  ];
+  const results = await Promise.allSettled(AI_MODELS.map(async (model, index) => {
+    // All models receive the same frozen evidence and none of the other reviews.
+    const prompt = ["You are an independent reviewer in the ADNANI Futures research council.",
+      "Review only the verified evidence below. Do not invent market facts or metrics.",
+      "Do not recommend LONG/SHORT entries. Do not authorize trades, configuration changes, or engine promotion.",
+      lenses[index],
+      'Return ONLY valid JSON: {"stance":"SUPPORT|CONCERN|NEUTRAL","strongest_evidence":"...","main_concern":"...","validation_step":"..."}',
+      JSON.stringify(evidence)].join("\n\n");
+    const response = await env.AI.run(model.id, { messages: [
+      { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
+      { role: "user", content: prompt }
+    ], max_tokens: 220, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
     const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
     if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
-    return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), usage: response?.usage || null };
+    return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), review: parseReview(finding), usage: response?.usage || null };
   }));
-  const models = results.map((result, index) => result.status === "fulfilled"
-    ? result.value
-    : { ...AI_MODELS[index], status: "ERROR", error: String(result.reason?.message || result.reason || "provider error").slice(0, 180) });
+  const models = results.map((result, index) => result.status === "fulfilled" ? result.value :
+    { ...AI_MODELS[index], status: "ERROR", error: String(result.reason?.message || result.reason || "provider error").slice(0, 180) });
   const success_count = models.filter((m) => m.status === "OK").length;
-  return { status: success_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed", success_count, models, checked_at: new Date().toISOString() };
+  const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
+  return { status: success_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
+    success_count, models, adjudication, checked_at: new Date().toISOString() };
 }
-
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB, state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
@@ -148,7 +210,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     // repeated free-tier calls on every minute cron.
     if (state.last_report && !state.last_report.ai_panel &&
         String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() === "true") {
-      const report = { ...state.last_report };
+      const report = { ...state.last_report, oos_evidence: await loadOosEvidence(db) };
       const aiPanel = await runExternalPanel(env, report).catch((e) => ({
         status: "failed", success_count: 0,
         models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) }))
@@ -176,6 +238,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
   const engineStats = await liveStats(db, 90).catch((e) => { store.log(db, "WARN", "ai_council", `engine stats unavailable: ${e.message}`); return null; });
   const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, engine_stats: engineStats, now_ms: now });
+  report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
   const next = { ...state, mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
