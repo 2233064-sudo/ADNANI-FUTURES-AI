@@ -42,6 +42,20 @@ export function normalizeMtfFilters(raw = {}) {
   return out;
 }
 
+export function validateMtfFilters(raw = {}) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("MTF filters must be an object");
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(MTF_FILTER_LIMITS, key)) throw new Error("unknown MTF filter: " + key);
+    const [min, max] = MTF_FILTER_LIMITS[key], n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) throw new Error("MTF filter " + key + " must be between " + min + " and " + max);
+  }
+  const out = normalizeMtfFilters(raw);
+  if (out.ema_fast >= out.ema_slow) throw new Error("ema_fast must be lower than ema_slow");
+  if (out.stop_min_atr >= out.stop_max_atr) throw new Error("stop_min_atr must be lower than stop_max_atr");
+  if (out.tp1_r >= out.tp2_r) throw new Error("tp1_r must be lower than tp2_r");
+  return out;
+}
+
 export const MTF_PRESETS = Object.freeze({
   scalp: Object.freeze({ label: "اسکالپ", trendTf: "4h", entryTf: "15m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),
   scalp5: Object.freeze({ label: "اسکالپ سریع", trendTf: "4h", entryTf: "5m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),
