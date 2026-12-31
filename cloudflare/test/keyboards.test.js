@@ -7,7 +7,7 @@ test("admin home keyboard stays compact while preserving the main operational co
   const labels = keyboard.keyboard.flat().map((button) => button.text);
   assert.ok(keyboard.keyboard.length <= 12, "admin home must not grow into a long scrolling menu");
   for (const label of [
-    "📡 وضعیت رصد", "🔎 اسکن اکنون", "📊 سیگنال‌ها", "📌 سیگنال‌های فعال",
+    "📡 وضعیت رصد", "🔎 اسکن اکنون", "📊 بررسی سیگنال‌ها", "📌 سیگنال‌های فعال",
     "🧹 پاک‌سازی سیگنال‌ها", "🎛 فیلترها", "⚙️ تنظیمات",
     "🎯 استراتژی الگو", "🧭 موتور چندتایم‌فریمی",
     "🧠 شورای پژوهشی هوش مصنوعی", "🖥 داشبورد",
@@ -30,4 +30,6 @@ test("advanced research controls remain routable even though they are not on the
 
 test("admin keyboard exposes safe signal archive entry", () => {
   assert.deepEqual(BUTTONS["🧹 پاک‌سازی سیگنال‌ها"], ["cleanup"]);
+  assert.equal(BUTTONS["📊 بررسی سیگنال‌ها"], undefined, "signal dashboard button must reach the legacy graphical UI");
+  assert.deepEqual(BUTTONS["📊 سیگنال‌ها"], ["signals"], "older keyboard labels remain compatible");
 });
