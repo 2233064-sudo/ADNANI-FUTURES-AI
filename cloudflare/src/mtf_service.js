@@ -14,15 +14,17 @@ export function selectMtfBatch(symbols, { lastBars = {}, retryAfter = {}, expect
   if (!stable.length) return { batch: [], dueCount: 0, stableSymbols: stable };
   const expected = Number(expectedBar), n = stable.length;
   const start = ((Math.floor(Number(cursor) || 0) % n) + n) % n;
-  const due = stable.map((symbol, index) => {
+  const pending = stable.map((symbol, index) => {
     const raw = Number(lastBars[symbol]);
     const lastDone = Number.isFinite(raw) && raw >= 0 && raw <= expected ? raw : 0;
     const retryAt = Number(retryAfter[symbol]) || 0;
     return { symbol, lastDone, retryAt, rank: (index - start + n) % n };
-  }).filter((item) => item.lastDone !== expected && item.retryAt <= now)
+  }).filter((item) => item.lastDone !== expected);
+  const coolingDownCount = pending.filter((item) => item.retryAt > now).length;
+  const due = pending.filter((item) => item.retryAt <= now)
     .sort((a, b) => a.lastDone - b.lastDone || a.rank - b.rank || a.symbol.localeCompare(b.symbol));
   const limit = Math.max(1, Math.min(n, Math.floor(Number(maxSymbols) || 10)));
-  return { batch: due.slice(0, limit).map((item) => item.symbol), dueCount: due.length, stableSymbols: stable };
+  return { batch: due.slice(0, limit).map((item) => item.symbol), dueCount: due.length, coolingDownCount, stableSymbols: stable };
 }
 
 /** Record and resolve the isolated MTF strategy candidate for a selected config version. */
@@ -91,7 +93,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const schedule = selectMtfBatch(symbols, { lastBars, retryAfter, expectedBar: entryEndForSchedule, maxSymbols, cursor, now });
   const batch = schedule.batch;
   const shadowFilters = shadow?.snap && Object.hasOwn(shadow.snap, "mtf_filters") ? shadow.snap.mtf_filters : null;
-  const out = { active: true, profile, symbols: symbols.length, due: schedule.dueCount, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
+  const out = { active: true, profile, symbols: symbols.length, due: schedule.dueCount, cooling_down: schedule.coolingDownCount, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {
     try {
       const [trendCandles, entryCandles] = await Promise.all([
@@ -163,7 +165,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const nextCursor = (cursor + batch.length) % symbols.length;
   await kvSet(db, "mtf:cursor", nextCursor);
   out.nextCursor = nextCursor;
-  out.completedCycle = batch.length === schedule.dueCount;
-  out.dueRemaining = Math.max(0, schedule.dueCount - batch.length);
+  out.completedCycle = batch.length === schedule.dueCount && schedule.coolingDownCount === 0;
+  out.dueRemaining = Math.max(0, schedule.dueCount - batch.length) + schedule.coolingDownCount;
   return out;
 }
