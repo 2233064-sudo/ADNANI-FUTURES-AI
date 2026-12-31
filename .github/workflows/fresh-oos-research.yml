@@ -11,10 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       symbol:
-        description: KuCoin USDT-M perpetual symbol
+        description: One KuCoin USDT-M symbol or ALL for the full five-symbol validation
         required: true
-        default: XBTUSDTM
-        type: string
+        default: ALL
+        type: choice
+        options: [ALL, XBTUSDTM, ETHUSDTM, SOLUSDTM, XRPUSDTM, BNBUSDTM]
       timeframe:
         description: Entry timeframe
         required: true
@@ -42,7 +43,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        symbol: ${{ fromJSON(inputs.symbol && format('["{0}"]', inputs.symbol) || '["XBTUSDTM","ETHUSDTM","SOLUSDTM","XRPUSDTM","BNBUSDTM"]') }}
+        symbol: ${{ fromJSON(inputs.symbol == 'ALL' || !inputs.symbol ? '["XBTUSDTM","ETHUSDTM","SOLUSDTM","XRPUSDTM","BNBUSDTM"]' : format('["{0}"]', inputs.symbol)) }}
     env:
       SYMBOL: ${{ matrix.symbol }}
       TIMEFRAME: ${{ inputs.timeframe || '1h' }}
