@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -57,4 +57,26 @@ test("specialist roles use independent Shadow engine evidence without granting p
   assert.equal(r.engine_evidence.C_quant.trades, 32);
   assert.equal(r.publish_allowed, false);
   assert.equal(r.settings_change_allowed, false);
+});
+
+test("AI Council sends the first admin briefing immediately", () => {
+  const report = evaluateCouncilEvidence(base);
+  const due = councilNoticeDue({ last_admin_notice_by_chat: {} }, report, 1000000, "admin-1");
+  assert.equal(due.due, true);
+});
+
+test("AI Council suppresses repeated unchanged briefings for six hours", () => {
+  const report = evaluateCouncilEvidence(base);
+  const first = councilNoticeDue({}, report, 1000000, "admin-1");
+  const state = { last_admin_notice_by_chat: { "admin-1": { at: new Date(1000000).toISOString(), signature: first.signature } } };
+  assert.equal(councilNoticeDue(state, report, 1000000 + 60 * 60 * 1000, "admin-1").due, false);
+  assert.equal(councilNoticeDue(state, report, 1000000 + 7 * 60 * 60 * 1000, "admin-1").due, true);
+});
+
+test("AI Council sends a new briefing immediately when safety gates change", () => {
+  const healthy = evaluateCouncilEvidence({ ...base, heartbeat_age_ms: 30000 });
+  const unhealthy = evaluateCouncilEvidence({ ...base, heartbeat_age_ms: 300000 });
+  const first = councilNoticeDue({}, healthy, 1000000, "admin-1");
+  const state = { last_admin_notice_by_chat: { "admin-1": { at: new Date(1000000).toISOString(), signature: first.signature } } };
+  assert.equal(councilNoticeDue(state, unhealthy, 1000001, "admin-1").due, true);
 });
