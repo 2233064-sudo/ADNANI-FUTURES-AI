@@ -54,22 +54,33 @@ export function parseReport(rep) {
     if (!STATUSES.includes(status)) throw new Error(`invalid report: status of ${e}`);
     const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_drawdown_r),
       sharpe: num(o.sharpe), sortino: num(o.sortino), max_consec_losses: num(o.max_consecutive_losses), sample: o.sample_status || null,
-      folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [], monte_carlo: v.monte_carlo || null };
+      folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [],
+      expectancy_ci95: o.expectancy_ci95 && Number.isFinite(Number(o.expectancy_ci95.lower)) && Number.isFinite(Number(o.expectancy_ci95.upper))
+        ? { lower: num(o.expectancy_ci95.lower), upper: num(o.expectancy_ci95.upper), n: num(o.expectancy_ci95.n), method: String(o.expectancy_ci95.method || "") } : null,
+      monte_carlo: v.monte_carlo || null };
     // Baseline is the only autonomous issuance lane. Derive its OOS status from
     // the report itself; the Python baseline verdict intentionally has no promotion
     // status because it is the reference engine, not a challenger.
     if (e === "baseline") {
       const p = num(vd.bootstrap_p);
+      const ciPass = oos.expectancy_ci95 !== null && oos.expectancy_ci95.lower > 0;
       const stableFolds = oos.folds.length >= 3 && oos.folds.every((x) => x !== null && x > 0);
       status = (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 && (oos.expectancy_r || 0) > 0 &&
-        stableFolds && p !== null && p <= 0.05 ? "ELIGIBLE_FOR_SHADOW_PROMOTION" :
+        stableFolds && ciPass && p !== null && p <= 0.05 ? "ELIGIBLE_FOR_SHADOW_PROMOTION" :
         (oos.trades || 0) < 30 ? "INSUFFICIENT_SAMPLE" : "REJECTED";
     }
     // Never trust an uploaded challenger "eligible": it must be consistent with
     // the evidence in the same file. Baseline uses the stricter OOS gate above.
-    const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 && (oos.expectancy_r || 0) > 0;
+    const pairedCi = vd.paired_vs_baseline?.ci95;
+    const ci = vd.expectancy_ci95;
+    const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 &&
+      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && Number(vd.bootstrap_p) <= 0.05 &&
+      Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
     if (e !== "baseline" && status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && !consistent) status = "REJECTED";
-    out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: { edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [], bootstrap_p: num(vd.bootstrap_p), vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
+    out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: {
+      edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [],
+      bootstrap_p: num(vd.bootstrap_p), expectancy_ci95: ci || null,
+      paired_vs_baseline: vd.paired_vs_baseline || null, vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
   }
   if (!out.length) throw new Error("invalid report: no engines");
   return out;
