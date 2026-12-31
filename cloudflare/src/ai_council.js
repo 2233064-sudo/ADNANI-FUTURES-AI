@@ -89,7 +89,7 @@ export function evaluateCouncilEvidence(input) {
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
-    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {} }])),
+    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {} }])),
     gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
@@ -122,13 +122,16 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
   const rowsByEngine = {};
   for (const row of oosEvidence || []) {
     if (!row?.engine || row.engine === "baseline" || !row.symbol || !row.timeframe) continue;
-    (rowsByEngine[row.engine] ||= []).push(row);
+    const pairKey = [row.symbol, row.timeframe].join("|");
+    const prior = rowsByEngine[row.engine]?.[pairKey];
+    if (!rowsByEngine[row.engine]) rowsByEngine[row.engine] = {};
+    if (!prior || Number(row.id || 0) > Number(prior.id || 0)) rowsByEngine[row.engine][pairKey] = row;
   }
   const engines = {};
   const baselinePairs = engineEvidence?.baseline?.by_pair || {};
   for (const [id, live] of Object.entries(engineEvidence || {})) {
     if (id === "baseline") continue;
-    const pairRows = rowsByEngine[id] || [];
+    const pairRows = Object.values(rowsByEngine[id] || {});
     const oosPairs = pairRows.map((row) => {
       const key = [row.symbol, row.timeframe].join("|");
       const livePair = live.by_pair?.[key] || null;
@@ -137,10 +140,10 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
       const folds = Array.isArray(o.folds) ? o.folds.filter(Number.isFinite) : [];
       const ciLower = Number(o.expectancy_ci95?.lower);
       const pairedLower = Number(row.verdict?.paired_vs_baseline?.ci95?.[0]);
-      const p = Number(row.verdict?.bootstrap_p);
+      const pAdjusted = Number(row.verdict?.bootstrap_p_adjusted);
       const oosPass = row.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && Number(o.trades) >= 30 &&
         Number(o.pf) > 1 && Number(o.expectancy_r) > 0 && folds.length >= 3 && folds.every((v) => v > 0) &&
-        Number.isFinite(ciLower) && ciLower > 0 && Number.isFinite(p) && p <= 0.05 &&
+        Number.isFinite(ciLower) && ciLower > 0 && Number.isFinite(pAdjusted) && pAdjusted <= 0.05 &&
         Number.isFinite(pairedLower) && pairedLower > 0;
       const livePass = Boolean(livePair && basePair && Number(livePair.trades) >= 30 &&
         Number(livePair.profit_factor) > 1 && Number(livePair.expectancy_r) > 0 &&
@@ -148,6 +151,7 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
       return { symbol: row.symbol, timeframe: row.timeframe, oos_trades: Number(o.trades) || 0,
         oos_pf: o.pf ?? null, oos_expectancy_r: o.expectancy_r ?? null,
         expectancy_ci95: o.expectancy_ci95 || null, bootstrap_p: row.verdict?.bootstrap_p ?? null,
+        bootstrap_p_adjusted: row.verdict?.bootstrap_p_adjusted ?? null,
         paired_vs_baseline: row.verdict?.paired_vs_baseline || null, oos_pass: oosPass,
         live_pair_pass: livePass, live_trades: Number(livePair?.trades) || 0,
         live_pf: livePair?.profit_factor ?? null, live_expectancy_r: livePair?.expectancy_r ?? null,
@@ -227,6 +231,12 @@ export function formatCouncilReport(state, report = state.last_report) {
     if (report.engine_evidence && Object.keys(report.engine_evidence).length) {
       lines.push("🧩 <b>موتورهای Shadow در ۹۰ روز اخیر:</b>");
       for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
+      lines.push("🔎 <b>علت‌یابی C_Quant / D_Orderflow / E_MTF:</b>");
+      for (const id of ["C_quant", "D_orderflow", "E_mtf"]) {
+        const reasons = Object.entries(report.engine_evidence[id]?.by_reason || {}).slice(0, 3)
+          .map(([reason, m]) => `${htmlSafe(reason)} (${m.evaluations} ارزیابی، ${m.trades} معامله حل‌شده)`);
+        lines.push(`• ${id}: ${reasons.length ? reasons.join("؛ ") : "داده علت‌یابی ثبت‌شده کافی نیست"}`);
+      }
     }
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
     const autonomous = state.autonomous_issuance_enabled === true;
