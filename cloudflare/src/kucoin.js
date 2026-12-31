@@ -48,7 +48,7 @@ export class KuCoin {
     // with a conservative 300ms minimum start interval, including concurrent callers.
     this.requestIntervalMs = 300;
   }
-  async request(url) {
+  async request(url, timeoutMs = 12000) {
     const previous = this.requestTail;
     let release;
     this.requestTail = new Promise((resolve) => { release = resolve; });
@@ -57,13 +57,13 @@ export class KuCoin {
       const wait = Math.max(0, this.lastRequestAt + this.requestIntervalMs - Date.now());
       if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
       this.lastRequestAt = Date.now();
-      return await this.fetch(url, { signal: AbortSignal.timeout(12000) });
+      return await this.fetch(url, { signal: AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || 12000)) });
     } finally {
       release();
     }
   }
   /** GET with retry. 429/5xx honour KuCoin's gw-ratelimit-reset / Retry-After hints (Cloudflare egress IPs are shared). */
-  async get(path, params = {}, retries = 3) {
+  async get(path, params = {}, retries = 3, timeoutMs = 12000) {
     const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
     const url = this.base + path + (qs ? "?" + qs : "");
     const delays = [1000, 2000, 4000, 6000];
@@ -72,7 +72,7 @@ export class KuCoin {
       this.calls++;
       let wait = delays[Math.min(a, delays.length - 1)];
       try {
-        const r = await this.request(url);
+        const r = await this.request(url, timeoutMs);
         if (r.status === 429 || r.status >= 500) {
           const reset = Number(r.headers.get("gw-ratelimit-reset")), ra = Number(r.headers.get("retry-after"));
           const hint = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Number.isFinite(reset) && reset > 0 ? reset + 250 : 0;
@@ -96,15 +96,15 @@ export class KuCoin {
     throw new ExchangeError(`GET ${path} failed: ${this.lastError}`);
   }
   serverTime() { return this.get("/api/v1/timestamp"); }
-  activeContracts() { return this.get("/api/v1/contracts/active"); }
-  contract(symbol) { return this.get(`/api/v1/contracts/${encodeURIComponent(symbol)}`); }
-  fundingCurrent(symbol) { return this.get(`/api/v1/funding-rate/${encodeURIComponent(symbol)}/current`); }
-  async fundingHistory(symbol, startMs, endMs) {
+  activeContracts(retries = 3, timeoutMs = 12000) { return this.get("/api/v1/contracts/active", {}, retries, timeoutMs); }
+  contract(symbol, retries = 3, timeoutMs = 12000) { return this.get(`/api/v1/contracts/${encodeURIComponent(symbol)}`, {}, retries, timeoutMs); }
+  fundingCurrent(symbol, retries = 3, timeoutMs = 12000) { return this.get(`/api/v1/funding-rate/${encodeURIComponent(symbol)}/current`, {}, retries, timeoutMs); }
+  async fundingHistory(symbol, startMs, endMs, { retries = 3, timeoutMs = 12000 } = {}) {
     const out = new Map();
     const step = 30 * 86400000;
     for (let t = startMs; t < endMs; t += step) {
       const to = Math.min(t + step, endMs);
-      const rows = await this.get("/api/v1/contract/funding-rates", { symbol, from: t, to });
+      const rows = await this.get("/api/v1/contract/funding-rates", { symbol, from: t, to }, retries, timeoutMs);
       for (const [ts, rate] of normalizeFundingHistory(rows, t, to)) {
         if (out.has(ts) && out.get(ts) !== rate) throw new ExchangeError(`conflicting funding rates at ${ts}`);
         out.set(ts, rate);
@@ -114,9 +114,9 @@ export class KuCoin {
   }
   ticker(symbol) { return this.get("/api/v1/ticker", { symbol }, 2); }
   markPrice(symbol) { return this.get(`/api/v1/mark-price/${encodeURIComponent(symbol)}/current`, {}, 1); }
-  async recentTrades(symbol) { return (await this.get("/api/v1/trade/history", { symbol })) || []; }
+  async recentTrades(symbol, retries = 3, timeoutMs = 12000) { return (await this.get("/api/v1/trade/history", { symbol }, retries, timeoutMs)) || []; }
   /** Bounded, resumable Kline download. Returns the exact next cursor so sparse pages never restart. */
-  async klinesChunk(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 10 } = {}) {
+  async klinesChunk(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 10, retries = 3, timeoutMs = 12000 } = {}) {
     const gran = TIMEFRAMES[tf], step = tfMs(tf);
     if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error("maxPages must be a positive integer");
     const out = new Map();
@@ -124,7 +124,7 @@ export class KuCoin {
     while (t <= endMs && guard < maxPages) {
       guard++;
       const e = Math.min(t + step * KLINE_PAGE, endMs);
-      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e })) || [];
+      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e }, retries, timeoutMs)) || [];
       let last = null;
       for (const row of rows) {
         const c = parseKline(row);
@@ -138,14 +138,14 @@ export class KuCoin {
     if (closedOnly) candles = candles.filter((c) => c.ts + step <= nowMs);
     return { candles, nextStart: t, pages: guard, done: t > endMs };
   }
-  async klines(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 50 } = {}) {
+  async klines(symbol, tf, startMs, endMs, { closedOnly = true, nowMs = Date.now(), maxPages = 50, retries = 3, timeoutMs = 12000 } = {}) {
     const gran = TIMEFRAMES[tf], step = tfMs(tf);
     const out = new Map();
     let t = startMs, guard = 0;
     while (t <= endMs && guard < maxPages) {
       guard++;
       const e = Math.min(t + step * KLINE_PAGE, endMs);
-      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e })) || [];
+      const rows = (await this.get("/api/v1/kline/query", { symbol, granularity: gran, from: t, to: e }, retries, timeoutMs)) || [];
       let last = null;
       for (const row of rows) {
         const c = parseKline(row);

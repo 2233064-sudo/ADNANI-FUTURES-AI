@@ -29,3 +29,39 @@ test("KuCoin timeframe validation rejects inherited object properties", () => {
     assert.throws(() => tfMs(invalid), /unsupported timeframe/);
   }
 });
+
+test("KuCoin retry policy can fail fast without a retry storm", async () => {
+  let calls = 0;
+  const kc = new KuCoin(async () => {
+    calls++;
+    return { status: 429, headers: new Headers(), async json() { return { code: "429000", data: null }; } };
+  }, "https://example.invalid");
+  await assert.rejects(kc.get("/limited", {}, 0, 5000), /HTTP 429/);
+  assert.equal(calls, 1);
+  assert.equal(kc.calls, 1);
+  assert.equal(kc.rateLimited, 1);
+});
+
+test("KuCoin kline calls accept a bounded retry policy", async () => {
+  let calls = 0;
+  const kc = new KuCoin(async () => {
+    calls++;
+    return { status: 429, headers: new Headers(), async json() { return { code: "429000", data: null }; } };
+  }, "https://example.invalid");
+  await assert.rejects(kc.klines("XBTUSDTM", "5m", 0, 0, { retries: 0, timeoutMs: 5000 }), /HTTP 429/);
+  assert.equal(calls, 1);
+  assert.equal(kc.calls, 1);
+});
+
+test("KuCoin contract and funding endpoints accept bounded retries", async () => {
+  let calls = 0;
+  const kc = new KuCoin(async () => {
+    calls++;
+    return { status: 429, headers: new Headers(), async json() { return { code: "429000", data: null }; } };
+  }, "https://example.invalid");
+  await assert.rejects(kc.activeContracts(0, 5000), /HTTP 429/);
+  await assert.rejects(kc.contract("XBTUSDTM", 0, 5000), /HTTP 429/);
+  await assert.rejects(kc.fundingCurrent("XBTUSDTM", 0, 5000), /HTTP 429/);
+  assert.equal(calls, 3);
+  assert.equal(kc.calls, 3);
+});

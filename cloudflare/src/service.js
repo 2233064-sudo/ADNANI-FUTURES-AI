@@ -61,9 +61,11 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   return chosen.slice(0, limit);
 }
 
-export async function effectiveScanSettings(db, kc, settings) {
+export async function effectiveScanSettings(db, kc, settings, requestOptions = {}) {
   try {
-    const contracts = await kc.activeContracts();
+    const contracts = Object.keys(requestOptions).length
+      ? await kc.activeContracts(requestOptions.retries, requestOptions.timeoutMs)
+      : await kc.activeContracts();
     const symbols = selectUniverse(contracts, settings.symbols, 50);
     if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
     if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
@@ -93,18 +95,18 @@ export function cronPairBudget(patternActive, mtfActive, autonomousBaseline, req
 
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
 export class DataLoader {
-  constructor(kc, db, s, now = Date.now()) { this.kc = kc; this.db = db; this.s = s; this.now = now; this.cache = new Map(); }
+  constructor(kc, db, s, now = Date.now(), requestOptions = {}) { this.kc = kc; this.db = db; this.s = s; this.now = now; this.requestOptions = requestOptions; this.cache = new Map(); }
   once(key, fn) { if (!this.cache.has(key)) this.cache.set(key, fn().then((v) => ({ v }), (e) => ({ e }))); return this.cache.get(key).then((r) => { if (r.e) throw r.e; return r.v; }); }
   candles(sym, tf, bars) {
-    return this.once(`k:${sym}:${tf}:${bars}`, () => { const end = lastClosedBar(tf, this.now); return this.kc.klines(sym, tf, end - (bars - 1) * tfMs(tf), end, { nowMs: this.now }); });
+    return this.once(`k:${sym}:${tf}:${bars}`, () => { const end = lastClosedBar(tf, this.now); return this.kc.klines(sym, tf, end - (bars - 1) * tfMs(tf), end, { nowMs: this.now, ...this.requestOptions }); });
   }
   async candlesAny(sym, tf, minBars) { // reuse a longer series if it was already loaded
     const n = Math.max(minBars, this.s.timeframes.includes(tf) ? this.s.history_bars : minBars);
     return this.candles(sym, tf, n);
   }
-  trades(sym) { return this.once(`t:${sym}`, () => this.kc.recentTrades(sym)); }
-  contract(sym) { return this.once(`c:${sym}`, () => this.kc.contract(sym)); }
-  funding(sym) { return this.once(`f:${sym}`, () => this.kc.fundingCurrent(sym)); }
+  trades(sym) { return this.once(`t:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.recentTrades(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.recentTrades(sym)); }
+  contract(sym) { return this.once(`c:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.contract(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.contract(sym)); }
+  funding(sym) { return this.once(`f:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.fundingCurrent(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.fundingCurrent(sym)); }
   async oi(sym) {
     return this.once(`oi:${sym}`, async () => {
       const r = await this.db.prepare("SELECT ts,open_interest,mark_price FROM af_oi_snapshots WHERE symbol=? AND ts>=? ORDER BY ts").bind(sym, this.now - 8 * 86400000).all();
@@ -225,7 +227,7 @@ export function prioritizeTrackingSignals(signals) {
 }
 
 const EVENT_REASON = { TP1_OPEN: "TP1 reached; 50% closed, stop moved to break-even", SL: "stop loss hit", TP1_BE: "TP1 then break-even stop", TP1_TP2: "TP1 and TP2 reached", EXPIRED: "expiry reached without TP1 or SL", TP1_EXPIRED: "TP1 reached, remainder expired" };
-export async function track(db, kc, sym, tf, s, now = Date.now()) {
+export async function track(db, kc, sym, tf, s, now = Date.now(), requestOptions = {}) {
   const act = await activeSignals(db, sym, tf, { tracking: true });
   if (!act.length) return [];
   const step = tfMs(tf), end = lastClosedBar(tf, now);
@@ -239,12 +241,15 @@ export async function track(db, kc, sym, tf, s, now = Date.now()) {
   });
   const oldest = Math.min(...cursors);
   // Bounded page reads now advance from each signal's last processed candle, not its original entry.
-  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages: 50 });
+  const maxPages = Number.isInteger(requestOptions.maxPages) ? requestOptions.maxPages : 50;
+  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages, ...requestOptions });
   const candleEnd = candles.length ? candles[candles.length - 1].ts : oldest;
   const changed = [];
   let funding = [];
   if (candleEnd > oldest) {
-    try { funding = await kc.fundingHistory(sym, oldest, candleEnd); }
+    try { funding = Object.keys(requestOptions).length
+      ? await kc.fundingHistory(sym, oldest, candleEnd, requestOptions)
+      : await kc.fundingHistory(sym, oldest, candleEnd); }
     catch (e) {
       await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
       return changed;
@@ -357,8 +362,10 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron", shad
   return { symbol: sym, timeframe: tf, decision: d, signal, issue: msg, ms: Date.now() - t0 };
 }
 
-export async function snapshotOI(db, kc, sym) {
-  const c = await kc.contract(sym);
+export async function snapshotOI(db, kc, sym, requestOptions = {}) {
+  const c = Object.keys(requestOptions).length
+    ? await kc.contract(sym, requestOptions.retries, requestOptions.timeoutMs)
+    : await kc.contract(sym);
   const oi = Number(c.openInterest);
   if (!Number.isFinite(oi) || oi <= 0) throw new Error("open interest missing in contract data");
   const ts = Math.floor(Date.now() / 60000) * 60000;
@@ -383,25 +390,32 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) return { skipped: "locked" };
   const out = { scanned: [], tracked: 0, oi: null };
+  const cronRequestOptions = { retries: 0, timeoutMs: 5000, maxPages: 10 };
+  const progress = async (phase, details = {}) => {
+    try { await kvSet(db, "heartbeat:cron:progress", { at: Date.now(), scheduled_at: now, phase, ...details }); } catch {}
+  };
+  await progress("started");
   try {
     const snap = await snapshot(db);
     const s = snap.settings;
-    const scanSettings = await effectiveScanSettings(db, kc, s);
+    const scanSettings = await effectiveScanSettings(db, kc, s, cronRequestOptions);
     const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
     if (snap.filters.open_interest.enabled) {
+      await progress("open-interest");
       const sym = scanSettings.symbols[minute % scanSettings.symbols.length];
-      try { out.oi = [sym, await snapshotOI(db, kc, sym)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
+      try { out.oi = [sym, await snapshotOI(db, kc, sym, cronRequestOptions)]; } catch (e) { await log(db, "WARN", "oi", `${sym}: ${e.message}`); }
     }
     // 2) outcome tracking for active signals whose pair has a newly closed bar
     const act = prioritizeTrackingSignals(await activeSignals(db, null, null, { tracking: true }));
     const seen = new Set();
+    await progress("tracking", { active_signals: act.length });
     for (const a of act) {
       const key = `${a.symbol}|${a.timeframe}`;
       if (seen.has(key) || (a.last_tracked_bar || a.bar_time) >= lastClosedBar(a.timeframe, now)) continue;
       seen.add(key);
-      try { const ch = await track(db, kc, a.symbol, a.timeframe, s, now); out.tracked += ch.length; for (const c of ch) await notify("update", c); }
+      try { const ch = await track(db, kc, a.symbol, a.timeframe, s, now, cronRequestOptions); out.tracked += ch.length; for (const c of ch) await notify("update", c); }
       catch (e) { await log(db, "WARN", "track", `${key}: ${e.message}`); }
       if (seen.size >= 2) break;
     }
@@ -426,8 +440,10 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive, autonomousBaseline);
     out.autonomous_baseline_lane = Boolean(autonomousBaseline && mtfActive);
     if (mtfActive) {
-      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 }); }
+      await progress("mtf-start", { max_symbols: 6 });
+      try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 6 }); }
       catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
+      await progress("mtf-complete", { scanned: out.mtf?.scanned || 0, errors: out.mtf?.errors?.length || (out.mtf?.error ? 1 : 0) });
     }
 
     // Run the primary 1h/4h scanner first so pattern bootstrapping/rate limits cannot starve it.
@@ -440,7 +456,8 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
           .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
           .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
           .slice(0, cronPairBudget(patternActive, mtfActive, autonomousBaseline, maxPairs));
-        const loader = new DataLoader(kc, db, scanSettings, now);
+        await progress("legacy-start", { max_pairs: cronPairBudget(patternActive, mtfActive, autonomousBaseline, maxPairs) });
+        const loader = new DataLoader(kc, db, scanSettings, now, cronRequestOptions);
         const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
         for (const [sym, tf] of due) {
           const r = await scanPair(env, loader, scanSnap, sym, tf, "cron", shadow);
@@ -473,9 +490,11 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
         }
       } catch (e) { await log(db, "WARN", "pattern-backtest", e.message); }
     }
+    await progress("legacy-complete", { scanned_pairs: out.scanned.length });
     if (minute % 30 === 0) await import("./store.js").then((m) => m.prune(db));
     await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('heartbeat:cron',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
       .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();
+    await progress("completed", { scanned_pairs: out.scanned.length, mtf_scanned: out.mtf?.scanned || 0 });
     return out;
   } finally {
     await releaseScanLease(db, leaseToken);
