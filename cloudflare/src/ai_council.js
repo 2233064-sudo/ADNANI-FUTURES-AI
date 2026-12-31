@@ -2,6 +2,8 @@
 // existing deterministic engines; it does not pretend external LLMs are connected.
 import * as store from "./store.js";
 import { liveStats } from "./api_engines.js";
+import { tfMs } from "./kucoin.js";
+import { MTF_PRESETS } from "./mtf_strategy.js";
 const KEY = "ai:council:state";
 // Conservative free-tier safeguard: at most one three-model panel per UTC day.
 const INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -63,13 +65,76 @@ export function refreshCouncilSafetySnapshot(state, settings, autonomousEnabled,
   };
 }
 
+export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, dataErrors = 0, now = Date.now()) {
+  if (!state?.last_report) return state;
+  const report = state.last_report;
+  const healthy = heartbeatAgeMs !== null && heartbeatAgeMs < 180000 &&
+    Number(dataErrors || 0) === 0 && marketData?.healthy !== false;
+  const previous = report.market_data || {};
+  const changed = previous.enabled !== marketData?.enabled ||
+    previous.healthy !== marketData?.healthy ||
+    previous.fresh_symbols !== marketData?.fresh_symbols ||
+    previous.stale_symbols !== marketData?.stale_symbols ||
+    previous.missing_symbols !== marketData?.missing_symbols ||
+    report.gates?.data_healthy !== healthy ||
+    report.gates?.market_data_fresh !== (marketData?.healthy !== false);
+  if (!changed) return state;
+  const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
+    ...seat,
+    status: healthy ? "HEALTHY" : "WARNING",
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${marketData?.enabled ? `پوشش MTF: ${marketData.fresh_symbols}/${marketData.universe_symbols} نماد تازه؛ ${marketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
+  }));
+  const nextReport = {
+    ...report,
+    market_data: marketData || null,
+    metrics: { ...(report.metrics || {}), market_data: marketData || null },
+    seats,
+    gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: marketData?.healthy !== false },
+    generated_at: new Date(now).toISOString(),
+    data_status_refreshed_at: new Date(now).toISOString(),
+  };
+  return { ...state, last_report: nextReport, data_status_refreshed_at: new Date(now).toISOString() };
+}
+
+export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
+  const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
+  const stale = unique.filter((symbol) => {
+    const bar = Number(lastBars[symbol]);
+    return !Number.isFinite(bar) || bar > Number(expectedBar) || Number(expectedBar) - bar > staleAfterMs;
+  });
+  const missing = stale.filter((symbol) => !Number.isFinite(Number(lastBars[symbol])));
+  return {
+    enabled: true, healthy: unique.length > 0 && stale.length === 0,
+    universe_symbols: unique.length, fresh_symbols: unique.length - stale.length,
+    stale_symbols: stale.length, missing_symbols: missing.length,
+    stale_after_ms: staleAfterMs, expected_bar: Number(expectedBar),
+    as_of: new Date(asOf).toISOString(), stale_sample: stale.slice(0, 12),
+  };
+}
+
+async function loadMarketDataFreshness(db, now = Date.now()) {
+  const mode = await store.kvGet(db, "mtf:mode", null);
+  if (!mode?.active) return { enabled: false, healthy: true, reason: "MTF research scanner is inactive", as_of: new Date(now).toISOString() };
+  const profile = mode.profile || "scalp";
+  const preset = MTF_PRESETS[profile] || MTF_PRESETS.scalp;
+  const step = tfMs(preset.entryTf);
+  const expectedBar = Math.floor(now / step) * step - step;
+  const universe = await store.kvGet(db, "universe:active", null);
+  const symbols = Array.isArray(universe?.symbols) ? universe.symbols : [];
+  if (!symbols.length) return summarizeMarketDataFreshness({ symbols, expectedBar, asOf: now });
+  const rows = await db.prepare("SELECT key,value FROM af_kv WHERE key LIKE ?").bind(`mtf:lastbar:${profile}:%`).all();
+  const prefix = `mtf:lastbar:${profile}:`;
+  const lastBars = Object.fromEntries((rows.results || []).map((r) => [String(r.key).slice(prefix.length), Number(r.value)]));
+  return summarizeMarketDataFreshness({ symbols, lastBars, expectedBar, asOf: now });
+}
+
 export function evaluateCouncilEvidence(input) {
   const trades = Math.max(0, Number(input.trades) || 0), wins = Math.max(0, Number(input.wins) || 0);
   const grossWin = Math.max(0, Number(input.gross_win_r) || 0), grossLoss = Math.max(0, Number(input.gross_loss_r) || 0);
   const expectancy = trades ? Number(input.expectancy_r) : null;
   const pf = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : null;
   const heartbeatAge = input.heartbeat_age_ms == null ? null : Math.max(0, Number(input.heartbeat_age_ms));
-  const dataHealthy = heartbeatAge !== null && heartbeatAge < 180000 && Number(input.data_errors || 0) === 0;
+  const dataHealthy = heartbeatAge !== null && heartbeatAge < 180000 && Number(input.data_errors || 0) === 0 && input.market_data?.healthy !== false;
   const sampleSufficient = trades >= 30, evidencePositive = sampleSufficient && expectancy > 0 && pf > 1;
   const paused = Boolean(input.paused), riskPct = Number(input.risk_pct), riskSafe = Number.isFinite(riskPct) && riskPct > 0 && riskPct <= 1;
   const long = Math.max(0, Number(input.long_candidates) || 0), short = Math.max(0, Number(input.short_candidates) || 0), active = Math.max(0, Number(input.active_signals) || 0);
@@ -83,7 +148,7 @@ export function evaluateCouncilEvidence(input) {
   const liveWindow = input.engine_stats ? { days: Number(input.engine_stats.days) || null, window_start: input.engine_stats.window_start || null, as_of: input.engine_stats.as_of || null, cohort: input.engine_stats.cohort || "unspecified", rows: Number(input.engine_stats.rows) || 0, resolved_statuses: Array.isArray(input.engine_stats.resolved_statuses) ? input.engine_stats.resolved_statuses : [] } : null;
   return {
     verdict: "MONITORING_ONLY", publish_allowed: false, settings_change_allowed: false,
-    metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss, signals_issued_90d: Math.max(0, Number(input.signals_issued_90d) || 0), signals_active_now: active, issued_window_days: 90, closed_window_days: 90 },
+    metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss, signals_issued_90d: Math.max(0, Number(input.signals_issued_90d) || 0), signals_active_now: active, issued_window_days: 90, closed_window_days: 90, market_data: input.market_data || null },
     engine_evidence_scope: liveWindow, preliminary_live_shadow_screen_passes: preliminaryLiveShadowIds,
     seats: [
       { id: "coordinator", name: "مدیر ارشد", status: "COMPLETE", finding: "گزارش هفت نقش از داده‌های تأییدشده جمع‌بندی شد؛ اختیار عبور از محدودیت‌ها ندارد." },
@@ -93,7 +158,7 @@ export function evaluateCouncilEvidence(input) {
       { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: preliminaryLiveShadowIds.length
         ? `غربال مقدماتی زنده ۹۰روزه این موتورهای Shadow را با حداقل ۳۰ نتیجه حل‌شده، PF>1، امیدریاضی مثبت و برتری امیدریاضی نسبت به Baseline یافته است: ${preliminaryLiveShadowIds.join(", ")}؛ این هنوز تأیید OOS نیست.`
         : "در پنجره زنده ۹۰روزه هیچ موتور Shadow (به‌جز Baseline) هم‌زمان شرط حداقل ۳۰ نتیجه حل‌شده، PF>1، امیدریاضی مثبت و برتری نسبت به Baseline را ندارد؛ ارتقا ممنوع است." },
-      { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
+      { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: `${heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.`} ${input.market_data?.enabled ? `پوشش MTF: ${input.market_data.fresh_symbols}/${input.market_data.universe_symbols} نماد تازه؛ ${input.market_data.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
     engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, {
@@ -102,7 +167,9 @@ export function evaluateCouncilEvidence(input) {
       by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
       by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
     }])),
-    gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
+    gates: { data_healthy: dataHealthy, market_data_fresh: input.market_data?.healthy !== false, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
+    evidence_snapshot_at: input.evidence_snapshot_at || new Date(Number(input.now_ms) || Date.now()).toISOString(),
+    market_data: input.market_data || null,
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
 }
@@ -363,6 +430,15 @@ export async function runExternalPanel(env, report) {
   if (!env?.AI || typeof env.AI.run !== "function") {
     return { status: "unavailable", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "UNAVAILABLE" })) };
   }
+  if (!report?.evidence_snapshot_at || !Number.isFinite(Date.parse(report.evidence_snapshot_at))) {
+    return { status: "blocked_missing_evidence_snapshot", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_MISSING_EVIDENCE_SNAPSHOT" })) };
+  }
+  const snapshotAt = Date.parse(report.evidence_snapshot_at), reportAt = Date.parse(report.generated_at || "");
+  if (Number.isFinite(reportAt) && reportAt - snapshotAt > 5 * 60 * 1000) {
+    return { status: "blocked_report_newer_than_evidence", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_STALE_EVIDENCE_SNAPSHOT" })) };
+  }
   // Keep the model context useful but compact: aggregate engine metrics and only the
   // statistical fields required to understand OOS evidence. Large by_pair/reason
   // diagnostics stay in D1 and are never copied into model prompts.
@@ -400,6 +476,8 @@ export async function runExternalPanel(env, report) {
     },
   }));
   const evidence = {
+    evidence_snapshot_at: report.evidence_snapshot_at || null,
+    market_data: report.market_data || null,
     verdict: report.verdict,
     metrics: report.metrics,
     gates: report.gates,
@@ -453,7 +531,7 @@ export async function runExternalPanel(env, report) {
   const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
   return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
     success_count, valid_review_count, models, adjudication,
-    evidence_snapshot_at: report.generated_at || null, checked_at: new Date().toISOString() };
+    evidence_snapshot_at: report.evidence_snapshot_at, checked_at: new Date().toISOString() };
 }
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
@@ -476,6 +554,17 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     await store.kvSet(db, KEY, state);
   }
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+    // Re-check live market freshness every cron tick without spending model inference.
+    const liveHeartbeat = await store.kvGet(db, "heartbeat:cron", null);
+    const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
+    const liveErrors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first().catch(() => ({ n: 0 }));
+    const marketData = await loadMarketDataFreshness(db, now).catch(() => ({ enabled: true, healthy: false, universe_symbols: 0, fresh_symbols: 0, stale_symbols: 0, missing_symbols: 0, reason: "market freshness query failed", as_of: new Date(now).toISOString() }));
+    const dataRefreshed = refreshCouncilDataSnapshot(state, marketData, liveHeartbeatAge, Number(liveErrors?.n) || 0, now);
+    if (dataRefreshed !== state) {
+      state = dataRefreshed;
+      await store.kvSet(db, KEY, state);
+      await store.log(db, "INFO", "ai_council", `live market freshness refreshed; fresh=${marketData.fresh_symbols || 0}/${marketData.universe_symbols || 0}; stale=${marketData.stale_symbols || 0}; no model inference`);
+    }
     // Refresh saved statistical adjudication when a new OOS report arrives.
     // Only the indexed MAX(id) is checked each minute; full report rows are read only on change.
     if (state.last_report?.ai_panel) {
@@ -492,6 +581,10 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
         const freshOos = await loadOosEvidence(db);
         let sourceReport = state.last_report;
         const refreshed = diagnosticsMissing || scopeMissing ? await liveStats(db, 90).catch(() => null) : null;
+        const liveHeartbeat = await store.kvGet(db, "heartbeat:cron", null);
+        const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
+        const liveErrors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first().catch(() => ({ n: 0 }));
+        const marketData = await loadMarketDataFreshness(db, now).catch(() => ({ enabled: true, healthy: false, universe_symbols: 0, fresh_symbols: 0, stale_symbols: 0, missing_symbols: 0, reason: "market freshness query failed", as_of: new Date(now).toISOString() }));
         const issuedStats = metricsMissing
           ? await db.prepare("SELECT COUNT(*) AS n FROM af_signal_events WHERE event='ISSUED' AND created_at>=?")
             .bind(new Date(now - 90 * 86400000).toISOString()).first().catch(() => ({ n: 0 }))
@@ -506,8 +599,8 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
           const metrics = sourceReport.metrics || {};
           const rebuilt = evaluateCouncilEvidence({
             trades: metrics.trades, wins: metrics.wins, gross_win_r: metrics.gross_win_r, gross_loss_r: metrics.gross_loss_r,
-            expectancy_r: metrics.expectancy_r, heartbeat_age_ms: sourceReport.gates?.data_healthy ? 0 : null,
-            data_errors: sourceReport.gates?.data_healthy ? 0 : 1, paused: Boolean(settings.paused), risk_pct: settings.risk_pct,
+            expectancy_r: metrics.expectancy_r, heartbeat_age_ms: liveHeartbeatAge,
+            data_errors: Number(liveErrors?.n) || 0, market_data: marketData, evidence_snapshot_at: new Date().toISOString(), paused: Boolean(settings.paused), risk_pct: settings.risk_pct,
             active_signals: metrics.signals_active_now ?? 0,
             signals_issued_90d: metricsMissing ? Number(issuedStats?.n) || 0 : metrics.signals_issued_90d,
             engine_stats: refreshed, now_ms: now,
@@ -563,8 +656,9 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const active = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL").first();
   const pairs = await db.prepare("SELECT SUM(CASE WHEN last_decision='LONG' AND last_error IS NULL THEN 1 ELSE 0 END) AS longs, SUM(CASE WHEN last_decision='SHORT' AND last_error IS NULL THEN 1 ELSE 0 END) AS shorts FROM af_pair_state").first();
   const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
+  const marketData = await loadMarketDataFreshness(db, now).catch((e) => ({ enabled: true, healthy: false, universe_symbols: 0, fresh_symbols: 0, stale_symbols: 0, missing_symbols: 0, reason: String(e.message || e).slice(0, 160), as_of: new Date(now).toISOString() }));
   const engineStats = await liveStats(db, 90).catch((e) => { store.log(db, "WARN", "ai_council", `engine stats unavailable: ${e.message}`); return null; });
-  const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, signals_issued_90d: issuedStats?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, engine_stats: engineStats, now_ms: now });
+  const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, market_data: marketData, evidence_snapshot_at: new Date().toISOString(), paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, signals_issued_90d: issuedStats?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, engine_stats: engineStats, now_ms: now });
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot, summarizeMarketDataFreshness, refreshCouncilDataSnapshot } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -27,6 +27,42 @@ test("owner pause remains a hard veto and is reported", () => {
   assert.equal(r.gates.owner_pause_preserved, true);
   assert.equal(r.seats.find((s) => s.id === "risk").status, "VETO_PAUSED");
   assert.equal(r.publish_allowed, false);
+});
+
+test("market freshness requires every active MTF universe symbol to have a recent completed evaluation", () => {
+  const summary = summarizeMarketDataFreshness({ symbols: ["BTC", "ETH", "SOL", "XRP"],
+    lastBars: { BTC: 900000, ETH: 900000, SOL: 599999 }, expectedBar: 900000, staleAfterMs: 300000, asOf: 1000000 });
+  assert.equal(summary.universe_symbols, 4);
+  assert.equal(summary.fresh_symbols, 2);
+  assert.equal(summary.missing_symbols, 1);
+  assert.equal(summary.stale_symbols, 2);
+  assert.equal(summary.healthy, false);
+});
+
+test("stale market data makes council data gate unhealthy even with a fresh heartbeat", () => {
+  const r = evaluateCouncilEvidence({ ...base, market_data: { enabled: true, healthy: false,
+    universe_symbols: 75, fresh_symbols: 63, stale_symbols: 12, missing_symbols: 2 } });
+  assert.equal(r.gates.data_healthy, false);
+  assert.equal(r.gates.market_data_fresh, false);
+  assert.equal(r.seats.find((s) => s.id === "data").status, "WARNING");
+});
+
+test("live council data snapshot refreshes stale market coverage without changing old model reviews", () => {
+  const report = evaluateCouncilEvidence(base);
+  report.ai_panel = { checked_at: "2026-12-31T01:00:00.000Z", evidence_snapshot_at: "2026-12-31T00:59:00.000Z",
+    models: [{ id: "qwen", status: "OK", review: { structured: true, stance: "NEUTRAL" } }] };
+  const state = { last_report: report, last_cycle_at: "2026-12-31T01:00:00.000Z" };
+  const market = { enabled: true, healthy: false, universe_symbols: 75, fresh_symbols: 63,
+    stale_symbols: 12, missing_symbols: 2, as_of: "2026-12-31T02:00:00.000Z" };
+  const next = refreshCouncilDataSnapshot(state, market, 1000, 0, 1790000001000);
+  assert.equal(next.last_report.gates.data_healthy, false);
+  assert.equal(next.last_report.gates.market_data_fresh, false);
+  assert.equal(next.last_report.seats.find((s) => s.id === "data").status, "WARNING");
+  assert.equal(next.last_report.ai_panel.models[0].review.stance, "NEUTRAL");
+  assert.equal(next.last_report.ai_panel.evidence_snapshot_at, "2026-12-31T00:59:00.000Z");
+  assert.notEqual(next.last_report.generated_at, report.generated_at);
+  assert.equal(refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000), next,
+    "unchanged freshness does not rewrite the report on every cron tick");
 });
 
 test("stale heartbeat, data errors and risk above one percent are visible vetoes", () => {
@@ -165,6 +201,24 @@ test("Workers AI panel blocks oversized projected OOS evidence before any model 
     AI: { async run() { calls += 1; return { response: "{}" }; } },
   }, { ...evaluateCouncilEvidence(base), oos_evidence: oversizedOos });
   assert.equal(panel.status, "blocked_payload_too_large");
+  assert.equal(panel.success_count, 0);
+  assert.equal(calls, 0);
+});
+
+test("Workers AI panel blocks legacy reports without an explicit evidence snapshot before inference", async () => {
+  let calls = 0;
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { calls += 1; return { response: "{}" }; } } },
+    { ...evaluateCouncilEvidence(base), evidence_snapshot_at: null });
+  assert.equal(panel.status, "blocked_missing_evidence_snapshot");
+  assert.equal(panel.success_count, 0);
+  assert.equal(calls, 0);
+});
+
+test("Workers AI panel blocks reports refreshed after their frozen evidence snapshot", async () => {
+  let calls = 0;
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { calls += 1; return { response: "{}" }; } } },
+    { ...evaluateCouncilEvidence(base), evidence_snapshot_at: "2026-12-31T00:00:00.000Z", generated_at: "2026-12-31T00:10:00.000Z" });
+  assert.equal(panel.status, "blocked_report_newer_than_evidence");
   assert.equal(panel.success_count, 0);
   assert.equal(calls, 0);
 });
@@ -316,10 +370,10 @@ test("research council displays normalized live cause families and rejection rea
 test("Workers AI JSON schema object payloads are normalized into valid reviews", async () => {
   const response = { stance: "NEUTRAL", strongest_evidence: "چهار بخش OOS بررسی شد",
     main_concern: "فاصله اطمینان هنوز صفر را دربرمی‌گیرد", validation_step: "نمونه مستقل را افزایش بده" };
-  const sourceReport = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T01:03:02.029Z" };
+  const sourceReport = { ...evaluateCouncilEvidence(base), evidence_snapshot_at: "2026-12-31T01:02:59.000Z", generated_at: "2026-12-31T01:03:02.029Z" };
   const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { return { response }; } } }, sourceReport);
   assert.equal(panel.valid_review_count, 3);
-  assert.equal(panel.evidence_snapshot_at, "2026-12-31T01:03:02.029Z");
+  assert.equal(panel.evidence_snapshot_at, "2026-12-31T01:02:59.000Z");
   assert.ok(panel.models.every((model) => model.review.structured === true));
 });
 
