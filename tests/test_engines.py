@@ -173,3 +173,18 @@ def test_reason_family_diagnostics_collapse_numeric_c_and_mtf_reasons():
     assert grouped["mean_reversion"]["total_trades"] == 1
     assert grouped["mtf_ema20_recross"]["total_trades"] == 2
 
+
+def test_oos_expectancy_uses_fold_stratified_circular_block_bootstrap():
+    trades = [
+        {"fold": fold, "bar_index": index, "result_r": (1.0 if index % 3 else -0.5)}
+        for fold in range(4) for index in range(12)
+    ]
+    ci = h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    p = h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert ci is not None
+    assert ci["method"] == "fold_stratified_circular_block_bootstrap"
+    assert ci["n"] == len(trades)
+    assert ci["block_trades"] >= 1
+    assert ci == h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    assert p == h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert h.bootstrap_trade_mean_ci(trades[:9]) is None
