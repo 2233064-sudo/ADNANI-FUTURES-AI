@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -109,4 +109,21 @@ test("Workers AI panel stays paused until the free-tier gate is explicitly enabl
   assert.equal(panel.success_count, 0);
   assert.equal(calls, 0);
   assert.ok(panel.models.every((m) => m.status === "PAUSED"));
+});
+
+test("statistical adjudication keeps weak engines in Shadow and requires OOS folds", () => {
+  const r = adjudicateResearch({
+    baseline: { trades: 50, profit_factor: 1.4, expectancy_r: 0.2 },
+    C_quant: { trades: 60, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.3 },
+    A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05 }
+  }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09] }, verdict: { bootstrap_p: 0.03 } }], []);
+  assert.equal(r.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
+  assert.equal(r.engines.A_math.decision, "ELIGIBLE_FOR_OWNER_REVIEW");
+  assert.match(r.policy, /فعال‌سازی خودکار ممنوع/);
+});
+test("OOS adjudication rejects missing fold evidence", () => {
+  const r = adjudicateResearch({ A_math: { trades: 60, profit_factor: 1.4, expectancy_r: 0.2, delta_expectancy_vs_baseline: 0.1 } },
+    [{ engine: "A_math", status: "ELIGIBLE_FOR_SHADOW_PROMOTION", oos: { trades: 60, pf: 1.4, expectancy_r: 0.2, folds: [] }, verdict: { bootstrap_p: 0.01 } }], []);
+  assert.equal(r.engines.A_math.decision, "OOS_VALIDATION_REQUIRED");
 });
