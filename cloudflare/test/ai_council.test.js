@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -79,4 +79,23 @@ test("AI Council sends a new briefing immediately when safety gates change", () 
   const first = councilNoticeDue({}, healthy, 1000000, "admin-1");
   const state = { last_admin_notice_by_chat: { "admin-1": { at: new Date(1000000).toISOString(), signature: first.signature } } };
   assert.equal(councilNoticeDue(state, unhealthy, 1000001, "admin-1").due, true);
+});
+
+test("Workers AI panel records only actual model responses", async () => {
+  const called = [];
+  const panel = await runExternalPanel({ AI: { async run(model) {
+    called.push(model);
+    return { response: "شواهد نیازمند اعتبارسنجی بیشتر است." };
+  } } }, evaluateCouncilEvidence(base));
+  assert.equal(panel.status, "healthy");
+  assert.equal(panel.success_count, 3);
+  assert.equal(called.length, 3);
+  assert.ok(panel.models.every((m) => m.status === "OK" && m.finding.includes("اعتبارسنجی")));
+});
+
+test("Workers AI panel fails closed when the AI binding is absent", async () => {
+  const panel = await runExternalPanel({}, evaluateCouncilEvidence(base));
+  assert.equal(panel.status, "unavailable");
+  assert.equal(panel.success_count, 0);
+  assert.ok(panel.models.every((m) => m.status === "UNAVAILABLE"));
 });
