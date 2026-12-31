@@ -346,7 +346,7 @@ async function doAdmin(env, cmd, args, actor) {
       // Opening the AI menu is read-only. State changes require the explicit
       // inline "on" or "off" button; repeated menu taps are safe.
       const current = await councilState(db);
-      const scopeNote = "\\n\\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.";
+      const scopeNote = "\n\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.";
       return { html: formatCouncilReport(current) + scopeNote, markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
     }
     case "mtf": {
@@ -503,7 +503,7 @@ export async function handleUpdate(update, env, ctx) {
         const next = await setCouncilEnabled(db, action === "on", uid);
         const markup = { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] };
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: next.enabled ? "شورای محلی روشن شد." : "شورا خاموش شد." });
-        await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: formatCouncilReport(next) + "\\n\\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.", parse_mode: "HTML", reply_markup: markup });
+        await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: formatCouncilReport(next) + "\n\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.", parse_mode: "HTML", reply_markup: markup });
       } catch (e) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: String(e.message).slice(0, 180), show_alert: true }); }
       return true;
     }
