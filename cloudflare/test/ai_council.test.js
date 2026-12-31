@@ -130,12 +130,40 @@ test("two structured model replies never count as unanimous council approval", a
   assert.match(panel.adjudication.disagreement, /2 از ۳/);
 });
 
-test("Workers AI panel blocks oversized evidence before making any model call", async () => {
+test("Workers AI panel compacts large engine diagnostics before inference", async () => {
+  const calls = [];
+  const byPair = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ["PAIR" + i, { trades: i, detail: "x".repeat(300) }]));
+  const report = {
+    ...evaluateCouncilEvidence(base),
+    engine_evidence: { baseline: { evaluations: 9000, trades: 45, profit_factor: 1.2, expectancy_r: 0.1, by_pair, by_reason: { huge: "x".repeat(10000) } } },
+    oos_evidence: [{ id: 1, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "REJECTED",
+      oos: { trades: 40, pf: 0.9, expectancy_r: -0.1, folds: [-0.1, 0.02, -0.2], expectancy_ci95: { lower: -0.3, upper: 0.1, n: 40 } },
+      verdict: { bootstrap_p: 0.8, bootstrap_p_adjusted: 1 } }],
+  };
+  const panel = await runExternalPanel({
+    AI_COUNCIL_EXTERNAL_ENABLED: "true",
+    AI: { async run(model, options) { calls.push({ model, prompt: options.messages[1].content }); return { response: JSON.stringify({
+      stance: "CONCERN", strongest_evidence: "نمونه OOS رد شده است", main_concern: "امیدریاضی منفی است", validation_step: "آزمون مستقل تکرار شود",
+    }) }; } },
+  }, report);
+  assert.equal(calls.length, 3);
+  assert.equal(panel.status, "healthy");
+  assert.ok(calls.every((call) => call.prompt.includes('"profit_factor":1.2')));
+  assert.ok(calls.every((call) => !call.prompt.includes('"by_pair"')));
+  assert.ok(calls.every((call) => call.prompt.length < 12000));
+});
+
+test("Workers AI panel blocks oversized projected OOS evidence before any model call", async () => {
   let calls = 0;
+  const oversizedOos = Array.from({ length: 16 }, (_, i) => ({
+    id: i + 1, engine: "baseline", symbol: "X".repeat(1000), timeframe: "1h", status: "REJECTED",
+    oos: { trades: 40, pf: 0.9, expectancy_r: -0.1, folds: [-0.1, 0.02, -0.2], expectancy_ci95: { lower: -0.3, upper: 0.1, n: 40 } },
+    verdict: { bootstrap_p: 0.8, bootstrap_p_adjusted: 1 },
+  }));
   const panel = await runExternalPanel({
     AI_COUNCIL_EXTERNAL_ENABLED: "true",
     AI: { async run() { calls += 1; return { response: "{}" }; } },
-  }, { ...evaluateCouncilEvidence(base), engine_evidence: { oversized: "x".repeat(13000) } });
+  }, { ...evaluateCouncilEvidence(base), oos_evidence: oversizedOos });
   assert.equal(panel.status, "blocked_payload_too_large");
   assert.equal(panel.success_count, 0);
   assert.equal(calls, 0);
