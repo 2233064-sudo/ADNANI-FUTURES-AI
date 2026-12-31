@@ -132,7 +132,7 @@ function parseReview(raw) {
 export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], reviews = []) {
   const rowsByEngine = {};
   for (const row of oosEvidence || []) {
-    if (!row?.engine || row.engine === "baseline" || !row.symbol || !row.timeframe) continue;
+    if (!row?.engine || !row.symbol || !row.timeframe) continue;
     const pairKey = [row.symbol, row.timeframe].join("|");
     const prior = rowsByEngine[row.engine]?.[pairKey];
     if (!rowsByEngine[row.engine]) rowsByEngine[row.engine] = {};
