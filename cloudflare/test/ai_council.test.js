@@ -107,7 +107,7 @@ test("Workers AI panel requests JSON in the prompt and accepts only complete str
   } } }, evaluateCouncilEvidence(base));
   assert.equal(calls.length, 3);
   assert.ok(calls.every((call) => call.options.response_format === undefined));
-  assert.ok(calls.every((call) => call.options.max_tokens === 180));
+  assert.ok(calls.every((call) => call.options.max_tokens === 120));
   assert.deepEqual(calls.map((call) => call.model).sort(), [
     "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-4.7-flash"
   ].sort());
@@ -128,6 +128,17 @@ test("two structured model replies never count as unanimous council approval", a
   assert.equal(panel.valid_review_count, 2);
   assert.equal(panel.status, "degraded");
   assert.match(panel.adjudication.disagreement, /2 از ۳/);
+});
+
+test("Workers AI panel blocks oversized evidence before making any model call", async () => {
+  let calls = 0;
+  const panel = await runExternalPanel({
+    AI_COUNCIL_EXTERNAL_ENABLED: "true",
+    AI: { async run() { calls += 1; return { response: "{}" }; } },
+  }, { ...evaluateCouncilEvidence(base), engine_evidence: { oversized: "x".repeat(13000) } });
+  assert.equal(panel.status, "blocked_payload_too_large");
+  assert.equal(panel.success_count, 0);
+  assert.equal(calls, 0);
 });
 
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
