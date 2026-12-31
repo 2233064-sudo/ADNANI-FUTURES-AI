@@ -8,6 +8,7 @@ const RESEARCH_ENGINES = [...Object.keys(ENGINES), "G_lgbm", "G_rf", "G_logit"];
 const STATUSES = ["BASELINE", "REJECTED", "INSUFFICIENT_SAMPLE", "NO_TRADES", "ELIGIBLE_FOR_SHADOW_PROMOTION"];
 const RESOLVED = ["SL", "TP1", "TP1_BE", "TP1_TP2", "TP2", "EXPIRED", "TP1_EXPIRED"];
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const roundP = (x) => Math.round(x * 10000) / 10000;
 
 async function sha256(text) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -98,12 +99,18 @@ export function parseReport(rep) {
     // Never trust an uploaded challenger "eligible": it must be consistent with
     // the evidence in the same file. Baseline uses the stricter OOS gate above.
     const pairedCi = vd.paired_vs_baseline?.ci95;
-    const ci = vd.expectancy_ci95;
+    const ci = oos.expectancy_ci95;
+    const verdictCi = vd.expectancy_ci95;
+    const rawP = num(vd.bootstrap_p);
     const adjustedP = num(vd.bootstrap_p_adjusted);
     const correctionTests = num(vd.multiple_testing_tests);
+    const expectedAdjustedP = rawP === null || correctionTests === null ? null : roundP(Math.min(1, rawP * correctionTests));
+    const correctionConsistent = expectedAdjustedP !== null && adjustedP !== null &&
+      Math.abs(expectedAdjustedP - adjustedP) <= 0.0002;
     const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 &&
-      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && adjustedP !== null && adjustedP <= 0.05 &&
-      correctionTests !== null && correctionTests >= 1 && Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
+      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && verdictCi && Number(verdictCi.lower) > 0 &&
+      adjustedP !== null && adjustedP <= 0.05 && correctionTests !== null && correctionTests >= 1 &&
+      correctionConsistent && Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
     if (e !== "baseline" && status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && !consistent) status = "REJECTED";
     out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: {
       edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [],
