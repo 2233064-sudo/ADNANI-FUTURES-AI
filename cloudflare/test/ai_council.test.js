@@ -190,7 +190,11 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
     A_math: { trades: 40, profit_factor: 1.1, expectancy_r: 0.05, delta_expectancy_vs_baseline: -0.05, by_pair: {} }
   }, oos_evidence: [], ai_panel: {
     adjudication: { valid_structured_reviews: 3, model_reviews: 3, stance_counts: { SUPPORT: 1, CONCERN: 1, NEUTRAL: 1 } },
-    models: [{ name: "Gemma", status: "OK", finding: "", review: { stance: "SUPPORT", structured: true } }]
+    models: [
+      { name: "Gemma", status: "OK", finding: "", review: { stance: "SUPPORT", structured: true } },
+      { name: "Llama", status: "OK", finding: "", review: { stance: "CONCERN", structured: true } },
+      { name: "Qwen", status: "OK", finding: "", review: { stance: "NEUTRAL", structured: true } }
+    ]
   } };
   const fresh = [{ id: 7, engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h",
     status: "REJECTED", oos: { trades: 20, pf: 0.8, expectancy_r: -0.1, folds: [-0.1, -0.2],
