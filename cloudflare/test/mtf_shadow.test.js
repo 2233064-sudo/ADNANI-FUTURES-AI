@@ -22,7 +22,9 @@ test("MTF shadow stores decisions separately and resolves outcomes with the shar
       decision: { decision: "WAIT", reason: "no setup" }, fee: 0, slippageBps: 0, expiryBars: 10 });
     const closed = db.raw.prepare("SELECT * FROM af_mtf_shadow WHERE version_id=7 AND bar_time=0").get();
     assert.equal(closed.status, "TP1_BE"); assert.ok(Number.isFinite(closed.result_r));
-    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7").get().n, 2);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7").get().n, 1);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=7 AND bar_time=120000").get().n, 0,
+      "NO_TRADE evaluations remain in af_scan_log and are not duplicated in the Shadow outcome table");
   } finally { db.raw.close(); }
 });
 
@@ -67,5 +69,17 @@ test("MTF baseline Shadow auto-initializes once without changing live filters", 
     assert.deepEqual(after.mtf_filters, before.mtf_filters);
     assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions").get().n, 1);
     assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions WHERE status='SHADOW'").get().n, 0);
+  } finally { db.raw.close(); }
+});
+
+test("MTF Shadow does not persist no-trade rows when no candidate exists", { skip }, async () => {
+  const db = makeD1();
+  try {
+    const result = await recordMtfShadow(db, { versionId: 9, profile: "scalp", symbol: "SOLUSDTM", timeframe: "1m", barTime: 0,
+      candles: [{ ts: 0, open: 100, high: 101, low: 99, close: 100, volume: 10 }],
+      decision: { decision: "WAIT", reason: "insufficient setup" }, expiryBars: 10 });
+    assert.equal(result.decision, "NO_TRADE");
+    assert.equal(result.persisted, false);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=9").get().n, 0);
   } finally { db.raw.close(); }
 });
