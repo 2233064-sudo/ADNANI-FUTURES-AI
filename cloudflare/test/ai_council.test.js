@@ -43,7 +43,7 @@ test("report explicitly distinguishes local-only council from connected external
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
   assert.match(html, /درگاه بررسی سه‌مدلی: <b>غیرفعال/);
-  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
+  assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /موتورهای Shadow: <b>فقط پژوهشی/);
 });
 
@@ -288,7 +288,7 @@ test("live safety refresh updates owner pause and autonomous status without chan
   assert.equal(refreshed.last_report.ai_panel.models[0].review.stance, "CONCERN");
   const html = formatCouncilReport(refreshed);
   assert.match(html, /درگاه بررسی سه‌مدلی: <b>آماده بررسی نامزدهای واجد شرایط/);
-  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
+  assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /مکث ایمنی مالک: <b>خاموش/);
   const unsafe = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1.5 }, true, 1790000002000);
   assert.equal(unsafe.last_report.gates.risk_safe, false);
