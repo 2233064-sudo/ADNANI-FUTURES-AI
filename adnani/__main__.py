@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     cp.add_argument("symbol"); cp.add_argument("timeframe"); cp.add_argument("--days", type=int, default=None)
     cp.add_argument("--folds", type=int, default=4); cp.add_argument("--no-ml", action="store_true")
     cp.add_argument("--tests", type=int, default=1, help="number of hypotheses for the Bonferroni correction")
+    cp.add_argument("--refresh", action="store_true", help="refresh all required KuCoin candles and funding from exchange server time before OOS evaluation")
     cp.add_argument("--out", default=None)
     sub.add_parser("backup", help="online database backup")
     sub.add_parser("status", help="database & configuration status")
@@ -78,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "compete":
         from pathlib import Path
         from .engines import competition as cpm
-        rep = cpm.run(cfg.db_path, a.symbol.upper(), a.timeframe, a.days, a.folds, ml=not a.no_ml, n_tests=a.tests,
+        rep = cpm.run(cfg.db_path, a.symbol.upper(), a.timeframe, a.days, a.folds, ml=not a.no_ml, n_tests=a.tests, refresh=a.refresh,
                       progress=lambda i, n: print(f"  {i}/{n} bars", file=sys.stderr))
         path = cpm.write(rep, Path(a.out) if a.out else cfg.home / "research")
         print(json.dumps({"file": str(path), "engines": cpm.summary(rep)}, indent=1, default=str))
