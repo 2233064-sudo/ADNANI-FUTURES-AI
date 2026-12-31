@@ -288,7 +288,8 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       await store.log(db, "INFO", "ai_council", `one-time activation panel complete; models=${aiPanel.success_count}/${AI_MODELS.length}`);
       return { report, state: next, activation_panel: true };
     }
-    if (safetyChanged) return { report: state.last_report, state, safety_refresh: true };\n    return { skipped: "daily-free-tier-limit" };
+    if (safetyChanged) return { report: state.last_report, state, safety_refresh: true };
+    return { skipped: "daily-free-tier-limit" };
   }
   const heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
