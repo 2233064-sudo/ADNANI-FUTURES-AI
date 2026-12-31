@@ -51,6 +51,7 @@ export function refreshCouncilSafetySnapshot(state, settings, autonomousEnabled,
   return {
     ...state,
     autonomous_issuance_enabled: Boolean(autonomousEnabled),
+    owner_risk_pct: Number(settings?.risk_pct),
     safety_status_refreshed_at: new Date(now).toISOString(),
     last_report: {
       ...report,
@@ -250,6 +251,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const refreshed = refreshCouncilSafetySnapshot(state, settings, autonomousEnabled, now);
   const previousPause = state.last_report?.gates?.owner_pause_active ?? state.last_report?.gates?.owner_pause_preserved;
   const safetyChanged = refreshed.autonomous_issuance_enabled !== state.autonomous_issuance_enabled ||
+    refreshed.owner_risk_pct !== state.owner_risk_pct ||
     (state.last_report ? Boolean(refreshed.last_report?.gates?.owner_pause_active) !== Boolean(previousPause) : false);
   if (safetyChanged) {
     state = refreshed;
