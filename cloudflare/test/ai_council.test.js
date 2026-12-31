@@ -42,7 +42,8 @@ test("report explicitly distinguishes local-only council from connected external
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
-  assert.match(html, /صدور سیگنال پژوهشی با اجماع سه مدل/);\n  assert.match(html, /ارتقای خودکار موتورهای Shadow: <b>غیرفعال/);
+  assert.match(html, /صدور سیگنال پژوهشی با اجماع سه مدل/);
+  assert.match(html, /ارتقای خودکار موتورهای Shadow: <b>غیرفعال/);
 });
 
 test("specialist roles use independent Shadow engine evidence without granting promotion", () => {
