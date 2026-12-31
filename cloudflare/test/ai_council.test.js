@@ -97,7 +97,7 @@ test("Workers AI panel records only actual model responses", async () => {
   assert.ok(panel.models.every((m) => m.status === "OK" && m.finding.includes("اعتبارسنجی")));
 });
 
-test("Workers AI panel requests JSON mode and accepts only complete structured reviews", async () => {
+test("Workers AI panel requests JSON in the prompt and accepts only complete structured reviews", async () => {
   const calls = [];
   const response = JSON.stringify({ stance: "CONCERN", strongest_evidence: "نمونه OOS کافی نیست",
     main_concern: "امیدریاضی منفی است", validation_step: "آزمون مستقل را تکرار کن" });
@@ -106,8 +106,11 @@ test("Workers AI panel requests JSON mode and accepts only complete structured r
     return { response };
   } } }, evaluateCouncilEvidence(base));
   assert.equal(calls.length, 3);
-  assert.ok(calls.every((call) => call.options.response_format?.type === "json_schema"));
-  assert.ok(calls.every((call) => call.options.response_format?.json_schema?.required?.length === 4));
+  assert.ok(calls.every((call) => call.options.response_format === undefined));
+  assert.ok(calls.every((call) => call.options.max_tokens === 180));
+  assert.deepEqual(calls.map((call) => call.model).sort(), [
+    "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-4.7-flash"
+  ].sort());
   assert.ok(panel.models.every((model) => model.review?.structured === true));
   assert.equal(panel.adjudication.valid_structured_reviews, 3);
   assert.equal(panel.valid_review_count, 3);
@@ -174,7 +177,7 @@ test("OOS adjudication rejects missing fold evidence", () => {
 
 test("existing saved model answers receive one-time deliberation backfill without new inference", () => {
   const prior = { engine_evidence: { C_quant: { trades: 45, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.2 } },
-    ai_panel: { status: "healthy", success_count: 1, models: [{ name: "Meta Llama 3.3 70B", status: "OK", finding: "داده‌ها نیازمند اعتبارسنجی بیشتر هستند." }] } };
+    ai_panel: { status: "healthy", success_count: 1, models: [{ name: "Qwen 3.8 27B", status: "OK", finding: "داده‌ها نیازمند اعتبارسنجی بیشتر هستند." }] } };
   const next = backfillDeliberation(prior, []);
   assert.equal(next.ai_panel.models[0].review.stance, "NEUTRAL");
   assert.equal(next.ai_panel.adjudication.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
@@ -183,9 +186,9 @@ test("existing saved model answers receive one-time deliberation backfill withou
 
 test("unstructured model prose is never counted as a valid council vote", () => {
   const prior = { engine_evidence: {}, ai_panel: { models: [
-    { name: "Meta Llama 3.3 70B", status: "OK", finding: "قوی‌ترین شواهد: داده‌ها سالم هستند. مهم‌ترین نگرانی: نمونه کم است." },
-    { name: "DeepSeek R1 Distill Qwen 32B", status: "OK", finding: "نگران هستم، لطفاً آزمون بیشتری انجام دهید." },
-    { name: "Hermes 2 Pro Mistral 7B", status: "OK", finding: "{\"stance\":\"CONCERN\"}" }
+    { name: "Qwen 3.8 27B", status: "OK", finding: "قوی‌ترین شواهد: داده‌ها سالم هستند. مهم‌ترین نگرانی: نمونه کم است." },
+    { name: "Google Gemma 4 26B", status: "OK", finding: "نگران هستم، لطفاً آزمون بیشتری انجام دهید." },
+    { name: "Z.ai GLM 4.7 Flash", status: "OK", finding: "{\"stance\":\"CONCERN\"}" }
   ] } };
   const next = backfillDeliberation(prior, []);
   assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 0);
@@ -196,7 +199,7 @@ test("unstructured model prose is never counted as a valid council vote", () => 
 test("deliberation backfill replaces legacy inferred votes even when an old adjudication exists", () => {
   const prior = { engine_evidence: {}, ai_panel: {
     adjudication: { model_reviews: 3, stance_counts: { SUPPORT: 0, CONCERN: 3, NEUTRAL: 0 }, disagreement: "old inferred stance" },
-    models: [{ name: "Meta Llama 3.3 70B", status: "OK", finding: "نگران هستم، نمونه کافی نیست.",
+    models: [{ name: "Qwen 3.8 27B", status: "OK", finding: "نگران هستم، نمونه کافی نیست.",
       review: { stance: "CONCERN", strongest_evidence: "", main_concern: "نمونه", validation_step: "بررسی" } }]
   } };
   const next = backfillDeliberation(prior, []);
@@ -206,9 +209,9 @@ test("deliberation backfill replaces legacy inferred votes even when an old adju
 });
 test("complete structured model reviews are counted, but prose is not", () => {
   const prior = { engine_evidence: {}, ai_panel: { models: [
-    { name: "Meta Llama 3.3 70B", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"داده‌های بسته و معتبر\",\"main_concern\":\"نمونه محدود\",\"validation_step\":\"آزمون چندبخشی\"}" },
-    { name: "DeepSeek R1 Distill Qwen 32B", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"نمونه کافی نیست\",\"main_concern\":\"تعداد معاملات\",\"validation_step\":\"افزایش داده\"}" },
-    { name: "Hermes 2 Pro Mistral 7B", status: "OK", finding: "{\"stance\":\"NEUTRAL\",\"strongest_evidence\":\"گزارش موجود\",\"main_concern\":\"عدم قطعیت\",\"validation_step\":\"تکرار آزمون\"}" }
+    { name: "Qwen 3.8 27B", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"داده‌های بسته و معتبر\",\"main_concern\":\"نمونه محدود\",\"validation_step\":\"آزمون چندبخشی\"}" },
+    { name: "Google Gemma 4 26B", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"نمونه کافی نیست\",\"main_concern\":\"تعداد معاملات\",\"validation_step\":\"افزایش داده\"}" },
+    { name: "Z.ai GLM 4.7 Flash", status: "OK", finding: "{\"stance\":\"NEUTRAL\",\"strongest_evidence\":\"گزارش موجود\",\"main_concern\":\"عدم قطعیت\",\"validation_step\":\"تکرار آزمون\"}" }
   ] } };
   const next = backfillDeliberation(prior, []);
   assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 3);
@@ -222,9 +225,9 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
   }, oos_evidence: [], ai_panel: {
     adjudication: { valid_structured_reviews: 3, model_reviews: 3, stance_counts: { SUPPORT: 1, CONCERN: 1, NEUTRAL: 1 } },
     models: [
-      { name: "Meta Llama 3.3 70B", status: "OK", finding: "", review: { stance: "SUPPORT", structured: true } },
-      { name: "DeepSeek R1 Distill Qwen 32B", status: "OK", finding: "", review: { stance: "CONCERN", structured: true } },
-      { name: "Hermes 2 Pro Mistral 7B", status: "OK", finding: "", review: { stance: "NEUTRAL", structured: true } }
+      { name: "Qwen 3.8 27B", status: "OK", finding: "", review: { stance: "SUPPORT", structured: true } },
+      { name: "Google Gemma 4 26B", status: "OK", finding: "", review: { stance: "CONCERN", structured: true } },
+      { name: "Z.ai GLM 4.7 Flash", status: "OK", finding: "", review: { stance: "NEUTRAL", structured: true } }
     ]
   } };
   const fresh = [{ id: 7, engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h",
@@ -237,7 +240,7 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
 });
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
-  report.ai_panel = { success_count: 3, models: [{ name: "Meta Llama 3.3 70B", status: "OK", review: { stance: "CONCERN" } }] };
+  report.ai_panel = { success_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
   const state = { enabled: true, last_report: report, autonomous_issuance_enabled: false };
   const refreshed = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1 }, true, 1790000001000);
   assert.equal(refreshed.autonomous_issuance_enabled, true);
