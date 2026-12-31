@@ -78,22 +78,24 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
     previous.missing_symbols !== marketData?.missing_symbols ||
     report.gates?.data_healthy !== healthy ||
     report.gates?.market_data_fresh !== (marketData?.healthy !== false);
-  if (!changed) return state;
+  const checkedAt = new Date(now).toISOString();
+  const checkedMarketData = marketData ? { ...marketData, as_of: checkedAt } : null;
   const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
     ...seat,
     status: healthy ? "HEALTHY" : "WARNING",
-    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${marketData?.enabled ? `پوشش MTF: ${marketData.fresh_symbols}/${marketData.universe_symbols} نماد تازه؛ ${marketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
   }));
   const nextReport = {
     ...report,
-    market_data: marketData || null,
-    metrics: { ...(report.metrics || {}), market_data: marketData || null },
+    market_data: checkedMarketData,
+    metrics: { ...(report.metrics || {}), market_data: checkedMarketData },
     seats,
-    gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: marketData?.healthy !== false },
-    generated_at: new Date(now).toISOString(),
-    data_status_refreshed_at: new Date(now).toISOString(),
+    gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: checkedMarketData?.healthy !== false },
+    generated_at: checkedAt,
+    data_status_refreshed_at: checkedAt,
   };
-  return { ...state, last_report: nextReport, data_status_refreshed_at: new Date(now).toISOString() };
+  // This is a data-health check timestamp, not a new evidence snapshot or model review.
+  return { ...state, last_report: nextReport, data_status_refreshed_at: checkedAt };
 }
 
 export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
@@ -559,11 +561,17 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
     const liveErrors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first().catch(() => ({ n: 0 }));
     const marketData = await loadMarketDataFreshness(db, now).catch(() => ({ enabled: true, healthy: false, universe_symbols: 0, fresh_symbols: 0, stale_symbols: 0, missing_symbols: 0, reason: "market freshness query failed", as_of: new Date(now).toISOString() }));
+    const previousMarket = state.last_report?.market_data || {};
+    const marketDataChanged = previousMarket.enabled !== marketData?.enabled ||
+      previousMarket.healthy !== marketData?.healthy ||
+      previousMarket.fresh_symbols !== marketData?.fresh_symbols ||
+      previousMarket.stale_symbols !== marketData?.stale_symbols ||
+      previousMarket.missing_symbols !== marketData?.missing_symbols;
     const dataRefreshed = refreshCouncilDataSnapshot(state, marketData, liveHeartbeatAge, Number(liveErrors?.n) || 0, now);
     if (dataRefreshed !== state) {
       state = dataRefreshed;
       await store.kvSet(db, KEY, state);
-      await store.log(db, "INFO", "ai_council", `live market freshness refreshed; fresh=${marketData.fresh_symbols || 0}/${marketData.universe_symbols || 0}; stale=${marketData.stale_symbols || 0}; no model inference`);
+      if (marketDataChanged) await store.log(db, "INFO", "ai_council", `live market freshness changed; fresh=${marketData.fresh_symbols || 0}/${marketData.universe_symbols || 0}; stale=${marketData.stale_symbols || 0}; no model inference`);
     }
     // Refresh saved statistical adjudication when a new OOS report arrives.
     // Only the indexed MAX(id) is checked each minute; full report rows are read only on change.
