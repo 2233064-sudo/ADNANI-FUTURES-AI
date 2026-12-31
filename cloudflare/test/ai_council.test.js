@@ -112,6 +112,16 @@ test("AI Council suppresses repeated unchanged briefings for six hours", () => {
   assert.equal(councilNoticeDue(state, report, 1000000 + 7 * 60 * 60 * 1000, "admin-1").due, true);
 });
 
+test("stale market freshness changes the admin briefing signature immediately", () => {
+  const healthy = evaluateCouncilEvidence({ ...base, market_data: { enabled: true, healthy: true,
+    universe_symbols: 75, fresh_symbols: 75, stale_symbols: 0, missing_symbols: 0 } });
+  const stale = evaluateCouncilEvidence({ ...base, market_data: { enabled: true, healthy: false,
+    universe_symbols: 75, fresh_symbols: 62, stale_symbols: 13, missing_symbols: 2 } });
+  const first = councilNoticeDue({}, healthy, 1000000, "admin-1");
+  const state = { last_admin_notice_by_chat: { "admin-1": { at: new Date(1000000).toISOString(), signature: first.signature } } };
+  assert.equal(councilNoticeDue(state, stale, 1000001, "admin-1").due, true);
+});
+
 test("AI Council sends a new briefing immediately when safety gates change", () => {
   const healthy = evaluateCouncilEvidence({ ...base, heartbeat_age_ms: 30000 });
   const unhealthy = evaluateCouncilEvidence({ ...base, heartbeat_age_ms: 300000 });
