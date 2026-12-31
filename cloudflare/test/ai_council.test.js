@@ -135,7 +135,7 @@ test("Workers AI panel compacts large engine diagnostics before inference", asyn
   const byPair = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ["PAIR" + i, { trades: i, detail: "x".repeat(300) }]));
   const report = {
     ...evaluateCouncilEvidence(base),
-    engine_evidence: { baseline: { evaluations: 9000, trades: 45, profit_factor: 1.2, expectancy_r: 0.1, by_pair, by_reason: { huge: "x".repeat(10000) } } },
+    engine_evidence: { baseline: { evaluations: 9000, trades: 45, profit_factor: 1.2, expectancy_r: 0.1, by_pair: byPair, by_reason: { huge: "x".repeat(10000) } } },
     oos_evidence: [{ id: 1, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "REJECTED",
       oos: { trades: 40, pf: 0.9, expectancy_r: -0.1, folds: [-0.1, 0.02, -0.2], expectancy_ci95: { lower: -0.3, upper: 0.1, n: 40 } },
       verdict: { bootstrap_p: 0.8, bootstrap_p_adjusted: 1 } }],
