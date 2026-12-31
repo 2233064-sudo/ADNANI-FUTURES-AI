@@ -96,6 +96,20 @@ test("Workers AI panel records only actual model responses", async () => {
   assert.ok(panel.models.every((m) => m.status === "OK" && m.finding.includes("اعتبارسنجی")));
 });
 
+test("Workers AI panel requests JSON mode and accepts only complete structured reviews", async () => {
+  const calls = [];
+  const response = JSON.stringify({ stance: "CONCERN", strongest_evidence: "نمونه OOS کافی نیست",
+    main_concern: "امیدریاضی منفی است", validation_step: "آزمون مستقل را تکرار کن" });
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run(model, options) {
+    calls.push({ model, options });
+    return { response };
+  } } }, evaluateCouncilEvidence(base));
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((call) => call.options.response_format?.type === "json_object"));
+  assert.ok(panel.models.every((model) => model.review?.structured === true));
+  assert.equal(panel.adjudication.valid_structured_reviews, 3);
+});
+
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
   const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true" }, evaluateCouncilEvidence(base));
   assert.equal(panel.status, "unavailable");
