@@ -222,7 +222,9 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
       } },
       chat_template_kwargs: { enable_thinking: false },
     });
-    const raw = result?.response || result?.choices?.[0]?.message?.content || result?.result?.response || "";
+    const rawValue = result?.response ?? result?.choices?.[0]?.message?.content ?? result?.result?.response ?? "";
+    const raw = typeof rawValue === "string" ? rawValue :
+      rawValue && typeof rawValue === "object" ? JSON.stringify(rawValue) : "";
     const x = parseModelJson(raw);
     if (String(x.candidate_id || "") !== candidate.id ||
         !["SUPPORT_LONG","SUPPORT_SHORT","REJECT","ABSTAIN"].includes(x.vote)) throw new Error("malformed or mismatched model vote");
