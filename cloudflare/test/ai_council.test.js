@@ -268,3 +268,11 @@ test("research council displays normalized live cause families and rejection rea
   assert.match(html, /quant_setup_not_found/);
   assert.match(html, /0\/3 رأی ساختاریافته معتبر/);
 });
+
+test("Workers AI JSON schema object payloads are normalized into valid reviews", async () => {
+  const response = { stance: "NEUTRAL", strongest_evidence: "چهار بخش OOS بررسی شد",
+    main_concern: "فاصله اطمینان هنوز صفر را دربرمی‌گیرد", validation_step: "نمونه مستقل را افزایش بده" };
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { return { response }; } } }, evaluateCouncilEvidence(base));
+  assert.equal(panel.valid_review_count, 3);
+  assert.ok(panel.models.every((model) => model.review.structured === true));
+});
