@@ -6,9 +6,6 @@ main = "dist/index.js"
 compatibility_date = "2026-12-12"
 workers_dev = true
 
-[ai]
-binding = "AI"
-
 [triggers]
 crons = ["*/1 * * * *"]
 
