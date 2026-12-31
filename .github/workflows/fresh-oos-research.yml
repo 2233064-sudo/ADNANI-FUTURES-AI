@@ -47,7 +47,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install research runtime
-        run: pip install -e .
+        run: pip install -r requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
