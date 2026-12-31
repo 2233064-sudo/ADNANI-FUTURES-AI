@@ -61,6 +61,15 @@ export function selectUniverse(contracts, preferred = [], limit = 50) {
   return chosen.slice(0, limit);
 }
 
+/** Avoid rewriting an unchanged active universe on every cron tick. */
+export function shouldRefreshUniverse(current, symbols, now = Date.now(), minAgeMs = 5 * 60 * 1000) {
+  const previous = Array.isArray(current?.symbols) ? current.symbols : [];
+  const previousSet = new Set(previous);
+  const same = previous.length === symbols.length && symbols.every((symbol) => previousSet.has(symbol));
+  const updatedAt = Date.parse(current?.updated_at || "");
+  return !same || !Number.isFinite(updatedAt) || now - updatedAt >= minAgeMs;
+}
+
 export async function effectiveScanSettings(db, kc, settings, requestOptions = {}) {
   try {
     const contracts = Object.keys(requestOptions).length
@@ -69,11 +78,17 @@ export async function effectiveScanSettings(db, kc, settings, requestOptions = {
     const symbols = selectUniverse(contracts, settings.symbols, 50);
     if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
     if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
-    await kvSet(db, "universe:active", { symbols, updated_at: Date.now(), source: "kucoin-active-contracts" });
+    const currentUniverse = await kvGet(db, "universe:active", null);
+    if (shouldRefreshUniverse(currentUniverse, symbols, Date.now())) {
+      await kvSet(db, "universe:active", { symbols, updated_at: Date.now(), source: "kucoin-active-contracts" });
+    }
     return { ...settings, symbols };
   } catch (e) {
     await log(db, "WARN", "universe", `dynamic discovery failed; using configured symbols only: ${e.message}`);
-    await kvSet(db, "universe:active", { symbols: settings.symbols, updated_at: Date.now(), source: "configured-fallback", error: String(e.message || e).slice(0, 240) });
+    const currentUniverse = await kvGet(db, "universe:active", null);
+    if (currentUniverse?.source !== "configured-fallback" || shouldRefreshUniverse(currentUniverse, settings.symbols, Date.now())) {
+      await kvSet(db, "universe:active", { symbols: settings.symbols, updated_at: Date.now(), source: "configured-fallback", error: String(e.message || e).slice(0, 240) });
+    }
     return settings;
   }
 }
@@ -399,6 +414,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
   const out = { scanned: [], tracked: 0, oi: null };
   const cronRequestOptions = { retries: 0, timeoutMs: 5000, maxPages: 10 };
   const progress = async (phase, details = {}) => {
+    if (!["lease-attempt", "skipped-lock", "completed", "error"].includes(phase)) return;
     try { await kvSet(db, "heartbeat:cron:progress", { at: Date.now(), scheduled_at: now, phase, ...details }); } catch {}
   };
   await progress("lease-attempt");
@@ -408,7 +424,6 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     await progress("skipped-lock", { lock_until: Number(lock?.until || 0) });
     return { skipped: "locked", lock_until: Number(lock?.until || 0) };
   }
-  await progress("started");
   try {
     const snap = await snapshot(db);
     await progress("snapshot-loaded");
@@ -512,6 +527,9 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
       .bind(JSON.stringify({ at: now, ...out, kucoin_calls: kc.calls, kucoin_429: kc.rateLimited || 0 })).run();
     await progress("completed", { scanned_pairs: out.scanned.length, mtf_scanned: out.mtf?.scanned || 0 });
     return out;
+  } catch (e) {
+    await progress("error", { error: String(e.message || e).slice(0, 180) });
+    throw e;
   } finally {
     await releaseScanLease(db, leaseToken);
   }
