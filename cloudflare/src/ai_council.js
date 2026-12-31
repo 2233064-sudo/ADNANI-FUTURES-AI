@@ -141,7 +141,33 @@ export async function runExternalPanel(env, report) {
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB, state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
-  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) return { skipped: "daily-free-tier-limit" };
+  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+    // One-time activation bridge: if the local report predates external inference,
+    // run the three-model panel once without rebuilding metrics or bypassing the
+    // normal 24-hour evidence-cycle limit. Persist even a failed attempt to avoid
+    // repeated free-tier calls on every minute cron.
+    if (state.last_report && !state.last_report.ai_panel &&
+        String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() === "true") {
+      const report = { ...state.last_report };
+      const aiPanel = await runExternalPanel(env, report).catch((e) => ({
+        status: "failed", success_count: 0,
+        models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) }))
+      }));
+      report.ai_panel = aiPanel;
+      const next = {
+        ...state,
+        mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only",
+        provider_status: `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`,
+        last_report: report,
+        last_activation_panel_at: new Date(now).toISOString(),
+        last_activation_panel_status: aiPanel.status
+      };
+      await store.kvSet(db, KEY, next);
+      await store.log(db, "INFO", "ai_council", `one-time activation panel complete; models=${aiPanel.success_count}/${AI_MODELS.length}`);
+      return { report, state: next, activation_panel: true };
+    }
+    return { skipped: "daily-free-tier-limit" };
+  }
   const settings = await store.allSettings(db), heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
   const stats = await db.prepare("SELECT COUNT(*) AS trades, SUM(CASE WHEN result_r>0 THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, AVG(result_r) AS expectancy_r FROM af_signals WHERE result_r IS NOT NULL AND closed_at>=?").bind(cutoff).first();
