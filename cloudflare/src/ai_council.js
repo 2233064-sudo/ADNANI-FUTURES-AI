@@ -295,7 +295,8 @@ export async function runExternalPanel(env, report) {
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
       { role: "user", content: prompt }
-    ], max_tokens: 220, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_object" },
+      chat_template_kwargs: { enable_thinking: false } });
     const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
     if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
     return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), review: parseReview(finding), usage: response?.usage || null };
