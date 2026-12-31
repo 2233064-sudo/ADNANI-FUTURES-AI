@@ -42,7 +42,7 @@ test("report explicitly distinguishes local-only council from connected external
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
-  assert.match(html, /درگاه بررسی سه‌مدلی: <b>متوقف یا فاقد تمام شروط لازم/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>مدل‌ها یا کنترل‌های ایمنی آماده نیستند/);
   assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /موتورهای Shadow: <b>فقط پژوهشی/);
 });
@@ -279,7 +279,9 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
 });
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
-  report.ai_panel = { success_count: 3, valid_review_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
+  report.ai_panel = { success_count: 3, valid_review_count: 3,
+    adjudication: { baseline_oos_pairs: [{ decision: "BASELINE_PAIR_QUALIFIED" }] },
+    models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
   const state = { enabled: true, external_inference_enabled: true, last_report: report, autonomous_issuance_enabled: false };
   const refreshed = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1 }, true, 1790000001000);
   assert.equal(refreshed.autonomous_issuance_enabled, true);
@@ -380,4 +382,16 @@ test("external council receives all compact OOS rows up to the explicit cap", as
   assert.equal(panel.valid_review_count, 3);
   assert.match(prompts[0], /COIN21USDTM/);
   assert.equal(prompts[0].includes("COIN00USDTM"), true);
+});
+
+
+test("healthy model panel is not presented as candidate-ready without a qualified baseline pair", () => {
+  const report = evaluateCouncilEvidence({ ...base, trades: 45, expectancy_r: 0.2, paused: false });
+  report.ai_panel = { success_count: 3, valid_review_count: 3, adjudication: { baseline_oos_pairs: [] }, models: [] };
+  const html = formatCouncilReport({
+    enabled: true, external_inference_enabled: true, autonomous_issuance_enabled: true,
+    mode: "cloudflare-workers-ai", provider_status: "3/3 پاسخ؛ 3/3 رأی معتبر", last_report: report
+  });
+  assert.match(html, /مدل‌ها سالم‌اند؛ در انتظار Baseline واجد OOS و نمونه زنده هم‌نماد/);
+  assert.doesNotMatch(html, /آماده بررسی نامزدهای واجد شرایط/);
 });

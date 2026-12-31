@@ -316,16 +316,23 @@ export function formatCouncilReport(state, report = state.last_report) {
     }
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
     const autonomous = state.autonomous_issuance_enabled === true;
-    const panelReady = state.external_inference_enabled === true && autonomous && state.enabled && !ownerPause &&
+    const baselinePairs = deliberation?.baseline_oos_pairs || [];
+    const baselineCandidateReady = baselinePairs.some((p) => p.decision === "BASELINE_PAIR_QUALIFIED");
+    const modelReviewReady = state.external_inference_enabled === true && autonomous && state.enabled && !ownerPause &&
       report.gates?.data_healthy === true && report.gates?.risk_safe === true &&
       report.gates?.sample_sufficient === true && report.gates?.evidence_positive === true &&
       report.ai_panel?.success_count === 3 && report.ai_panel?.valid_review_count === 3;
-    if (deliberation?.baseline_oos_pairs?.length) {
-      lines.push("📌 <b>صلاحیت Baseline به تفکیک نماد/تایم‌فریم:</b>");
-      for (const p of deliberation.baseline_oos_pairs.slice(0, 8)) lines.push(`• ${p.symbol}/${p.timeframe}: OOS ${p.status}، ${p.oos_trades} نتیجه، PF ${p.oos_pf ?? "-"}، E ${p.oos_expectancy_r ?? "-"}، p=${p.bootstrap_p ?? "-"}؛ زنده هم‌نماد ${p.live_trades} نتیجه؛ ${p.decision}`);
+    const candidateReviewReady = modelReviewReady && baselineCandidateReady;
+    if (baselinePairs.length) {
+      lines.push("📌 <b>صلاحیت Baseline به تفکیک نماد/تایم‌فریم:</b>",
+        `جفت‌های عبورکرده از OOS و نمونه زنده: ${baselinePairs.filter((p) => p.decision === "BASELINE_PAIR_QUALIFIED").length}/${baselinePairs.length}`);
+      for (const p of baselinePairs.slice(0, 8)) lines.push(`• ${p.symbol}/${p.timeframe}: OOS ${p.status}، ${p.oos_trades} نتیجه، PF ${p.oos_pf ?? "-"}، E ${p.oos_expectancy_r ?? "-"}، p=${p.bootstrap_p ?? "-"}؛ زنده هم‌نماد ${p.live_trades} نتیجه؛ ${p.decision}`);
     }
+    const candidateStatus = !modelReviewReady ? "مدل‌ها یا کنترل‌های ایمنی آماده نیستند"
+      : !baselineCandidateReady ? "مدل‌ها سالم‌اند؛ در انتظار Baseline واجد OOS و نمونه زنده هم‌نماد"
+      : "آماده بررسی نامزدهای واجد شرایط";
     lines.push("━━━━━━━━━━━━━━",
-      `درگاه بررسی سه‌مدلی: <b>${panelReady ? "آماده بررسی نامزدهای واجد شرایط" : "متوقف یا فاقد تمام شروط لازم"}</b>`,
+      `درگاه بررسی سه‌مدلی: <b>${candidateStatus}</b>`,
       `وضعیت صدور: <b>این گزارش مجوز صدور نیست؛ هر نامزد Baseline باید OOS همان نماد/تایم‌فریم، داده سالم، ریسک مجاز و رأی متفق سه مدل را جداگانه بگذراند.</b>`,
       `موتورهای Shadow: <b>فقط پژوهشی؛ ارتقا نیازمند OOS معتبر و تأیید مالک است.</b>`,
       `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
