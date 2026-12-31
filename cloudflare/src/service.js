@@ -83,6 +83,14 @@ export function scannerRunPlan(patternActive, paused, mtfActive = false, autonom
   return { runPattern: Boolean(patternActive) && !mtfActive, runLegacy: !paused && (!mtfActive || Boolean(autonomousBaseline)) };
 }
 
+export const DEFAULT_CRON_PAIR_BUDGET = 7;
+/** Keep each cron invocation below the Free-plan subrequest budget while meeting the 15-minute signal freshness window. */
+export function cronPairBudget(patternActive, mtfActive, autonomousBaseline, requested = DEFAULT_CRON_PAIR_BUDGET) {
+  if (mtfActive && autonomousBaseline) return Math.min(requested, 2);
+  if (patternActive) return Math.min(requested, 4);
+  return requested;
+}
+
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
 export class DataLoader {
   constructor(kc, db, s, now = Date.now()) { this.kc = kc; this.db = db; this.s = s; this.now = now; this.cache = new Map(); }
@@ -370,7 +378,7 @@ export async function releaseScanLease(db, token) {
 }
 
 /** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
-export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = 4, notify = async () => {} } = {}) {
+export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = DEFAULT_CRON_PAIR_BUDGET, notify = async () => {} } = {})
   const db = env.DB;
   const leaseToken = await acquireScanLease(db, { now });
   if (!leaseToken) return { skipped: "locked" };
@@ -431,7 +439,7 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
           // wait ~20s after the close so KuCoin has published the candle; retry each minute if missing
           .filter(([, tf]) => now - (lastClosedBar(tf, now) + tfMs(tf)) > 20000)
           .sort((a, b) => ((st[a.join("|")]?.last_bar) || 0) - ((st[b.join("|")]?.last_bar) || 0))
-          .slice(0, maxPairs);
+          .slice(0, cronPairBudget(patternActive, mtfActive, autonomousBaseline, maxPairs));
         const loader = new DataLoader(kc, db, scanSettings, now);
         const shadow = due.length ? await shadowVersion(db).catch(() => null) : null;
         for (const [sym, tf] of due) {
