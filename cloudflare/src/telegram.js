@@ -24,16 +24,17 @@ import { marketView, coinView, coinPicker, marketSymbols, sizeView, addAlert, li
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 import { mtfMode, mtfStatusText, activateMtfMode, restoreMtfFilters } from "./mtf_mode.js";
 import { MTF_PRESETS } from "./mtf_strategy.js";
+import { councilState, setCouncilEnabled, formatCouncilReport } from "./ai_council.js";
 
 export const FA_ALIASES = {
   "شروع": "start", "راهنما": "help", "کمک": "help", "وضعیت": "status", "سیگنال": "signals", "سیگنال‌ها": "signals", "سیگنالها": "signals",
   "فعال": "active", "عملکرد": "performance", "بکتست": "backtest", "بک‌تست": "backtest", "تنظیمات": "settings", "فیلترها": "filters",
   "فیلتر": "filter", "روشن": "enable", "خاموش": "disable", "نمادها": "symbols", "تایم‌فریم": "timeframes", "تایمفریم": "timeframes",
   "توقف": "pause", "ادامه": "resume", "خطاها": "errors", "داشبورد": "dashboard", "اسکن": "scan", "استراتژی الگو": "pattern", "موتور چندتایم‌فریمی": "mtf", "بازگشت فیلترها": "pattern_restore",
-  "بازار": "market", "تحلیل": "coin", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
+  "بازار": "market", "تحلیل": "coin", "هوش مصنوعی": "ai", "هشدار": "alert", "هشدارها": "alerts", "حجم": "size", "گزارش": "report",
 };
 const FEATURE = { status: "status", scan: "manual_scan", watchlist: "watchlist", history: "history", signals: "signals", active: "signals", performance: "signals", signal: "signals", market: "*", coin: "*", alert: "*", alerts: "*", size: "*" };
-const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "mtf", "mtf_restore", "engines"]);
+const ADMIN_CMDS = new Set(["pattern5m", "patternstatus", "settings", "set", "filters", "filter", "enable", "disable", "reset", "symbols", "timeframes", "pause", "resume", "backtest", "errors", "dashboard", "audit", "adduser", "removeuser", "report", "cleanup", "groups", "cancel", "invalidate", "pattern", "pattern_restore", "mtf", "mtf_restore", "engines", "ai"]);
 export const OWN_CMDS = new Set(["panel", "help", "status", "scan", "watchlist", "history", "signals", "active", "performance", "signal", "market", "coin", "alert", "alerts", "size", ...ADMIN_CMDS]);
 
 export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهشی KuCoin USDT-M Futures
@@ -60,6 +61,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی (Scalp/Day/Swing)
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
+/ai status – وضعیت شورای هوش مصنوعی؛ دکمه اختصاصی برای روشن/خاموش کردن
 /pause   /resume – توقف/ادامه صدور سیگنال
 /backtest – نتایج بک‌تست/واک‌فوروارد (اجرا از داشبورد)
 /errors – آخرین خطاها   /audit – تاریخچه تغییرات تنظیمات
@@ -340,6 +342,12 @@ async function doAdmin(env, cmd, args, actor) {
   const db = env.DB;
   switch (cmd) {
     case "engines": return enginesText(env);
+    case "ai": {
+      if ((args[0] || "").toLowerCase() === "status") return { html: formatCouncilReport(await councilState(db)) };
+      const current = await councilState(db);
+      const next = await setCouncilEnabled(db, !current.enabled, actor);
+      return { html: formatCouncilReport(next), markup: { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] } };
+    }
     case "mtf": {
       const mode = await mtfMode(db);
       const buttons = mode.active
