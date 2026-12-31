@@ -248,8 +248,9 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const settings = await store.allSettings(db);
   const autonomousEnabled = String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true";
   const refreshed = refreshCouncilSafetySnapshot(state, settings, autonomousEnabled, now);
+  const previousPause = state.last_report?.gates?.owner_pause_active ?? state.last_report?.gates?.owner_pause_preserved;
   const safetyChanged = refreshed.autonomous_issuance_enabled !== state.autonomous_issuance_enabled ||
-    Boolean(refreshed.last_report?.gates?.owner_pause_active) !== Boolean(state.last_report?.gates?.owner_pause_active);
+    (state.last_report ? Boolean(refreshed.last_report?.gates?.owner_pause_active) !== Boolean(previousPause) : false);
   if (safetyChanged) {
     state = refreshed;
     await store.kvSet(db, KEY, state);
