@@ -90,7 +90,7 @@ export async function liveStats(db, days = 90) {
   }
   const regimes = {};
   for (const r of rows) if (r.engine === "baseline") regimes[r.regime || "UNKNOWN"] = (regimes[r.regime || "UNKNOWN"] || 0) + 1;
-  return { days, engines: out, regime_counts: regimes, rows: rows.length };
+  return { days, engines: out, regime_counts: regimes, rows: rows.length, window_start: since, as_of: new Date().toISOString(), cohort: "shadow_rows_created_within_window", resolved_statuses: [...RESOLVED] };
 }
 
 function compactDiagnosticGroups(groups, limit = 12) {
