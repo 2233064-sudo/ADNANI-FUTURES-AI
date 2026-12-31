@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildMtfScanSchedule } from "../research/mtf-schedule.js";
+import { selectMtfBatch } from "../src/mtf_service.js";
 
 const stepMs = 5 * 60 * 1000;
 const bars = (count) => Array.from({ length: count }, (_, i) => ({ ts: i * stepMs }));
@@ -50,4 +51,44 @@ test("invalid candle data and scheduler dimensions fail closed", () => {
   assert.throws(() => buildMtfScanSchedule(bars(2), "BTC", { stepMs: 0 }), /stepMs/);
   assert.throws(() => buildMtfScanSchedule(bars(2), "BTC", { stepMs, universeSize: 10, batchSize: 11 }), /universeSize/);
   assert.throws(() => buildMtfScanSchedule([{ ts: 5 }, { ts: 5 }], "BTC", { stepMs }), /strictly increasing/);
+});
+
+test("live MTF scheduler prioritizes oldest unevaluated bars independent of turnover order", () => {
+  const first = selectMtfBatch(["Z", "B", "A", "C"], {
+    lastBars: { Z: 800, B: 500, A: 100, C: 700 }, expectedBar: 1000, maxSymbols: 2, cursor: 0, now: 1200,
+  });
+  const reordered = selectMtfBatch(["C", "A", "Z", "B"], {
+    lastBars: { Z: 800, B: 500, A: 100, C: 700 }, expectedBar: 1000, maxSymbols: 2, cursor: 0, now: 1200,
+  });
+  assert.deepEqual(first.batch, ["A", "B"]);
+  assert.deepEqual(reordered.batch, first.batch);
+});
+
+test("live MTF scheduler skips already completed bars and moves to the next due symbols", () => {
+  const result = selectMtfBatch(["A", "B", "C", "D"], {
+    lastBars: { A: 1000, B: 1000, C: 900, D: 800 }, expectedBar: 1000, maxSymbols: 2, now: 1200,
+  });
+  assert.deepEqual(result.batch, ["D", "C"]);
+  assert.equal(result.dueCount, 2);
+});
+
+test("per-symbol retry cooldown prevents one missing-data symbol from starving the universe", () => {
+  const result = selectMtfBatch(["A", "B", "C", "D"], {
+    lastBars: { A: 100, B: 100, C: 100, D: 100 }, retryAfter: { A: 2000 }, expectedBar: 1000,
+    maxSymbols: 2, now: 1200,
+  });
+  assert.deepEqual(result.batch, ["B", "C"]);
+  assert.equal(result.dueCount, 3);
+});
+
+test("live MTF scheduler rotates stable tie order and reports when all due symbols were selected", () => {
+  const first = selectMtfBatch(["D", "C", "B", "A"], {
+    expectedBar: 1000, maxSymbols: 2, cursor: 0, now: 1200,
+  });
+  const second = selectMtfBatch(["A", "B", "C", "D"], {
+    expectedBar: 1000, maxSymbols: 2, cursor: 2, now: 1200,
+  });
+  assert.deepEqual(first.batch, ["A", "B"]);
+  assert.deepEqual(second.batch, ["C", "D"]);
+  assert.equal(second.dueCount, 4);
 });
