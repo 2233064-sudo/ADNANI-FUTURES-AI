@@ -646,8 +646,10 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       await store.log(db, "INFO", "ai_council", `one-time activation panel complete; models=${aiPanel.success_count}/${AI_MODELS.length}`);
       return { report, state: next, activation_panel: true };
     }
-    if (safetyChanged) return { report: state.last_report, state, safety_refresh: true };
-    return { skipped: "daily-free-tier-limit" };
+    // Return the saved report on every scheduled tick. The caller's notice signature
+    // suppresses unchanged messages, while newly detected data-health vetoes are sent
+    // immediately even when the 24-hour model-inference window has not elapsed.
+    return { report: state.last_report, state, safety_refresh: safetyChanged, data_health_refresh: true };
   }
   const heartbeat = await store.kvGet(db, "heartbeat:cron", null);
   const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
