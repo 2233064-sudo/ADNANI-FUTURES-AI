@@ -17,7 +17,7 @@ async function sha256(text) {
 /** Live shadow statistics per engine, per regime and versus the baseline on the same candles. */
 export async function liveStats(db, days = 90) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
-  const rows = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,regime,status,result_r FROM af_engine_shadow WHERE created_at>=? ORDER BY id DESC LIMIT 50000").bind(since).all()).results;
+  const rows = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,regime,reason,status,result_r FROM af_engine_shadow WHERE created_at>=? ORDER BY id DESC LIMIT 50000").bind(since).all()).results;
   const out = {};
   for (const e of Object.keys(ENGINES)) {
     const mine = rows.filter((r) => r.engine === e);
@@ -35,8 +35,18 @@ export async function liveStats(db, days = 90) {
       return [key, { symbol: rows[0].symbol, timeframe: rows[0].timeframe, evaluations: rows.length,
         signals: rows.filter((r) => r.decision !== "NO_TRADE").length, ...stats(settled) }];
     }));
+    const reasonGroups = new Map();
+    for (const row of mine) {
+      const reason = String(row.reason || "علت ثبت نشده").slice(0, 160);
+      if (!reasonGroups.has(reason)) reasonGroups.set(reason, []);
+      reasonGroups.get(reason).push(row);
+    }
+    const by_reason = Object.fromEntries([...reasonGroups.entries()]
+      .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
+      .map(([reason, rows]) => [reason, { evaluations: rows.length,
+        ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
     out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
-      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair,
+      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair, by_reason,
       long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
   }
   const b = out.baseline;
