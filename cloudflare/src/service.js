@@ -75,7 +75,9 @@ export async function effectiveScanSettings(db, kc, settings, requestOptions = {
     const contracts = Object.keys(requestOptions).length
       ? await kc.activeContracts(requestOptions.retries, requestOptions.timeoutMs)
       : await kc.activeContracts();
-    const symbols = selectUniverse(contracts, settings.symbols, 50);
+    const mtfModeModule = await import("./mtf_mode.js");
+    const mtfActive = (await mtfModeModule.mtfMode(db)).active;
+    const symbols = selectUniverse(contracts, settings.symbols, mtfActive ? 75 : 50);
     if (!symbols.length) throw new Error("KuCoin returned no eligible active USDT-M perpetual contracts");
     if (symbols.length < 50) await log(db, "WARN", "universe", `only ${symbols.length}/50 eligible active USDT-M contracts returned`);
     const currentUniverse = await kvGet(db, "universe:active", null);
