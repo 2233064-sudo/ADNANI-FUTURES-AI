@@ -9,9 +9,11 @@ test("MTF mode snapshots and restores every filter and parameter across reload",
   const db = makeD1();
   try {
     await store.snapshot(db);
+    await store.kvSet(db, "mtf:filters", { ema_fast: 24, ema_slow: 60, tp1_r: 1.3, tp2_r: 2.9 });
     await store.setFilter(db, "ema", { enabled: false, params: { fast: 9, slow: 50 } }, "test-admin");
     const before = await store.snapshot(db);
     await activateMtfMode(db, "test-admin", "day");
+    await store.kvSet(db, "mtf:filters", { ema_fast: 30, ema_slow: 80 });
     assert.equal((await mtfMode(db)).active, true);
     assert.equal((await mtfMode(db)).profile, "day");
     assert.ok(Object.values((await store.snapshot(db)).filters).every(f => !f.enabled));
@@ -21,6 +23,7 @@ test("MTF mode snapshots and restores every filter and parameter across reload",
     await restoreMtfFilters(db, "test-admin");
     const after = await store.snapshot(db);
     assert.equal((await mtfMode(db)).active, false);
+    assert.equal((await store.kvGet(db, "mtf:filters")).ema_fast, 24, "MTF filter pack restored with the legacy filters");
     for (const [id, old] of Object.entries(before.filters)) {
       assert.equal(after.filters[id].enabled, old.enabled, id + " enabled");
       assert.deepEqual(after.filters[id].params, old.params, id + " params");

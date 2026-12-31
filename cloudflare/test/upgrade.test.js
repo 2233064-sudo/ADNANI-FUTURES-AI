@@ -192,12 +192,16 @@ test("delivery: per-group filtering, idempotent, brief card, updates only to rec
 
 test("versions: save, diff, atomic restore with rollback point, single shadow, bulk-like target", { skip }, async () => {
   const db = makeD1();
+  await db.prepare("INSERT INTO af_kv(key,value) VALUES (?,?)").bind("mtf:filters", JSON.stringify({ ema_fast: 21, ema_slow: 55, tp1_r: 1.2, tp2_r: 2.8 })).run();
   const v1 = await versions.save(db, { label: "baseline", actor: "web:1" });
+  assert.equal((await versions.get(db, v1)).snapshot.mtf_filters.ema_fast, 21);
+  await db.prepare("UPDATE af_kv SET value=? WHERE key=?").bind(JSON.stringify({ ema_fast: 30, ema_slow: 80, tp1_r: 2, tp2_r: 4 }), "mtf:filters").run();
   db.raw.prepare("UPDATE af_filter_settings SET enabled=0 WHERE filter_id='rsi'").run();
   const d = await versions.compare(db, v1, "live");
   assert.ok(d.some((x) => /rsi/.test(x.path || x.key || JSON.stringify(x))));
   const r = await versions.restore(db, v1, "web:1");
   assert.ok(r.changed >= 1 && r.rollback_version);
+  assert.equal(JSON.parse(db.raw.prepare("SELECT value FROM af_kv WHERE key=?").get("mtf:filters").value).ema_fast, 21, "MTF filter pack is restored atomically");
   assert.equal(db.raw.prepare("SELECT enabled FROM af_filter_settings WHERE filter_id='rsi'").get().enabled, 1);
   const rb = await versions.get(db, r.rollback_version);
   assert.equal(rb.snapshot.filters.rsi.enabled, false, "rollback version holds the pre-restore state");

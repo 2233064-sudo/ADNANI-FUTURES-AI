@@ -42,6 +42,20 @@ export function normalizeMtfFilters(raw = {}) {
   return out;
 }
 
+export function validateMtfFilters(raw = {}) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("MTF filters must be an object");
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(MTF_FILTER_LIMITS, key)) throw new Error("unknown MTF filter: " + key);
+    const [min, max] = MTF_FILTER_LIMITS[key], n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) throw new Error("MTF filter " + key + " must be between " + min + " and " + max);
+  }
+  const merged = { ...DEFAULT_MTF_FILTERS, ...Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Number(v)])) };
+  if (merged.ema_fast >= merged.ema_slow) throw new Error("ema_fast must be lower than ema_slow");
+  if (merged.stop_min_atr >= merged.stop_max_atr) throw new Error("stop_min_atr must be lower than stop_max_atr");
+  if (merged.tp1_r >= merged.tp2_r) throw new Error("tp1_r must be lower than tp2_r");
+  return normalizeMtfFilters(merged);
+}
+
 export const MTF_PRESETS = Object.freeze({
   scalp: Object.freeze({ label: "اسکالپ", trendTf: "4h", entryTf: "15m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),
   scalp5: Object.freeze({ label: "اسکالپ سریع", trendTf: "4h", entryTf: "5m", holding: "چند دقیقه تا چند ساعت", scanBars: 180 }),

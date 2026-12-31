@@ -23,7 +23,8 @@ import { liveStats } from "./api_engines.js";
 import { marketView, coinView, coinPicker, marketSymbols, sizeView, addAlert, listAlerts, deleteAlert, alertUsage, dailyReport, contracts } from "./market.js";
 import { patternMode, patternConfig, updatePatternConfig, activatePatternMode, restorePreviousFilters, patternStatusText } from "./pattern_mode.js";
 import { mtfMode, mtfStatusText, activateMtfMode, restoreMtfFilters } from "./mtf_mode.js";
-import { MTF_PRESETS } from "./mtf_strategy.js";
+import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, validateMtfFilters } from "./mtf_strategy.js";
+import * as versions from "./versions.js";
 import { councilState, setCouncilEnabled, formatCouncilReport } from "./ai_council.js";
 
 export const FA_ALIASES = {
@@ -58,7 +59,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
-/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی (Scalp/Day/Swing)
+/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters و /mtf set
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /ai status – وضعیت شورای هوش مصنوعی؛ دکمه اختصاصی برای روشن/خاموش کردن
@@ -350,6 +351,36 @@ async function doAdmin(env, cmd, args, actor) {
       return { html: formatCouncilReport(current) + scopeNote, markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
     }
     case "mtf": {
+      if (args[0] === "filters") {
+        const f = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+        return { html: "🎚 <b>تنظیمات فیلترهای MTF</b>\n" + Object.entries(f).map(([k, v]) => "• <code>" + k + "</code> = <b>" + v + "</b>").join("\n") +
+          "\n\nبرای تغییر: <code>/mtf set نام_پارامتر مقدار</code>\nهر تغییر ابتدا نسخه پشتیبان می‌سازد." };
+      }
+      if (args[0] === "set") {
+        if (args.length !== 3) return { html: "استفاده: <code>/mtf set ema_fast 21</code>" };
+        const current = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
+        const candidate = validateMtfFilters({ ...current, [args[1]]: Number(args[2]) });
+        const backup = await versions.save(db, { label: "before MTF filter update", source: "auto-before-mtf-update", actor, note: "Telegram MTF filter change" });
+        await store.kvSet(db, "mtf:filters", candidate);
+        await db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('mtf_filter',?,?,?,?,?)")
+          .bind(args[1], JSON.stringify(current[args[1]]), JSON.stringify(candidate[args[1]]), String(actor), "Telegram change; rollback version " + backup).run();
+        return { html: "✅ فیلتر MTF به‌روزرسانی شد.\n<code>" + args[1] + "</code>: " + candidate[args[1]] + "\nنسخه بازگشت خودکار: #" + backup + "\nاین تغییر فقط موتور پژوهشی MTF را تنظیم می‌کند." };
+      }
+      if (args[0] === "shadow") {
+        if (args[1] === "set") {
+          const versionId = Number(args[2]);
+          if (!Number.isInteger(versionId) || versionId < 1) return { html: "استفاده: <code>/mtf shadow set 12</code>" };
+          const candidate = await versions.get(db, versionId);
+          if (!candidate.snapshot || !Object.hasOwn(candidate.snapshot, "mtf_filters")) return { html: "این نسخه تنظیمات MTF ندارد؛ ابتدا یک نسخه جدید از تنظیمات ذخیره کنید." };
+          await versions.setShadow(db, versionId, actor);
+          return "✅ نسخه #" + versionId + " به‌عنوان Shadow مستقل MTF انتخاب شد. هیچ تنظیم زنده‌ای تغییر نکرد و هیچ سیگنالی از Shadow ارسال نمی‌شود.";
+        }
+        if (args[1] === "off") { await versions.setShadow(db, null, actor); return "⏹ ارزیابی Shadow متوقف شد؛ موتور زنده و تنظیمات آن تغییر نکردند."; }
+        const shadow = await versions.shadowVersion(db);
+        if (!shadow || !Object.hasOwn(shadow.snap, "mtf_filters")) return { html: "هنوز نسخه Shadow دارای تنظیمات MTF انتخاب نشده است. برای انتخاب: <code>/mtf shadow set شناسه_نسخه</code>" };
+        const r = await versions.mtfShadowReport(db, shadow.id);
+        return { html: "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nارزیابی: " + r.evaluations + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی." };
+      }
       const mode = await mtfMode(db);
       const buttons = mode.active
         ? [[{ text: "↩️ خاموش‌کردن MTF و بازگردانی فیلترها", callback_data: "af:mtf:off:confirm" }]]
@@ -927,6 +958,7 @@ export const ADMIN_BOT_COMMANDS = [
   ["pattern5m", "شروع بک‌تست مستقل ۵ دقیقه‌ای"], ["patternstatus", "وضعیت و پیشرفت بک‌تست الگو"],
   ["backtest", "گزارش بک‌تست و واک‌فوروارد"],
   ["engines", "وضعیت موتورهای تحلیلی و AI"],
+  ["mtf", "مدیریت موتور چندتایم‌فریمی"],
   ["pause", "توقف صدور سیگنال جدید"], ["resume", "ادامه رصد و صدور سیگنال"],
   ["errors", "آخرین خطاهای سیستم"], ["audit", "تاریخچه تغییر تنظیمات"],
   ["cleanup", "مدیریت پاک‌سازی سیگنال‌ها"], ["groups", "مدیریت گروه‌های تلگرام"],
@@ -957,7 +989,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "11";
+export const KB_VERSION = "12";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -972,7 +1004,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🤖 <b>شورای هوش مصنوعی</b>: دکمه ورود به مدیریت AI و روشن/خاموش کردن شورای پژوهشی؛ دامنه فعلی فقط پژوهش، پایش و داوری است\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎚 <b>تنظیمات MTF</b>: مشاهده، تغییر اعتبارسنجی‌شده و نسخه بازگشت خودکار؛ Shadow مستقل\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🤖 <b>شورای هوش مصنوعی</b>: دکمه ورود به مدیریت AI و روشن/خاموش کردن شورای پژوهشی؛ دامنه فعلی فقط پژوهش، پایش و داوری است\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {
