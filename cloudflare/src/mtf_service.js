@@ -2,7 +2,7 @@
 // Deployment trigger: publish the validated configurable MTF filter support.
 import { KuCoin, tfMs, findGaps } from "./kucoin.js";
 import { snapshot, kvGet, kvSet, log } from "./store.js";
-import { lastClosedBar, selectUniverse, issue } from "./service.js";
+import { lastClosedBar, selectUniverse, issue, shouldRefreshUniverse } from "./service.js";
 import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, evaluateMtf } from "./mtf_strategy.js";
 import { mtfMode } from "./mtf_mode.js";
 import { mtfShadowVersion, ensureMtfShadowBaseline } from "./versions.js";
@@ -74,7 +74,8 @@ export async function recordMtfShadow(db, { versionId, profile, symbol, timefram
       .bind(Number(versionId), profile, symbol, timeframe).first();
     if (busy) { dir = "NO_TRADE"; reason = "busy: معامله Shadow قبلی هنوز باز است."; }
   }
-  const lv = dir === "NO_TRADE" ? null : d;
+  if (dir === "NO_TRADE") return { decision: dir, reason, persisted: false };
+  const lv = d;
   await db.prepare("INSERT OR IGNORE INTO af_mtf_shadow(version_id,profile,symbol,timeframe,bar_time,decision,score,reason,entry,stop_loss,tp1,tp2,expiry_bars,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .bind(Number(versionId), profile, symbol, timeframe, Number(barTime), dir, Number.isFinite(Number(d?.setup_score)) ? Number(d.setup_score) : null, reason,
       lv?.entry ?? null, lv?.stop_loss ?? null, lv?.tp1 ?? null, lv?.tp2 ?? null, Math.max(1, Number(expiryBars) || 48), lv ? "OPEN" : "NONE").run();
@@ -94,7 +95,10 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   // Stable tie-breaking prevents turnover-rank reordering from starving lower-ranked symbols.
   const symbols = selectUniverse(contracts, s.symbols, 75);
   if (!symbols.length) throw new Error("هیچ قرارداد فعال USDT-M برای اسکن معتبر نیست.");
-  await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
+  const activeUniverse = await kvGet(db, "universe:active", null);
+  if (shouldRefreshUniverse(activeUniverse, symbols, now, 5 * 60 * 1000)) {
+    await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
+  }
   let shadow = await mtfShadowVersion(db).catch(() => null);
   if (!shadow) { try { shadow = await ensureMtfShadowBaseline(db, "system:mtf-shadow"); } catch (e) { await log(db, "WARN", "mtf-shadow", "baseline snapshot: " + e.message); } }
   const cursor = Number(await kvGet(db, "mtf:cursor", 0)) || 0;
@@ -166,7 +170,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       } else out.waiting++;
       if (completeEvaluation) {
         await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
-        await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, 0);
+        if (Number(retryAfter[symbol]) > 0) await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, 0);
       } else {
         await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, now + retryDelayMs);
       }
@@ -182,7 +186,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
     }
   }
   const nextCursor = (cursor + batch.length) % symbols.length;
-  await kvSet(db, "mtf:cursor", nextCursor);
+  if (nextCursor !== cursor) await kvSet(db, "mtf:cursor", nextCursor);
   out.nextCursor = nextCursor;
   out.completedCycle = batch.length === schedule.dueCount && schedule.coolingDownCount === 0;
   out.dueRemaining = Math.max(0, schedule.dueCount - batch.length) + schedule.coolingDownCount;
