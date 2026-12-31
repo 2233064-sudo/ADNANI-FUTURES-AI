@@ -89,7 +89,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   if (!storedFilterConfig) await kvSet(db, "mtf:filters", filterConfig);
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
-  const contracts = await kc.activeContracts();
+  const contracts = await kc.activeContracts(0, 5000);
   // Keep the broad liquidity-ranked universe, but schedule oldest due bars first.
   // Stable tie-breaking prevents turnover-rank reordering from starving lower-ranked symbols.
   const symbols = selectUniverse(contracts, s.symbols, 75);
@@ -115,8 +115,8 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   for (const symbol of batch) {
     try {
       const [trendCandles, entryCandles] = await Promise.all([
-        kc.klines(symbol, preset.trendTf, lastClosedBar(preset.trendTf, now) - 179 * tfMs(preset.trendTf), lastClosedBar(preset.trendTf, now), { nowMs: now }),
-        kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
+        kc.klines(symbol, preset.trendTf, lastClosedBar(preset.trendTf, now) - 179 * tfMs(preset.trendTf), lastClosedBar(preset.trendTf, now), { nowMs: now, retries: 0, timeoutMs: 5000 }),
+        kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now, retries: 0, timeoutMs: 5000 }),
       ]);
       const trendEnd = lastClosedBar(preset.trendTf, now), entryEnd = lastClosedBar(preset.entryTf, now);
       const continuity = assessMtfCandleContinuity(trendCandles, entryCandles, preset.trendTf, preset.entryTf, 60);
@@ -144,8 +144,8 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       let retryDelayMs = 5 * 60 * 1000;
       if (d.decision === "LONG" || d.decision === "SHORT") {
         const [contract, funding] = await Promise.all([
-          kc.contract(symbol).catch(() => null),
-          kc.fundingCurrent(symbol).catch(() => null),
+          kc.contract(symbol, 0, 5000).catch(() => null),
+          kc.fundingCurrent(symbol, 0, 5000).catch(() => null),
         ]);
         if (!contract || !funding || !Number.isFinite(Number(funding.value))) {
           d.decision = "WAIT";
