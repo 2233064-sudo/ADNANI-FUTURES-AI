@@ -12,6 +12,8 @@ export function adminKeyboard() {
     ["🎛 فیلترها", "⚙️ تنظیمات"],
     ["🎯 استراتژی الگو", "🧭 موتور چندتایم‌فریمی"],
     ["🎚 تنظیمات MTF"],
+    ["🧪 شروع Shadow MTF", "📊 گزارش Shadow MTF"],
+    ["⏹ توقف Shadow MTF"],
     ["↩️ بازگشت به حالت قبل"],
     ["🖥 داشبورد", "🧪 بک‌تست"],
     ["🧪 شروع بک‌تست ۵m", "📊 وضعیت بک‌تست الگو"],
@@ -39,7 +41,8 @@ export function userKeyboard(features) {
 }
 // button text -> [engine command, args]
 export const BUTTONS = {
-  "🧠 شورای پژوهشی هوش مصنوعی": ["ai"], "🎚 تنظیمات MTF": ["mtf", ["filters"]], "🤖 تمام ربات تلگرام در اختیار AI": ["ai"],
+  "🧠 شورای پژوهشی هوش مصنوعی": ["ai"], "🎚 تنظیمات MTF": ["mtf", ["filters"]],
+  "🧪 شروع Shadow MTF": ["mtf", ["shadow", "start"]], "📊 گزارش Shadow MTF": ["mtf", ["shadow"]], "⏹ توقف Shadow MTF": ["mtf", ["shadow", "off"]], "🤖 تمام ربات تلگرام در اختیار AI": ["ai"],
   "📡 وضعیت رصد": ["status"], "🔎 اسکن اکنون": ["scan"], "🎯 فهرست پایش": ["watchlist"], "🕘 تاریخچه": ["history"],
   "📊 بررسی سیگنال‌ها": ["signals"], "📊 سیگنال‌ها": ["signals"], "📌 سیگنال‌های فعال": ["active"],
   "🧹 پاک‌سازی سیگنال‌ها": ["cleanup"], "📈 عملکرد": ["performance"],

@@ -59,7 +59,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
-/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters و /mtf set
+/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters، /mtf set و /mtf shadow start
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /ai status – وضعیت شورای هوش مصنوعی؛ دکمه اختصاصی برای روشن/خاموش کردن
@@ -367,16 +367,25 @@ async function doAdmin(env, cmd, args, actor) {
         return { html: "✅ فیلتر MTF به‌روزرسانی شد.\n<code>" + args[1] + "</code>: " + candidate[args[1]] + "\nنسخه بازگشت خودکار: #" + backup + "\nاین تغییر فقط موتور پژوهشی MTF را تنظیم می‌کند." };
       }
       if (args[0] === "shadow") {
+        if (args[1] === "start") {
+          const mode = await mtfMode(db);
+          if (!mode.active) return { html: "ابتدا موتور MTF را فعال کنید؛ شروع Shadow تنظیمات زنده را تغییر نمی‌دهد." };
+          const existing = await versions.mtfShadowVersion(db);
+          if (existing) return { html: "Shadow مستقل MTF از قبل روی نسخه #" + existing.id + " فعال است." };
+          const baseline = await versions.save(db, { label: "MTF baseline shadow", source: "telegram-mtf-shadow-baseline", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
+          await versions.setMtfShadowVersion(db, baseline, actor);
+          return { html: "🧪 Shadow مستقل MTF آغاز شد. نسخه #" + baseline + " از تنظیمات فعلی ذخیره شد؛ هیچ تنظیم زنده یا سیگنال ارسالی تغییر نکرد." };
+        }
         if (args[1] === "set") {
           const versionId = Number(args[2]);
           if (!Number.isInteger(versionId) || versionId < 1) return { html: "استفاده: <code>/mtf shadow set 12</code>" };
           const candidate = await versions.get(db, versionId);
           if (!candidate.snapshot || !Object.hasOwn(candidate.snapshot, "mtf_filters")) return { html: "این نسخه تنظیمات MTF ندارد؛ ابتدا یک نسخه جدید از تنظیمات ذخیره کنید." };
-          await versions.setShadow(db, versionId, actor);
+          await versions.setMtfShadowVersion(db, versionId, actor);
           return "✅ نسخه #" + versionId + " به‌عنوان Shadow مستقل MTF انتخاب شد. هیچ تنظیم زنده‌ای تغییر نکرد و هیچ سیگنالی از Shadow ارسال نمی‌شود.";
         }
-        if (args[1] === "off") { await versions.setShadow(db, null, actor); return "⏹ ارزیابی Shadow متوقف شد؛ موتور زنده و تنظیمات آن تغییر نکردند."; }
-        const shadow = await versions.shadowVersion(db);
+        if (args[1] === "off") { await versions.setMtfShadowVersion(db, null, actor); return "⏹ ارزیابی Shadow متوقف شد؛ موتور زنده و تنظیمات آن تغییر نکردند."; }
+        const shadow = await versions.mtfShadowVersion(db);
         if (!shadow || !Object.hasOwn(shadow.snap, "mtf_filters")) return { html: "هنوز نسخه Shadow دارای تنظیمات MTF انتخاب نشده است. برای انتخاب: <code>/mtf shadow set شناسه_نسخه</code>" };
         const r = await versions.mtfShadowReport(db, shadow.id);
         return { html: "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nارزیابی: " + r.evaluations + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی." };
@@ -972,7 +981,7 @@ export async function syncBotCommands(env) {
   if (!telegramConfigured(env)) return { skipped: true };
   const db = env.DB;
   const key = "ui:bot_commands_version";
-  const version = "2";
+  const version = "3";
   const current = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
   if (current?.value === version) return { skipped: true };
   await tg(env, "setMyCommands", { commands: USER_BOT_COMMANDS });
@@ -989,7 +998,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "12";
+export const KB_VERSION = "13";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
