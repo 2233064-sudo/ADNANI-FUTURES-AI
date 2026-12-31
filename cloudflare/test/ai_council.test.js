@@ -252,3 +252,19 @@ test("live safety refresh updates owner pause and autonomous status without chan
   assert.equal(unsafe.last_report.gates.risk_safe, false);
   assert.equal(unsafe.last_report.seats.find((s) => s.id === "risk").status, "VETO_RISK_CONFIG");
 });
+
+test("research council displays normalized live cause families and rejection reasons", () => {
+  const engine_stats = { engines: {
+    baseline: { evaluations: 100, trades: 40, profit_factor: 0.9, expectancy_r: -0.02 },
+    C_quant: {
+      evaluations: 1000, trades: 35, profit_factor: 0.7, expectancy_r: -0.12,
+      by_trade_reason_family: { momentum_continuation: { trades: 20, profit_factor: 0.8, expectancy_r: -0.08 } },
+      by_rejection_reason_family: { quant_setup_not_found: { evaluations: 900, trades: 0 } }
+    }
+  }};
+  const report = evaluateCouncilEvidence({ ...base, engine_stats });
+  const html = formatCouncilReport({ enabled: true, mode: "local-only", provider_status: "3/3 پاسخ؛ 0/3 رأی معتبر", last_report: report });
+  assert.match(html, /momentum_continuation/);
+  assert.match(html, /quant_setup_not_found/);
+  assert.match(html, /0\/3 رأی ساختاریافته معتبر/);
+});
