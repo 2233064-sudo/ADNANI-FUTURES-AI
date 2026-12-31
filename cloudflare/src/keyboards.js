@@ -43,5 +43,4 @@ export const BUTTONS = {
   "🧪 شروع بک‌تست ۵m": ["pattern", ["backtest", "start", "5m"]], "📊 وضعیت بک‌تست الگو": ["pattern", ["backtest", "status"]],
   "⏸ توقف اسکن": ["pause"], "▶️ ادامه اسکن": ["resume"], "⚠️ خطاها": ["errors"], "🌐 نمای بازار": ["market"],
   "🔬 تحلیل ارز": ["coin"], "🔔 هشدار قیمت": ["alerts"], "🧮 حجم پوزیشن": ["size"], "🆘 راهنما": ["help"],
-  "👥 کاربران": ["users"], "🛂 درخواست‌ها": ["requests"], "💎 تعرفه‌ها": ["plans"], "📣 ارسال پیام": ["broadcast"],
 };
