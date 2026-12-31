@@ -166,7 +166,8 @@ export async function issue(db, d, s, contract, fundingRate, options = {}) {
       await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
       return [null, `AI council veto: ${council.reason}`];
     }
-    if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];\n    d.council_adjudication = council.adjudication;
+    if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];
+    d.council_adjudication = council.adjudication;
   }
   const act = await activeSignals(db, d.symbol, d.timeframe);
   if (act.length) {
@@ -192,11 +193,12 @@ export async function issue(db, d, s, contract, fundingRate, options = {}) {
   const filters = d.results.filter((r) => r.status !== "DISABLED").map(({ metrics, ...r }) => r);
   const risk = { ...plan, net_rr_blended: d.net_rr, sl_atr: round(lv.sl_atr, 3), rr_tp2: round(Math.abs(lv.tp2 - lv.entry) / lv.risk_per_unit, 3), equity: s.account_equity, expiry_bars: expiryBars, valid_until: validUntil };
   try {
-    await db.batch([
-      db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,expiry_bars,valid_until,status,last_tracked_bar) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?)")
+    const inserted = await db.batch([
+      db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,expiry_bars,valid_until,status,last_tracked_bar) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',? WHERE COALESCE((SELECT value FROM af_settings WHERE key='paused'), 'true')='false'")
         .bind(id, d.symbol, d.timeframe, d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, rr, d.setup_score, JSON.stringify(conf), d.quality, JSON.stringify(d.reasons), JSON.stringify(filters), JSON.stringify(risk), d.bar_time, expiryBars, validUntil, d.bar_time),
-      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?, 'ISSUED', ?, ?, ?, ?, 'engine')").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil }), `${id}:ISSUED`, lv.entry, `engine ${d.decision} score ${d.setup_score} quality ${d.quality}`),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) SELECT ?, 'ISSUED', ?, ?, ?, ?, 'engine' WHERE EXISTS (SELECT 1 FROM af_signals WHERE id=?)").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil }), `${id}:ISSUED`, lv.entry, `engine ${d.decision} score ${d.setup_score} quality ${d.quality}`, id),
     ]);
+    if (!inserted?.[0]?.meta?.changes) return [null, "scanner paused at atomic issuance gate: owner safety stop has priority"];
   } catch (e) { return [null, `duplicate: ${e.message}`]; }
   return [await getSignal(db, id), "issued"];
 }
