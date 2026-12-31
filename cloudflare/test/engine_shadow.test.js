@@ -96,7 +96,8 @@ test("engines API: RBAC, real report upload, duplicate refused, forged ELIGIBLE 
   const up = await (await call(SUPER, "engines/reports", "POST", { report })).json();
   assert.equal(up.ok, true);
   assert.equal(up.inserted, Object.keys(report.engines).length);
-  for (const [e, st] of Object.entries(up.statuses)) assert.equal(st, e === "baseline" ? "BASELINE" : report.engines[e].verdict.status);
+  const derivedStatuses = Object.fromEntries(parseReport(report).map((row) => [row.engine, row.status]));
+  for (const [e, st] of Object.entries(up.statuses)) assert.equal(st, derivedStatuses[e]);
   assert.equal((await call(SUPER, "engines/reports", "POST", { report })).status, 400, "same file twice");
   // a hand-edited report claiming ELIGIBLE without the evidence is stored as REJECTED
   const forged = structuredClone(report); forged.engines.B_smc.verdict.status = "ELIGIBLE_FOR_SHADOW_PROMOTION";
