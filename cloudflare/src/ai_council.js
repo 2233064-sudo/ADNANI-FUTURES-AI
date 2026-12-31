@@ -184,7 +184,8 @@ export function backfillDeliberation(report, oosEvidence = []) {
   const models = (report.ai_panel.models || []).map((model) => model.status === "OK" &&
     (!model.review || typeof model.review.structured !== "boolean")
     ? { ...model, review: parseReview(model.finding) } : model);
-  const needsAdjudicationRefresh = !Number.isInteger(report.ai_panel.adjudication?.valid_structured_reviews);
+  const needsAdjudicationRefresh = !Number.isInteger(report.ai_panel.adjudication?.valid_structured_reviews) ||
+    models.some((model) => model.status === "OK" && typeof model.review?.structured !== "boolean");
   const ai_panel = { ...report.ai_panel, models,
     adjudication: needsAdjudicationRefresh
       ? adjudicateResearch(report.engine_evidence || {}, oosEvidence, models.filter((m) => m.status === "OK"))
