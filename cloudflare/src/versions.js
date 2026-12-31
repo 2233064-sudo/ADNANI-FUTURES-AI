@@ -195,11 +195,13 @@ export async function mtfShadowReport(db, versionId) {
   const grossWin = wins.reduce((a, b) => a + b, 0), grossLoss = -losses.reduce((a, b) => a + b, 0);
   const counts = {};
   for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
-  return { evaluations: rows.length, decisions: rows.filter((r) => r.decision !== "NO_TRADE").length,
+  const candidateRecords = rows.filter((r) => r.decision !== "NO_TRADE").length;
+  return { evaluations: rows.length, candidate_records: candidateRecords, decisions: candidateRecords,
+    no_trade_rows_persisted: false,
     closed_trades: closed.length, open_trades: (counts.OPEN || 0) + (counts.TP1_OPEN || 0),
     unresolved: counts.UNRESOLVED || 0, win_rate: closed.length ? wins.length / closed.length : null,
     profit_factor: grossLoss > 0 ? grossWin / grossLoss : null,
     expectancy_r: closed.length ? closed.reduce((a, b) => a + b, 0) / closed.length : null,
     net_r: closed.reduce((a, b) => a + b, 0), status_counts: counts,
-    promotion_allowed: false, note: "MTF Shadow مستقل و فرضی است؛ تا تکمیل OOS و حداقل نمونه، هیچ ارتقایی مجاز نیست." };
+    promotion_allowed: false, note: "برای کاهش مصرف D1 فقط کاندیداهای LONG/SHORT در جدول Shadow ثبت می‌شوند؛ NO_TRADE و WAIT در af_scan_log باقی می‌مانند. Shadow فرضی است و تا تکمیل OOS و نمونه کافی هیچ ارتقایی مجاز نیست." };
 }
