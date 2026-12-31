@@ -140,7 +140,12 @@ export function formatCouncilReport(state, report = state.last_report) {
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
-      lines.push(`${model.status === "OK" ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? htmlSafe(model.finding) : "در این چرخه پاسخ نداد"}`);
+      const stanceFa = { SUPPORT: "موافق", CONCERN: "نگران", NEUTRAL: "بی‌طرف" };
+      const review = model.review;
+      const detail = review
+        ? `موضع: ${stanceFa[review.stance] || "نامشخص"} | شواهد: ${htmlSafe(review.strongest_evidence || "ذکر نشده")} | نگرانی: ${htmlSafe(review.main_concern || "ذکر نشده")} | گام بعدی: ${htmlSafe(review.validation_step || "ذکر نشده")}`
+        : htmlSafe(model.finding || "در این چرخه پاسخ نداد");
+      lines.push(`${model.status === "OK" ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? detail : "در این چرخه پاسخ نداد"}`);
     }
   }
   if (deliberation) {
@@ -170,7 +175,7 @@ export async function runExternalPanel(env, report) {
     return { status: "unavailable", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "UNAVAILABLE" })) };
   }
   const evidence = { verdict: report.verdict, metrics: report.metrics, gates: report.gates,
-    engines: report.engine_evidence, oos_evidence: report.oos_evidence || [],
+    engines: report.engine_evidence, oos_evidence: (report.oos_evidence || []).slice(0, 24),
     policy: "Research only. Never propose entries, orders, setting changes, or engine activation." };
   const lenses = [
     "تمرکز تو: اعتبار آماری، اندازه نمونه، PF، امیدریاضی و خطر بیش‌برازش.",
