@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adjudicateCandidate, councilEngineQualification } from "../src/candidate_council.js";
+import { ownerPauseActive } from "../src/service.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
@@ -48,4 +49,17 @@ test("research council gates and baseline evidence are required", () => {
   assert.equal(councilEngineQualification(state, "E_mtf").allowed, false);
   assert.equal(councilEngineQualification({ ...state, enabled: false }, "baseline").allowed, false);
   assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, gates: { ...state.last_report.gates, data_healthy: false } } }, "baseline").allowed, false);
+});
+
+test("owner pause is read live and fails closed on database errors", async () => {
+  const db = (value, fail = false) => ({
+    prepare() {
+      return { async first() { if (fail) throw new Error("D1 unavailable"); return value === null ? null : { value: JSON.stringify(value) }; } };
+    },
+  });
+  assert.equal(await ownerPauseActive(db(true), false), true);
+  assert.equal(await ownerPauseActive(db(false), false), false);
+  assert.equal(await ownerPauseActive(db(false), true), true);
+  assert.equal(await ownerPauseActive(db(null), false), false);
+  assert.equal(await ownerPauseActive(db(false, true), false), true);
 });

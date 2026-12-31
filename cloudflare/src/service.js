@@ -144,16 +144,29 @@ export async function portfolio(db) {
   return st;
 }
 
+export async function ownerPauseActive(db, snapshotPaused = false) {
+  try {
+    const row = await db.prepare("SELECT value FROM af_settings WHERE key='paused'").first();
+    if (!row) return Boolean(snapshotPaused);
+    const value = JSON.parse(row.value);
+    return Boolean(snapshotPaused || value);
+  } catch {
+    // A failed read must never weaken the owner's emergency stop.
+    return true;
+  }
+}
+
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
 export async function issue(db, d, s, contract, fundingRate, options = {}) {
   if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
-  if (s.paused) return [null, "scanner paused: owner safety stop has priority"];
+  if (s.paused || await ownerPauseActive(db, s.paused)) return [null, "scanner paused: owner safety stop has priority"];
   if (String(options.env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
     const council = await runCandidateCouncil(options.env, db, { ...d, engine_id: options.engine || "baseline" }, options.evidence, options.now || Date.now());
     if (!council.allowed) {
       await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
       return [null, `AI council veto: ${council.reason}`];
     }
+    if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];
     d.council_adjudication = council.adjudication;
   }
   const act = await activeSignals(db, d.symbol, d.timeframe);
@@ -180,11 +193,12 @@ export async function issue(db, d, s, contract, fundingRate, options = {}) {
   const filters = d.results.filter((r) => r.status !== "DISABLED").map(({ metrics, ...r }) => r);
   const risk = { ...plan, net_rr_blended: d.net_rr, sl_atr: round(lv.sl_atr, 3), rr_tp2: round(Math.abs(lv.tp2 - lv.entry) / lv.risk_per_unit, 3), equity: s.account_equity, expiry_bars: expiryBars, valid_until: validUntil };
   try {
-    await db.batch([
-      db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,expiry_bars,valid_until,status,last_tracked_bar) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?)")
+    const inserted = await db.batch([
+      db.prepare("INSERT INTO af_signals(id,symbol,timeframe,direction,entry,stop_loss,tp1,tp2,rr,setup_score,confidence,quality,reasons,filters,risk,bar_time,expiry_bars,valid_until,status,last_tracked_bar) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',? WHERE COALESCE((SELECT value FROM af_settings WHERE key='paused'), 'true')='false'")
         .bind(id, d.symbol, d.timeframe, d.decision, lv.entry, lv.stop_loss, lv.tp1, lv.tp2, rr, d.setup_score, JSON.stringify(conf), d.quality, JSON.stringify(d.reasons), JSON.stringify(filters), JSON.stringify(risk), d.bar_time, expiryBars, validUntil, d.bar_time),
-      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) VALUES (?, 'ISSUED', ?, ?, ?, ?, 'engine')").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil }), `${id}:ISSUED`, lv.entry, `engine ${d.decision} score ${d.setup_score} quality ${d.quality}`),
+      db.prepare("INSERT INTO af_signal_events(signal_id,event,details,event_uid,price,reason,actor) SELECT ?, 'ISSUED', ?, ?, ?, ?, 'engine' WHERE EXISTS (SELECT 1 FROM af_signals WHERE id=?)").bind(id, JSON.stringify({ entry: lv.entry, stop_loss: lv.stop_loss, tp1: lv.tp1, tp2: lv.tp2, expiry_bars: expiryBars, valid_until: validUntil }), `${id}:ISSUED`, lv.entry, `engine ${d.decision} score ${d.setup_score} quality ${d.quality}`, id),
     ]);
+    if (!inserted?.[0]?.meta?.changes) return [null, "scanner paused at atomic issuance gate: owner safety stop has priority"];
   } catch (e) { return [null, `duplicate: ${e.message}`]; }
   return [await getSignal(db, id), "issued"];
 }
