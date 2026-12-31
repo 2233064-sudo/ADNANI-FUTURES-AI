@@ -32,7 +32,8 @@ test("signal card: required header, levels, Tehran time, HTML-escaped", () => {
 
 test("keyboards: every engine button routes to a command; feature gating", () => {
   for (const row of adminKeyboard().keyboard) for (const b of row) if (BUTTONS[b.text]) assert.equal(parse(b.text)[0], BUTTONS[b.text][0]);
-  assert.equal(parse("📊 بررسی سیگنال‌ها")[0], "signals"); // old button still works
+  assert.equal(parse("📊 بررسی سیگنال‌ها")[0], ""); // preserve the legacy graphical dashboard handler
+  assert.equal(parse("📊 سیگنال‌ها")[0], "signals"); // older keyboard label is routed back to the legacy UI by handleUpdate
   assert.deepEqual(parse("🧹 پاک‌سازی سیگنال‌ها"), ["cleanup", []]); // opens safe archive preview directly
   assert.equal(parse("⚙ تنظیمات")[0], "settings"); // without emoji variation selector
   assert.equal(parse("🎯 استراتژی الگو")[0], "pattern");
