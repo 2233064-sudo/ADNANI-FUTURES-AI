@@ -14,7 +14,7 @@ test("MTF shadow stores decisions separately and resolves outcomes with the shar
     ];
     await recordMtfShadow(db, { versionId: 7, profile: "scalp", symbol: "XBTUSDTM", timeframe: "1m", barTime: 0, candles,
       decision: { decision: "LONG", setup_score: 70, entry: 100, stop_loss: 98, tp1: 102, tp2: 104 }, fee: 0, slippageBps: 0, expiryBars: 10 });
-    const row = db.raw.prepare("SELECT * FROM af_mtf_shadow WHERE version_id=7").get();
+    const row = db.raw.prepare("SELECT * FROM af_mtf_shadow WHERE version_id=7 AND bar_time=0").get();
     assert.equal(row.decision, "LONG"); assert.equal(row.status, "OPEN");
     assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_signals").get().n, 0, "shadow must never create a live signal");
     await recordMtfShadow(db, { versionId: 7, profile: "scalp", symbol: "XBTUSDTM", timeframe: "1m", barTime: 120000, candles,
@@ -34,7 +34,7 @@ test("MTF shadow marks missing post-entry candles unresolved instead of inventin
     const later = [{ ts: 180000, open: 100, high: 101, low: 99, close: 100, volume: 10 }];
     await recordMtfShadow(db, { versionId: 8, profile: "scalp", symbol: "ETHUSDTM", timeframe: "1m", barTime: 180000, candles: later,
       decision: { decision: "WAIT" }, expiryBars: 10 });
-    assert.equal(db.raw.prepare("SELECT status FROM af_mtf_shadow WHERE version_id=8").get().status, "UNRESOLVED");
-    assert.equal(db.raw.prepare("SELECT result_r FROM af_mtf_shadow WHERE version_id=8").get().result_r, null);
+    assert.equal(db.raw.prepare("SELECT status FROM af_mtf_shadow WHERE version_id=8 AND bar_time=0").get().status, "UNRESOLVED");
+    assert.equal(db.raw.prepare("SELECT result_r FROM af_mtf_shadow WHERE version_id=8 AND bar_time=0").get().result_r, null);
   } finally { db.raw.close(); }
 });
