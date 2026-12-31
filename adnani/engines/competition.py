@@ -150,7 +150,7 @@ def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int
             "oos": ev["oos"], "is_last_fold": ev["is_last"], "folds": ev["folds"],
             "verdict": engine_verdict,
             "by_direction": h.by_key(tr, "direction"), "by_regime": h.by_key(tr, "regime"),
-            "by_reason": h.by_key(tr, "why"),
+            "by_reason": h.by_key(tr, "why"), "by_reason_family": h.by_reason_family(tr),
             "monte_carlo": v.monte_carlo(tr) if len(tr) >= 10 else None,
         }
     # risk-parameter sensitivity: does the ranking survive small changes of the exit geometry?
