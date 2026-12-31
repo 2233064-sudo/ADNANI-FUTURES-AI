@@ -5,7 +5,7 @@ import { snapshot, kvGet, kvSet, log } from "./store.js";
 import { lastClosedBar, selectUniverse, issue } from "./service.js";
 import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, evaluateMtf } from "./mtf_strategy.js";
 import { mtfMode } from "./mtf_mode.js";
-import { mtfShadowVersion } from "./versions.js";
+import { mtfShadowVersion, ensureMtfShadowBaseline } from "./versions.js";
 import { simulate } from "./sim.js";
 
 /** Record and resolve the isolated MTF strategy candidate for a selected config version. */
@@ -58,9 +58,10 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const symbols = selectUniverse(contracts, s.symbols, 75);
   if (!symbols.length) throw new Error("هیچ قرارداد فعال USDT-M برای اسکن معتبر نیست.");
   await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
+  let shadow = await mtfShadowVersion(db).catch(() => null);
+  if (!shadow) { try { shadow = await ensureMtfShadowBaseline(db, "system:mtf-shadow"); } catch (e) { await log(db, "WARN", "mtf-shadow", "baseline snapshot: " + e.message); } }
   const cursor = Number(await kvGet(db, "mtf:cursor", 0)) || 0;
   const batch = Array.from({ length: Math.min(maxSymbols, symbols.length) }, (_, i) => symbols[(cursor + i) % symbols.length]);
-  const shadow = await mtfShadowVersion(db).catch(() => null);
   const shadowFilters = shadow?.snap && Object.hasOwn(shadow.snap, "mtf_filters") ? shadow.snap.mtf_filters : null;
   const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {

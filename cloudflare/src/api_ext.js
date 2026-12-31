@@ -85,7 +85,7 @@ export async function handleExt(ctxt) {
     }
     if (path === "mtf/filters" && method === "POST") {
       need("filters.write"); const b = await readBody(); const filters = validateMtfFilters(b.filters);
-      const rollback_version = await versions.save(db, { label: "before MTF filter update", source: "auto-before-mtf-update", note: "Automatic rollback point before changing MTF strategy filters.", actor });
+      const rollback_version = await versions.save(db, { label: "before MTF filter update", source: "manual", note: "Automatic rollback point before changing MTF strategy filters.", actor });
       await db.batch([
         db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('mtf:filters',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(JSON.stringify(filters)),
         db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('mtf_filter','mtf:filters',?,?,?,?)")

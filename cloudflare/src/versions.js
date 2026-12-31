@@ -118,6 +118,7 @@ export async function setShadow(db, id, actor) {
   return id;
 }
 /** MTF Shadow selection is deliberately separate from the generic engine Shadow pointer. */
+/** MTF Shadow selection is deliberately separate from the generic engine Shadow pointer. */
 export async function setMtfShadowVersion(db, id, actor) {
   let next = null;
   if (id !== null && id !== undefined) {
@@ -130,20 +131,43 @@ export async function setMtfShadowVersion(db, id, actor) {
   const now = new Date().toISOString();
   const stmts = next === null
     ? [db.prepare("DELETE FROM af_kv WHERE key=?").bind("mtf:shadow:version"),
+       db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("mtf:shadow:disabled", "true", now),
+       db.prepare("DELETE FROM af_kv WHERE key=?").bind("mtf:shadow:auto_retry_at"),
        db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES (?,?,?,?,?)").bind("mtf_shadow", "version", JSON.stringify(old), null, String(actor))]
     : [db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("mtf:shadow:version", JSON.stringify(next), now),
+       db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("mtf:shadow:disabled", "false", now),
+       db.prepare("DELETE FROM af_kv WHERE key=?").bind("mtf:shadow:auto_retry_at"),
        db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES (?,?,?,?,?)").bind("mtf_shadow", "version", JSON.stringify(old), JSON.stringify(next), String(actor))];
   await db.batch(stmts);
   return next;
 }
 
 export async function mtfShadowVersion(db) {
+  if (await kvGet(db, "mtf:shadow:disabled", false)) return null;
   const raw = await kvGet(db, "mtf:shadow:version", null), id = Number(raw);
   if (!Number.isInteger(id) || id < 1) return null;
   try {
     const version = await get(db, id), snap = validateSnapshot(version.snapshot);
     return Object.hasOwn(snap, "mtf_filters") ? { id, snap } : null;
   } catch { return null; }
+}
+
+/** Create one baseline snapshot only when MTF is active and the owner has not explicitly disabled Shadow. */
+export async function ensureMtfShadowBaseline(db, actor = "system:mtf-shadow") {
+  if (await kvGet(db, "mtf:shadow:disabled", false)) return null;
+  const existing = await mtfShadowVersion(db);
+  if (existing) return existing;
+  const retryAt = await kvGet(db, "mtf:shadow:auto_retry_at", null);
+  if (retryAt && Date.now() < Date.parse(retryAt)) return null;
+  try {
+    const id = await save(db, { label: "MTF baseline shadow", source: "manual", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
+    await setMtfShadowVersion(db, id, actor);
+    return await mtfShadowVersion(db);
+  } catch (e) {
+    const retry = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("mtf:shadow:auto_retry_at", JSON.stringify(retry), new Date().toISOString()).run().catch(() => {});
+    throw e;
+  }
 }
 export async function shadowVersion(db) {
   const r = await db.prepare("SELECT id, snapshot FROM af_config_versions WHERE status='SHADOW' ORDER BY id DESC LIMIT 1").first();

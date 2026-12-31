@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import { recordMtfShadow } from "../src/mtf_service.js";
-import { save, setMtfShadowVersion, mtfShadowVersion } from "../src/versions.js";
+import { save, setMtfShadowVersion, mtfShadowVersion, ensureMtfShadowBaseline } from "../src/versions.js";
 
 const skip = !sqliteAvailable && "node:sqlite unavailable";
 test("MTF shadow stores decisions separately and resolves outcomes with the shared simulator", { skip }, async () => {
@@ -51,5 +51,21 @@ test("MTF Shadow version pointer is separate, validated, and reversible", { skip
       "MTF Shadow must not overwrite the generic engine Shadow selector");
     await setMtfShadowVersion(db, null, "test-admin");
     assert.equal(await mtfShadowVersion(db), null);
+    assert.equal(await ensureMtfShadowBaseline(db, "system:test"), null, "explicit stop must disable automatic restart");
+  } finally { db.raw.close(); }
+});
+
+test("MTF baseline Shadow auto-initializes once without changing live filters", { skip }, async () => {
+  const db = makeD1();
+  try {
+    const before = await (await import("../src/versions.js")).currentSnapshot(db);
+    const first = await ensureMtfShadowBaseline(db, "system:test");
+    const second = await ensureMtfShadowBaseline(db, "system:test");
+    assert.ok(first && first.id > 0);
+    assert.equal(second.id, first.id, "baseline snapshot is idempotent");
+    const after = await (await import("../src/versions.js")).currentSnapshot(db);
+    assert.deepEqual(after.mtf_filters, before.mtf_filters);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions").get().n, 1);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions WHERE status='SHADOW'").get().n, 0);
   } finally { db.raw.close(); }
 });
