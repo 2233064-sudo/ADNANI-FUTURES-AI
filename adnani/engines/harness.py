@@ -274,6 +274,48 @@ def bootstrap_mean_ci(rs: list[float], n: int = 10000, seed: int = 17) -> dict |
             "mean": round(sum(rs) / k, 4), "n": k, "resamples": n, "method": "iid_trade_percentile_bootstrap"}
 
 
+def _fold_block_samples(trades: list[dict], n: int, seed: int):
+    """Yield fold-stratified circular block resamples ordered by OOS entry bar."""
+    groups = {}
+    for trade in trades:
+        groups.setdefault(int(trade.get("fold", 0)), []).append(trade)
+    groups = [sorted(rows, key=lambda row: int(row.get("bar_index", 0))) for _, rows in sorted(groups.items()) if rows]
+    if not groups:
+        return
+    rnd = random.Random(seed)
+    block = max(1, int(math.sqrt(max(len(rows) for rows in groups))))
+    for _ in range(n):
+        sample = []
+        for rows in groups:
+            size = len(rows)
+            picked = []
+            while len(picked) < size:
+                start = rnd.randrange(size)
+                picked.extend(rows[(start + offset) % size] for offset in range(min(block, size)))
+            sample.extend(float(row["result_r"]) for row in picked[:size])
+        yield sample, block
+
+
+def bootstrap_trade_mean_ci(trades: list[dict], n: int = 10000, seed: int = 17) -> dict | None:
+    """95% CI for mean trade R using circular blocks within each purged OOS fold."""
+    if len(trades) < 10:
+        return None
+    means = sorted(sum(sample) / len(sample) for sample, _ in _fold_block_samples(trades, n, seed))
+    values = [float(row["result_r"]) for row in trades]
+    return {"lower": round(means[int(0.025 * n)], 4), "upper": round(means[min(n - 1, int(0.975 * n))], 4),
+            "mean": round(sum(values) / len(values), 4), "n": len(values), "resamples": n,
+            "block_trades": max(1, int(math.sqrt(max(sum(1 for row in trades if int(row.get("fold", 0)) == fold)
+                for fold in {int(row.get("fold", 0)) for row in trades})))), "method": "fold_stratified_circular_block_bootstrap"}
+
+
+def bootstrap_trade_mean_p(trades: list[dict], n: int = 10000, seed: int = 11) -> float | None:
+    """One-sided block-bootstrap p-value for mean trade R > 0."""
+    if len(trades) < 10:
+        return None
+    samples = (sum(sample) / len(sample) for sample, _ in _fold_block_samples(trades, n, seed))
+    return round(sum(1 for value in samples if value <= 0) / n, 4)
+
+
 def paired_bar_diff_vs_baseline(a_trades: list[dict], b_trades: list[dict], folds: list[dict], bars: list,
                                 n: int = 5000, seed: int = 23) -> dict:
     """Paired circular block bootstrap of per-candle R returns; no-trade bars are zero for both engines."""
