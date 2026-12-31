@@ -144,17 +144,29 @@ export async function portfolio(db) {
   return st;
 }
 
+export async function ownerPauseActive(db, snapshotPaused = false) {
+  try {
+    const row = await db.prepare("SELECT value FROM af_settings WHERE key='paused'").first();
+    if (!row) return Boolean(snapshotPaused);
+    const value = JSON.parse(row.value);
+    return Boolean(snapshotPaused || value);
+  } catch {
+    // A failed read must never weaken the owner's emergency stop.
+    return true;
+  }
+}
+
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
 export async function issue(db, d, s, contract, fundingRate, options = {}) {
   if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
-  if (s.paused) return [null, "scanner paused: owner safety stop has priority"];
+  if (s.paused || await ownerPauseActive(db, s.paused)) return [null, "scanner paused: owner safety stop has priority"];
   if (String(options.env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
     const council = await runCandidateCouncil(options.env, db, { ...d, engine_id: options.engine || "baseline" }, options.evidence, options.now || Date.now());
     if (!council.allowed) {
       await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
       return [null, `AI council veto: ${council.reason}`];
     }
-    d.council_adjudication = council.adjudication;
+    if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];\n    d.council_adjudication = council.adjudication;
   }
   const act = await activeSignals(db, d.symbol, d.timeframe);
   if (act.length) {
