@@ -118,7 +118,7 @@ test("two structured model replies never count as unanimous council approval", a
   } } }, evaluateCouncilEvidence(base));
   assert.equal(panel.success_count, 3);
   assert.equal(panel.adjudication.valid_structured_reviews, 2);
-  assert.equal(panel.adjudication.unanimous, false);
+  assert.match(panel.adjudication.disagreement, /2 از ۳/);
 });
 
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
