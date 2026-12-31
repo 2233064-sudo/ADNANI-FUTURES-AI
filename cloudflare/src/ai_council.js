@@ -476,7 +476,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
         } else if (metricsMissing) {
           sourceReport = { ...sourceReport, metrics: { ...sourceReport.metrics, signals_issued_90d: Number(issuedStats?.n) || 0 } };
         }
-        const report = backfillDeliberation(sourceReport, freshOos, oosChanged);
+        const report = backfillDeliberation(sourceReport, freshOos, oosChanged || diagnosticsMissing || scopeMissing);
         const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
         await store.kvSet(db, KEY, next);
         const reason = oosChanged ? "new OOS evidence adjudicated against matching live symbol/timeframe" :
