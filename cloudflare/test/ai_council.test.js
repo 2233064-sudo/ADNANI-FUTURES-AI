@@ -150,4 +150,7 @@ test("live safety refresh updates owner pause and autonomous status without chan
   const html = formatCouncilReport(refreshed);
   assert.match(html, /فعال، مشروط به اجماع و کنترل ریسک/);
   assert.match(html, /مکث ایمنی مالک: <b>خاموش/);
+  const unsafe = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1.5 }, true, 1790000002000);
+  assert.equal(unsafe.last_report.gates.risk_safe, false);
+  assert.equal(unsafe.last_report.seats.find((s) => s.id === "risk").status, "VETO_RISK_CONFIG");
 });
