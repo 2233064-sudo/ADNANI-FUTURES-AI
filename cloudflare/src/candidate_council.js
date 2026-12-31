@@ -11,6 +11,27 @@ const MODELS = [
   { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
 ];
 
+export function councilEngineQualification(councilState, engineId = "baseline") {
+  const research = councilState?.last_report;
+  const gates = research?.gates || {};
+  if (councilState?.enabled !== true || !research || gates.data_healthy !== true || gates.risk_safe !== true ||
+      gates.sample_sufficient !== true || gates.evidence_positive !== true) {
+    return { allowed: false, reason: "research council qualification gates are not all satisfied" };
+  }
+  if (engineId !== "baseline") {
+    const engine = research?.ai_panel?.adjudication?.engines?.[engineId];
+    if (!engine || engine.decision !== "ELIGIBLE_FOR_OWNER_REVIEW") {
+      return { allowed: false, reason: `engine ${engineId} has no qualifying OOS evidence; autonomous issuance vetoed` };
+    }
+    return { allowed: false, reason: `engine ${engineId} requires explicit owner review before promotion` };
+  }
+  const baseline = research.engine_evidence?.baseline;
+  if (!baseline || Number(baseline.trades) < 30 || !(Number(baseline.profit_factor) > 1) || !(Number(baseline.expectancy_r) > 0)) {
+    return { allowed: false, reason: "baseline engine has insufficient or non-positive research evidence" };
+  }
+  return { allowed: true, reason: "baseline engine and council research gates qualified" };
+}
+
 export function adjudicateCandidate(candidate, reviews) {
   const expected = candidate.direction === "LONG" ? "SUPPORT_LONG"
     : candidate.direction === "SHORT" ? "SUPPORT_SHORT" : null;
@@ -62,23 +83,8 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
   const councilRow = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind("ai:council:state").first();
   let councilState = null;
   try { councilState = JSON.parse(councilRow?.value || "null"); } catch {}
-  const research = councilState?.last_report;
-  const gates = research?.gates || {};
-  if (councilState?.enabled !== true || !research || gates.data_healthy !== true || gates.risk_safe !== true ||
-      gates.sample_sufficient !== true || gates.evidence_positive !== true) {
-    return { allowed: false, reason: "research council qualification gates are not all satisfied" };
-  }
-  if (engineId !== "baseline") {
-    const engine = research?.ai_panel?.adjudication?.engines?.[engineId];
-    if (!engine || engine.decision !== "ELIGIBLE_FOR_OWNER_REVIEW") {
-      return { allowed: false, reason: `engine ${engineId} has no qualifying OOS evidence; autonomous issuance vetoed` };
-    }
-    return { allowed: false, reason: `engine ${engineId} requires explicit owner review before promotion` };
-  }
-  const baseline = research.engine_evidence?.baseline;
-  if (!baseline || Number(baseline.trades) < 30 || !(Number(baseline.profit_factor) > 1) || !(Number(baseline.expectancy_r) > 0)) {
-    return { allowed: false, reason: "baseline engine has insufficient or non-positive research evidence" };
-  }
+  const qualification = councilEngineQualification(councilState, engineId);
+  if (!qualification.allowed) return qualification;
   const candidate = {
     id: [engineId, draft.symbol, draft.timeframe, barTime, direction].join("|"),
     engine_id: engineId,
