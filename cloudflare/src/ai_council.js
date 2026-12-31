@@ -181,10 +181,14 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
 }
 export function backfillDeliberation(report, oosEvidence = []) {
   if (!report?.ai_panel) return report;
-  const models = (report.ai_panel.models || []).map((model) => model.status === "OK" && !model.review
+  const models = (report.ai_panel.models || []).map((model) => model.status === "OK" &&
+    (!model.review || typeof model.review.structured !== "boolean")
     ? { ...model, review: parseReview(model.finding) } : model);
+  const needsAdjudicationRefresh = !Number.isInteger(report.ai_panel.adjudication?.valid_structured_reviews);
   const ai_panel = { ...report.ai_panel, models,
-    adjudication: report.ai_panel.adjudication || adjudicateResearch(report.engine_evidence || {}, oosEvidence, models.filter((m) => m.status === "OK")) };
+    adjudication: needsAdjudicationRefresh
+      ? adjudicateResearch(report.engine_evidence || {}, oosEvidence, models.filter((m) => m.status === "OK"))
+      : report.ai_panel.adjudication };
   return { ...report, oos_evidence: oosEvidence, ai_panel };
 }
 async function loadOosEvidence(db) {
@@ -310,7 +314,9 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
     // Backfill the new deliberation stage from already-saved model answers.
     // This uses no additional inference and does not reset the daily model-call budget.
-    if (state.last_report?.ai_panel && !state.last_report.ai_panel.adjudication) {
+    if (state.last_report?.ai_panel &&
+        (!Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
+         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean"))) {
       const report = backfillDeliberation(state.last_report, await loadOosEvidence(db));
       const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
       await store.kvSet(db, KEY, next);
