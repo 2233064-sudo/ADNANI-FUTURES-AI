@@ -42,10 +42,25 @@ test("research council gates and baseline evidence are required", () => {
     last_report: {
       gates: { data_healthy: true, risk_safe: true, sample_sufficient: true, evidence_positive: true },
       engine_evidence: { baseline: { trades: 39, profit_factor: 2.35, expectancy_r: 0.385 } },
+      oos_evidence: [],
       ai_panel: { adjudication: { engines: { E_mtf: { decision: "KEEP_SHADOW_AND_RESEARCH" } } } },
     },
   };
-  assert.equal(councilEngineQualification(state, "baseline").allowed, true);
+  assert.equal(councilEngineQualification(state, "baseline").allowed, false, "positive Shadow metrics must not substitute for OOS proof");
+  const qualified = { ...state, last_report: { ...state.last_report, oos_evidence: [{
+    id: 1, engine: "baseline", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] },
+    verdict: { bootstrap_p: 0.03 },
+  }] } };
+  assert.equal(councilEngineQualification(qualified, "baseline").allowed, true);
+  for (const invalid of [
+    { oos: { trades: 29, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
+    { oos: { trades: 36, pf: 0.9, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
+    { oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, -0.01, 0.17] }, verdict: { bootstrap_p: 0.03 } },
+    { oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.08 } },
+  ]) {
+    assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, oos_evidence: [{ id: 2, engine: "baseline", status: "ELIGIBLE_FOR_SHADOW_PROMOTION", ...invalid }] } }, "baseline").allowed, false);
+  }
   assert.equal(councilEngineQualification(state, "E_mtf").allowed, false);
   assert.equal(councilEngineQualification({ ...state, enabled: false }, "baseline").allowed, false);
   assert.equal(councilEngineQualification({ ...state, last_report: { ...state.last_report, gates: { ...state.last_report.gates, data_healthy: false } } }, "baseline").allowed, false);
