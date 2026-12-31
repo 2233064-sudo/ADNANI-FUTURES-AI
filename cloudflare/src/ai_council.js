@@ -179,18 +179,25 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
     valid_structured_reviews: validReviews.length, stance_counts: counts, disagreement, engines,
     policy: "هیچ موتور با این داوری فعال نمی‌شود. نتیجه ELIGIBLE_FOR_OWNER_REVIEW فقط اجازه بررسی انسانی و PR مستقل است؛ فعال‌سازی خودکار ممنوع است." };
 }
-export function backfillDeliberation(report, oosEvidence = []) {
+export function backfillDeliberation(report, oosEvidence = [], forceRefresh = false) {
   if (!report?.ai_panel) return report;
   const models = (report.ai_panel.models || []).map((model) => model.status === "OK" &&
     (!model.review || typeof model.review.structured !== "boolean")
     ? { ...model, review: parseReview(model.finding) } : model);
-  const needsAdjudicationRefresh = !Number.isInteger(report.ai_panel.adjudication?.valid_structured_reviews) ||
+  const needsAdjudicationRefresh = forceRefresh ||
+    !Number.isInteger(report.ai_panel.adjudication?.valid_structured_reviews) ||
     models.some((model) => model.status === "OK" && typeof model.review?.structured !== "boolean");
   const ai_panel = { ...report.ai_panel, models,
     adjudication: needsAdjudicationRefresh
       ? adjudicateResearch(report.engine_evidence || {}, oosEvidence, models.filter((m) => m.status === "OK"))
       : report.ai_panel.adjudication };
   return { ...report, oos_evidence: oosEvidence, ai_panel };
+}
+async function latestOosEvidenceId(db) {
+  try {
+    const row = await db.prepare("SELECT MAX(id) AS id FROM af_engine_reports").first();
+    return Number(row?.id) || 0;
+  } catch { return 0; }
 }
 async function loadOosEvidence(db) {
   try {
@@ -315,16 +322,24 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     await store.kvSet(db, KEY, state);
   }
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
-    // Backfill the new deliberation stage from already-saved model answers.
-    // This uses no additional inference and does not reset the daily model-call budget.
-    if (state.last_report?.ai_panel &&
-        (!Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
-         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean"))) {
-      const report = backfillDeliberation(state.last_report, await loadOosEvidence(db));
-      const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
-      await store.kvSet(db, KEY, next);
-      await store.log(db, "INFO", "ai_council", "one-time deliberation backfill complete; no additional model inference");
-      return { report, state: next, deliberation_backfill: true };
+    // Refresh saved statistical adjudication when a new OOS report arrives.
+    // Only the indexed MAX(id) is checked each minute; full report rows are read only on change.
+    if (state.last_report?.ai_panel) {
+      const latestId = await latestOosEvidenceId(db);
+      const savedMaxId = Math.max(0, ...(state.last_report.oos_evidence || []).map((r) => Number(r.id) || 0));
+      const oosChanged = latestId > savedMaxId;
+      const legacyReview = !Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
+        (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean");
+      if (oosChanged || legacyReview) {
+        const freshOos = await loadOosEvidence(db);
+        const report = backfillDeliberation(state.last_report, freshOos, oosChanged);
+        const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
+        await store.kvSet(db, KEY, next);
+        await store.log(db, "INFO", "ai_council", oosChanged
+          ? "new OOS evidence adjudicated against matching live symbol/timeframe; no new model inference"
+          : "legacy model reviews reclassified; unstructured prose is not counted as votes");
+        return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged };
+      }
     }
     // One-time activation bridge: if the local report predates external inference,
     // run the three-model panel once without rebuilding metrics or bypassing the
