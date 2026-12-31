@@ -162,6 +162,17 @@ test("unstructured model prose is never counted as a valid council vote", () => 
   assert.match(next.ai_panel.adjudication.disagreement, /اجماع معتبر تشکیل نشد/);
   assert.ok(next.ai_panel.models.every((m) => m.review.structured === false));
 });
+test("deliberation backfill replaces legacy inferred votes even when an old adjudication exists", () => {
+  const prior = { engine_evidence: {}, ai_panel: {
+    adjudication: { model_reviews: 3, stance_counts: { SUPPORT: 0, CONCERN: 3, NEUTRAL: 0 }, disagreement: "old inferred stance" },
+    models: [{ name: "Gemma", status: "OK", finding: "نگران هستم، نمونه کافی نیست.",
+      review: { stance: "CONCERN", strongest_evidence: "", main_concern: "نمونه", validation_step: "بررسی" } }]
+  } };
+  const next = backfillDeliberation(prior, []);
+  assert.equal(next.ai_panel.models[0].review.structured, false);
+  assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 0);
+  assert.match(next.ai_panel.adjudication.disagreement, /اجماع معتبر تشکیل نشد/);
+});
 test("complete structured model reviews are counted, but prose is not", () => {
   const prior = { engine_evidence: {}, ai_panel: { models: [
     { name: "Gemma", status: "OK", finding: "{\"stance\":\"CONCERN\",\"strongest_evidence\":\"داده‌های بسته و معتبر\",\"main_concern\":\"نمونه محدود\",\"validation_step\":\"آزمون چندبخشی\"}" },
