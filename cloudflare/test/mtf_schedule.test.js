@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildMtfScanSchedule } from "../research/mtf-schedule.js";
-import { selectMtfBatch, assessMtfCandleContinuity } from "../src/mtf_service.js";
+import { selectMtfBatch, assessMtfCandleContinuity, mtfRetryDelayMs } from "../src/mtf_service.js";
 
 const stepMs = 5 * 60 * 1000;
 const bars = (count) => Array.from({ length: count }, (_, i) => ({ ts: i * stepMs }));
@@ -125,4 +125,28 @@ test("MTF continuity reports historical and recent gaps separately for both time
   assert.equal(result.historicalGaps, 1);
   assert.equal(result.trendRecentGaps, 0);
   assert.equal(result.entryRecentGaps, 1);
+});
+
+test("MTF retry cooldown backs off persistent recent candle gaps for 30 minutes", () => {
+  assert.equal(mtfRetryDelayMs({ gaps: 1 }), 30 * 60 * 1000);
+  assert.equal(mtfRetryDelayMs({ gaps: 16 }), 30 * 60 * 1000);
+});
+
+test("MTF retry cooldown waits briefly for a missing latest candle", () => {
+  assert.equal(mtfRetryDelayMs({ stale: true, gaps: 0 }), 60 * 1000);
+});
+
+test("MTF retry cooldown has a bounded default for other incomplete evaluations", () => {
+  assert.equal(mtfRetryDelayMs({}), 5 * 60 * 1000);
+});
+
+test("MTF continuity includes bounded recent gap timestamp samples", () => {
+  const make = (gapAt = -1) => Array.from({ length: 70 }, (_, i) => ({
+    ts: (i + (i >= gapAt && gapAt >= 0 ? 1 : 0)) * stepMs,
+    open: 100, high: 101, low: 99, close: 100, volume: 1,
+  }));
+  const result = assessMtfCandleContinuity(make(30), make(35), "5m", "5m", 60);
+  assert.equal(result.trendRecentGapSamples.length, 1);
+  assert.equal(result.entryRecentGapSamples.length, 1);
+  assert.equal(result.trendRecentGapSamples[0].length, 2);
 });
