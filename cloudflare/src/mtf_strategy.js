@@ -49,11 +49,11 @@ export function validateMtfFilters(raw = {}) {
     const [min, max] = MTF_FILTER_LIMITS[key], n = Number(value);
     if (!Number.isFinite(n) || n < min || n > max) throw new Error("MTF filter " + key + " must be between " + min + " and " + max);
   }
-  const out = normalizeMtfFilters(raw);
-  if (out.ema_fast >= out.ema_slow) throw new Error("ema_fast must be lower than ema_slow");
-  if (out.stop_min_atr >= out.stop_max_atr) throw new Error("stop_min_atr must be lower than stop_max_atr");
-  if (out.tp1_r >= out.tp2_r) throw new Error("tp1_r must be lower than tp2_r");
-  return out;
+  const merged = { ...DEFAULT_MTF_FILTERS, ...Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Number(v)])) };
+  if (merged.ema_fast >= merged.ema_slow) throw new Error("ema_fast must be lower than ema_slow");
+  if (merged.stop_min_atr >= merged.stop_max_atr) throw new Error("stop_min_atr must be lower than stop_max_atr");
+  if (merged.tp1_r >= merged.tp2_r) throw new Error("tp1_r must be lower than tp2_r");
+  return normalizeMtfFilters(merged);
 }
 
 export const MTF_PRESETS = Object.freeze({
