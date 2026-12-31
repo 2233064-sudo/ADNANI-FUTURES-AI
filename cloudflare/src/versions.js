@@ -117,6 +117,34 @@ export async function setShadow(db, id, actor) {
   ]);
   return id;
 }
+/** MTF Shadow selection is deliberately separate from the generic engine Shadow pointer. */
+export async function setMtfShadowVersion(db, id, actor) {
+  let next = null;
+  if (id !== null && id !== undefined) {
+    const version = await get(db, Number(id));
+    const snap = validateSnapshot(version.snapshot);
+    if (!Object.hasOwn(snap, "mtf_filters")) throw new VersionError("version has no MTF filter pack");
+    next = Number(id);
+  }
+  const old = await kvGet(db, "mtf:shadow:version", null);
+  const now = new Date().toISOString();
+  const stmts = next === null
+    ? [db.prepare("DELETE FROM af_kv WHERE key=?").bind("mtf:shadow:version"),
+       db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES (?,?,?,?,?)").bind("mtf_shadow", "version", JSON.stringify(old), null, String(actor))]
+    : [db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("mtf:shadow:version", JSON.stringify(next), now),
+       db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor) VALUES (?,?,?,?,?)").bind("mtf_shadow", "version", JSON.stringify(old), JSON.stringify(next), String(actor))];
+  await db.batch(stmts);
+  return next;
+}
+
+export async function mtfShadowVersion(db) {
+  const raw = await kvGet(db, "mtf:shadow:version", null), id = Number(raw);
+  if (!Number.isInteger(id) || id < 1) return null;
+  try {
+    const version = await get(db, id), snap = validateSnapshot(version.snapshot);
+    return Object.hasOwn(snap, "mtf_filters") ? { id, snap } : null;
+  } catch { return null; }
+}
 export async function shadowVersion(db) {
   const r = await db.prepare("SELECT id, snapshot FROM af_config_versions WHERE status='SHADOW' ORDER BY id DESC LIMIT 1").first();
   if (!r) return null;
