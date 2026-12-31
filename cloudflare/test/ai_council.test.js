@@ -84,7 +84,7 @@ test("AI Council sends a new briefing immediately when safety gates change", () 
 
 test("Workers AI panel records only actual model responses", async () => {
   const called = [];
-  const panel = await runExternalPanel({ AI: { async run(model) {
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run(model) {
     called.push(model);
     return { response: "شواهد نیازمند اعتبارسنجی بیشتر است." };
   } } }, evaluateCouncilEvidence(base));
@@ -95,7 +95,7 @@ test("Workers AI panel records only actual model responses", async () => {
 });
 
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
-  const panel = await runExternalPanel({}, evaluateCouncilEvidence(base));
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true" }, evaluateCouncilEvidence(base));
   assert.equal(panel.status, "unavailable");
   assert.equal(panel.success_count, 0);
   assert.ok(panel.models.every((m) => m.status === "UNAVAILABLE"));
