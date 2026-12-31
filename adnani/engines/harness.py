@@ -283,16 +283,25 @@ def paired_bar_diff_vs_baseline(a_trades: list[dict], b_trades: list[dict], fold
     if len(keys) < 100:
         return {"delta_r_per_oos_bar": None, "ci95": None, "p_better": None, "bars": len(keys),
                 "method": "paired_circular_block_bootstrap", "note": "insufficient common OOS bars"}
-    delta = [a.get(k, 0.0) - b.get(k, 0.0) for k in keys]
+    fold_deltas = [
+        [a.get((int(f["fold"]), int(bars[j].i)), 0.0) - b.get((int(f["fold"]), int(bars[j].i)), 0.0)
+         for j in range(f["oos"][0], f["oos"][1])]
+        for f in folds
+    ]
+    fold_deltas = [values for values in fold_deltas if values]
+    delta = [value for values in fold_deltas for value in values]
     mean = sum(delta) / len(delta)
     block = max(2, int(math.sqrt(len(delta))))
     rnd = random.Random(seed)
+    weights = [len(values) for values in fold_deltas]
     draws = []
     for _ in range(n):
         sample = []
         while len(sample) < len(delta):
-            start = rnd.randrange(len(delta))
-            sample.extend(delta[(start + off) % len(delta)] for off in range(block))
+            fold_index = rnd.choices(range(len(fold_deltas)), weights=weights, k=1)[0]
+            values = fold_deltas[fold_index]
+            start = rnd.randrange(len(values))
+            sample.extend(values[(start + off) % len(values)] for off in range(min(block, len(values))))
         sample = sample[:len(delta)]
         draws.append(sum(sample) / len(sample))
     draws.sort()
