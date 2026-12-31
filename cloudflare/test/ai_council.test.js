@@ -61,8 +61,13 @@ test("live council data snapshot refreshes stale market coverage without changin
   assert.equal(next.last_report.ai_panel.models[0].review.stance, "NEUTRAL");
   assert.equal(next.last_report.ai_panel.evidence_snapshot_at, "2026-12-31T00:59:00.000Z");
   assert.notEqual(next.last_report.generated_at, report.generated_at);
-  assert.equal(refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000), next,
-    "unchanged freshness does not rewrite the report on every cron tick");
+  assert.equal(next.last_report.market_data.as_of, new Date(1790000001000).toISOString());
+  assert.equal(next.last_report.evidence_snapshot_at, report.evidence_snapshot_at,
+    "a data-only refresh must not pretend that the AI evidence was rebuilt");
+  const repeated = refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000);
+  assert.notEqual(repeated, next);
+  assert.equal(repeated.last_report.market_data.as_of, new Date(1790000002000).toISOString());
+  assert.equal(repeated.last_report.evidence_snapshot_at, report.evidence_snapshot_at);
 });
 
 test("stale heartbeat, data errors and risk above one percent are visible vetoes", () => {
