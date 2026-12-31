@@ -160,7 +160,7 @@ export async function ensureMtfShadowBaseline(db, actor = "system:mtf-shadow") {
   const retryAt = await kvGet(db, "mtf:shadow:auto_retry_at", null);
   if (retryAt && Date.now() < Date.parse(retryAt)) return null;
   try {
-    const id = await save(db, { label: "MTF baseline shadow", source: "auto-mtf-shadow-baseline", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
+    const id = await save(db, { label: "MTF baseline shadow", source: "manual", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
     await setMtfShadowVersion(db, id, actor);
     return await mtfShadowVersion(db);
   } catch (e) {
