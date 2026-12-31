@@ -213,7 +213,10 @@ export function formatCouncilReport(state, report = state.last_report) {
   }
   if (deliberation) {
     lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `رأی ساختاریافته معتبر: ${deliberation.valid_structured_reviews ?? 0}/3`, `مواضع معتبر: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
-    for (const [id, item] of Object.entries(deliberation.engines || {})) lines.push(`• ${id}: ${item.decision} | زنده ${item.live_trades} معامله | OOS ${item.oos ? `${item.oos.trades} معامله، PF ${item.oos.pf ?? "-"}, امیدریاضی ${item.oos.expectancy_r ?? "-"}` : "فاقد گزارش معتبر"}`);
+    for (const [id, item] of Object.entries(deliberation.engines || {})) {
+      const pairs = (item.oos_pairs || []).map((p) => `${p.symbol}/${p.timeframe}: OOS ${p.oos_trades} معامله، PF ${p.oos_pf ?? "-"}، امیدریاضی ${p.oos_expectancy_r ?? "-"}؛ زنده هم‌نماد ${p.live_trades} معامله؛ ${p.decision}`).join(" | ");
+      lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}`);
+    }
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
   else {
