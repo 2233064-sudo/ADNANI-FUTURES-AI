@@ -42,8 +42,9 @@ test("report explicitly distinguishes local-only council from connected external
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
-  assert.match(html, /صدور سیگنال پژوهشی با اجماع سه مدل/);
-  assert.match(html, /ارتقای خودکار موتورهای Shadow: <b>غیرفعال/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>غیرفعال/);
+  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
+  assert.match(html, /موتورهای Shadow: <b>فقط پژوهشی/);
 });
 
 test("specialist roles use independent Shadow engine evidence without granting promotion", () => {
@@ -148,7 +149,8 @@ test("live safety refresh updates owner pause and autonomous status without chan
   assert.equal(refreshed.last_report.seats.find((s) => s.id === "risk").status, "GUARDED");
   assert.equal(refreshed.last_report.ai_panel.models[0].review.stance, "CONCERN");
   const html = formatCouncilReport(refreshed);
-  assert.match(html, /فعال، مشروط به اجماع و کنترل ریسک/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>فعال/);
+  assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
   assert.match(html, /مکث ایمنی مالک: <b>خاموش/);
   const unsafe = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1.5 }, true, 1790000002000);
   assert.equal(unsafe.last_report.gates.risk_safe, false);
