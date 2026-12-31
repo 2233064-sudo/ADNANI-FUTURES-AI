@@ -9,6 +9,8 @@ on:
       - "**/*.py"
       - "requirements*.txt"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/fresh-oos-research.yml"
+      - "scripts/**"
 permissions:
   contents: read
 concurrency:
