@@ -12,8 +12,10 @@ crons = ["*/1 * * * *"]
 [vars]
 ADMIN_TELEGRAM_IDS = "1729032800"
 PUBLIC_BASE_URL = "https://adnani-kucoin-staging.tir140412.workers.dev"
-# AI Council intentionally uses Cloudflare Workers AI only; external paid providers are not connected.
+# AI Council uses Workers AI on the confirmed Workers Free plan only.
+# Free-tier over-quota inference fails closed; do not upgrade or attach paid providers.
 AI_COUNCIL_AUTONOMOUS_ISSUANCE = "true"
+AI_COUNCIL_EXTERNAL_ENABLED = "true"
 
 [[d1_databases]]
 binding = "DB"
