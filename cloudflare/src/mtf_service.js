@@ -15,16 +15,26 @@ import { simulate } from "./sim.js";
 export function assessMtfCandleContinuity(trendCandles, entryCandles, trendTf, entryTf, windowSize = 60) {
   const trendWindow = (Array.isArray(trendCandles) ? trendCandles : []).slice(-windowSize);
   const entryWindow = (Array.isArray(entryCandles) ? entryCandles : []).slice(-windowSize);
-  const trendRecentGaps = findGaps(trendWindow, trendTf).length;
-  const entryRecentGaps = findGaps(entryWindow, entryTf).length;
+  const trendRecentGapPairs = findGaps(trendWindow, trendTf);
+  const entryRecentGapPairs = findGaps(entryWindow, entryTf);
+  const trendRecentGaps = trendRecentGapPairs.length;
+  const entryRecentGaps = entryRecentGapPairs.length;
   const trendAllGaps = findGaps(Array.isArray(trendCandles) ? trendCandles : [], trendTf).length;
   const entryAllGaps = findGaps(Array.isArray(entryCandles) ? entryCandles : [], entryTf).length;
   return {
     trendWindow, entryWindow,
     recentGaps: trendRecentGaps + entryRecentGaps,
     historicalGaps: Math.max(0, trendAllGaps - trendRecentGaps) + Math.max(0, entryAllGaps - entryRecentGaps),
-    trendRecentGaps, entryRecentGaps, windowSize,
+    trendRecentGaps, entryRecentGaps, trendRecentGapSamples: trendRecentGapPairs.slice(0, 5),
+    entryRecentGapSamples: entryRecentGapPairs.slice(0, 5), windowSize,
   };
+}
+
+/** Back off on persistent candle gaps; do not spend D1 writes retrying the same broken window every 5m. */
+export function mtfRetryDelayMs({ stale = false, gaps = 0 } = {}) {
+  if (Number(gaps) > 0) return 30 * 60 * 1000;
+  if (stale) return 60 * 1000;
+  return 5 * 60 * 1000;
 }
 
 export function selectMtfBatch(symbols, { lastBars = {}, retryAfter = {}, expectedBar, maxSymbols = 10, cursor = 0, now = Date.now() } = {}) {
@@ -141,7 +151,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       }
       let signal = null, issueReason = d.reason || "بدون تریگر";
       let completeEvaluation = !stale && !gaps;
-      let retryDelayMs = 5 * 60 * 1000;
+      let retryDelayMs = mtfRetryDelayMs({ stale, gaps });
       if (d.decision === "LONG" || d.decision === "SHORT") {
         const [contract, funding] = await Promise.all([
           kc.contract(symbol, 0, 5000).catch(() => null),
@@ -172,7 +182,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       }
       await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
-          JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps, historical_gaps: historicalGaps, validation_bars: continuity.windowSize, trend_recent_gaps: continuity.trendRecentGaps, entry_recent_gaps: continuity.entryRecentGaps }),
+          JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps, historical_gaps: historicalGaps, validation_bars: continuity.windowSize, trend_recent_gaps: continuity.trendRecentGaps, entry_recent_gaps: continuity.entryRecentGaps, trend_gap_samples: continuity.trendRecentGapSamples, entry_gap_samples: continuity.entryRecentGapSamples, latest_trend_bar: trendCandles.at(-1)?.ts ?? null, expected_trend_bar: trendEnd, latest_entry_bar: entryCandles.at(-1)?.ts ?? null, expected_entry_bar: entryEnd, stale, late_minutes: Math.round(lateMin * 10) / 10, retry_delay_ms: completeEvaluation ? 0 : retryDelayMs }),
           0).run();
       out.scanned++;
     } catch (e) {
