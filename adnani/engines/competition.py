@@ -74,7 +74,8 @@ def verdict(ev, base_rs, paired_cmp=None, p_bonf_alpha: float = 0.05, n_tests: i
         reasons.append("not better than baseline with 95% confidence (trade bootstrap)")
     if paired_cmp is None or paired_cmp["ci95"] is None or paired_cmp["ci95"][0] <= 0:
         reasons.append("paired same-candle block-bootstrap does not prove positive edge over baseline")
-    return dict(vd, bootstrap_p=p, expectancy_ci95=ci, t_stat=h.t_stat(rs), vs_baseline=cmp,
+    return dict(vd, bootstrap_p=p, bootstrap_p_adjusted=None if p is None else round(min(1.0, p * n_tests), 4),
+                multiple_testing_tests=n_tests, expectancy_ci95=ci, t_stat=h.t_stat(rs), vs_baseline=cmp,
                 paired_vs_baseline=paired_cmp,
                 status="ELIGIBLE_FOR_SHADOW_PROMOTION" if not reasons else "REJECTED", reasons=reasons)
 
@@ -149,6 +150,7 @@ def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int
             "oos": ev["oos"], "is_last_fold": ev["is_last"], "folds": ev["folds"],
             "verdict": engine_verdict,
             "by_direction": h.by_key(tr, "direction"), "by_regime": h.by_key(tr, "regime"),
+            "by_reason": h.by_key(tr, "why"),
             "monte_carlo": v.monte_carlo(tr) if len(tr) >= 10 else None,
         }
     # risk-parameter sensitivity: does the ranking survive small changes of the exit geometry?
