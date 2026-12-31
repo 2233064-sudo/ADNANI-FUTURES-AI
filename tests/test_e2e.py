@@ -74,7 +74,17 @@ def test_candle_failure_logged(dbp, real):
         assert conn.execute("SELECT COUNT(*) FROM scan_log WHERE decision='ERROR'").fetchone()[0] >= 1
 
 
-def test_signal_issued_and_notified(dbp, real):
+def test_signal_issued_and_notified(dbp, real, monkeypatch):
+    # Keep the recorded candle fixture aligned with scanner time. Without this,
+    # sync_candles requests data relative to wall-clock time and the old fixture
+    # expires, leaving no scan_log row to assert against.
+    from adnani import marketdata as md
+    from adnani.exchange.kucoin import tf_ms
+    original_sync = md.sync_candles
+    fixture_now = real["1h"][-1].ts + 2 * tf_ms("1h")
+    def sync_at_fixture_time(client, db_path, symbol, tf, bars=500, now_ms=None):
+        return original_sync(client, db_path, symbol, tf, bars, now_ms=fixture_now)
+    monkeypatch.setattr(md, "sync_candles", sync_at_fixture_time)
     st = SettingsStore(dbp)
     st.set("symbols", ["XBTUSDTM"], "t")
     st.set("timeframes", ["1h"], "t")
