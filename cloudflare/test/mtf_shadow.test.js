@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import { recordMtfShadow } from "../src/mtf_service.js";
-import { save, setMtfShadowVersion, mtfShadowVersion, ensureMtfShadowBaseline } from "../src/versions.js";
+import { save, setMtfShadowVersion, mtfShadowVersion, ensureMtfShadowBaseline, mtfShadowReport } from "../src/versions.js";
 
 const skip = !sqliteAvailable && "node:sqlite unavailable";
 test("MTF shadow stores decisions separately and resolves outcomes with the shared simulator", { skip }, async () => {
@@ -83,5 +83,20 @@ test("MTF Shadow does not persist no-trade rows when no candidate exists", { ski
     assert.equal(result.decision, "NO_TRADE");
     assert.equal(result.persisted, false);
     assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM af_mtf_shadow WHERE version_id=9").get().n, 0);
+  } finally { db.raw.close(); }
+});
+
+
+test("MTF Shadow candidate totals exclude legacy no-trade rows", { skip }, async () => {
+  const db = makeD1();
+  try {
+    db.raw.prepare("INSERT INTO af_mtf_shadow(version_id,profile,symbol,timeframe,bar_time,decision,reason,expiry_bars,status) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(10, "scalp", "BTCUSDTM", "1m", 0, "NO_TRADE", "legacy no-trade row", 48, "NONE");
+    db.raw.prepare("INSERT INTO af_mtf_shadow(version_id,profile,symbol,timeframe,bar_time,decision,reason,entry,stop_loss,tp1,tp2,expiry_bars,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(10, "scalp", "BTCUSDTM", "1m", 60000, "LONG", "candidate", 100, 98, 102, 104, 48, "OPEN");
+    const report = await mtfShadowReport(db, 10);
+    assert.equal(report.evaluations, null);
+    assert.equal(report.candidate_records, 1);
+    assert.equal(report.decisions, 1);
   } finally { db.raw.close(); }
 });
