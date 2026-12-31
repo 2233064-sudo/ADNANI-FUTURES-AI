@@ -1,0 +1,49 @@
+name: isolated-mtf-filter-research
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mtf-research-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build generated Cloudflare modules
+        working-directory: cloudflare
+        run: node build.mjs
+      - name: Run existing Cloudflare regression tests
+        working-directory: cloudflare
+        run: node --test test/*.test.js
+      - name: Run 90-day MTF walk-forward research on three liquid symbols
+        env:
+          DAYS: "90"
+          FOLDS: "4"
+          TAKER_FEE: "0.0006"
+          SLIPPAGE_BPS: "3"
+          EXPIRY_BARS: "24"
+          COOLDOWN_BARS: "3"
+          MAX_DAILY_LOSS_R: "3"
+        run: |
+          set -euo pipefail
+          for symbol in XBTUSDTM ETHUSDTM SOLUSDTM; do
+            echo "=== MTF research: $symbol ==="
+            SYMBOL="$symbol" node cloudflare/research/mtf-optimize.mjs
+          done
+      - name: Upload research reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtf-filter-optimization-three-symbols
+          path: artifacts/mtf-optimization-*.json
+          if-no-files-found: warn
+          retention-days: 30
