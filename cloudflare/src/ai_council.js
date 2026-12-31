@@ -251,7 +251,8 @@ export function formatCouncilReport(state, report = state.last_report) {
   const panel = report?.ai_panel;
   const deliberation = report?.ai_panel?.adjudication;
   const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`,
-    `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || report?.generated_at || state.last_cycle_at || "نامشخص"}`,
+    `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || "نامشخص؛ زمان snapshot مدل‌ها ثبت نشده است"}`,
+    `آخرین به‌روزرسانی گزارش تجمیعی: ${report?.generated_at || "نامشخص"}`,
     "━━━━━━━━━━━━━━"];
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");

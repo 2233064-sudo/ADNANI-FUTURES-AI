@@ -427,3 +427,14 @@ test("OOS report distinguishes standalone positive edge from rejection versus Ba
   assert.match(html, /paired same-candle block-bootstrap does not prove positive edge over baseline/);
   assert.match(html, /REJECTED یعنی شروط ارتقا/);
 });
+
+
+test("missing model evidence snapshot is never replaced with a newer aggregate report timestamp", () => {
+  const report = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T12:38:19.242Z", ai_panel: {
+    success_count: 3, valid_review_count: 3, checked_at: "2026-12-31T12:12:14.660Z", evidence_snapshot_at: null, models: []
+  } };
+  const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_cycle_at: "2026-12-31T01:03:02.029Z", last_report: report });
+  assert.match(html, /زمان مبنای شواهد مدل‌ها: نامشخص؛ زمان snapshot مدل‌ها ثبت نشده است/);
+  assert.match(html, /آخرین به‌روزرسانی گزارش تجمیعی: 2026-12-31T12:38:19.242Z/);
+  assert.doesNotMatch(html, /زمان مبنای شواهد مدل‌ها: 2026-12-31T12:38:19.242Z/);
+});
