@@ -179,6 +179,11 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
     closed_candles: candles.map((c) => ({ ts:Number(c.ts),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close),volume:Number(c.volume)||0 })),
   };
 
+  const candidateText = JSON.stringify(candidate);
+  if (candidateText.length > 12000) {
+    return { allowed: false, reason: "candidate evidence exceeds the 12000-character free-tier payload limit" };
+  }
+
   // Hard cap: exactly one candidate panel per UTC day (three model calls total).
   // Atomic reservation prevents parallel cron/manual/mode scans multiplying free-tier use.
   const day = new Date(now).toISOString().slice(0, 10);
@@ -202,15 +207,18 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
   ];
   const reviews = await Promise.allSettled(MODELS.map(async (model, i) => {
     const prompt = [
-      "Review this exact deterministic research candidate using only the supplied closed candles.",
-      "Vote only SUPPORT_LONG, SUPPORT_SHORT, REJECT, or ABSTAIN. Support only the exact supplied direction.",
-      "Never change or propose entry, stop loss, targets, leverage, size, or risk. Never place orders.",
-      "If evidence is insufficient, vote ABSTAIN. Return only JSON with candidate_id, vote, reason.",
-      lenses[i], JSON.stringify(candidate),
+      "تو داور مستقل و بدبین یک بررسی پژوهشی هستی.",
+      "فقط همین نامزد و کندل‌های بسته‌شده را بررسی کن؛ واقعیت تازه نساز.",
+      "شناسه candidate_id را دقیقاً و بدون تغییر از داده کپی کن.",
+      "vote فقط یکی از SUPPORT_LONG، SUPPORT_SHORT، REJECT یا ABSTAIN باشد؛ فقط جهت دقیق نامزد را تأیید کن.",
+      "هرگز Entry، حدضرر، هدف، اهرم، اندازه یا ریسک را تغییر نده و سفارش ثبت نکن.",
+      "اگر شواهد کافی نیست، ABSTAIN بده. فقط JSON با کلیدهای candidate_id، vote و reason برگردان.",
+      "reason یک جمله کوتاه فارسی و حداکثر ۸۰ نویسه باشد؛ Markdown و متن اضافی ممنوع است.",
+      lenses[i], candidateText,
     ].join("\n\n");
     const result = await env.AI.run(model.id, {
       messages: [
-        { role: "system", content: "You are an independent skeptical reviewer. Answer in Persian. Output only JSON." },
+        { role: "system", content: "فقط فارسی پاسخ بده. شناسه نامزد را دقیقاً حفظ کن و فقط یک JSON معتبر و کوتاه برگردان." },
         { role: "user", content: prompt },
       ],
       max_tokens: 120, temperature: 0.1,

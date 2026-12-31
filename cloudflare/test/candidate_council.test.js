@@ -26,6 +26,67 @@ test("candidate inference fails closed unless the separate external free-tier ga
   assert.equal(calls, 0);
 });
 
+test("candidate panel uses compact JSON-only prompts and accepts three exact structured votes", async () => {
+  const state = {
+    enabled: true,
+    last_report: {
+      gates: { data_healthy: true, risk_safe: true, sample_sufficient: true, evidence_positive: true },
+      engine_evidence: { baseline: { trades: 40, profit_factor: 1.2, expectancy_r: 0.1 } },
+      oos_evidence: [{
+        id: 8, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h",
+        status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+        oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17], expectancy_ci95: { lower: 0.02 } },
+        verdict: { bootstrap_p: 0.03 },
+      }],
+    },
+  };
+  const oosRow = {
+    id: 8, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h",
+    status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    oos: JSON.stringify({ trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17], expectancy_ci95: { lower: 0.02 } }),
+    verdict: JSON.stringify({ bootstrap_p: 0.03 }),
+  };
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          if (sql.includes("SELECT value FROM af_kv WHERE key=?")) {
+            return { async first() { return { value: JSON.stringify(state) }; } };
+          }
+          if (sql.includes("FROM af_engine_reports")) {
+            return { async first() { return oosRow; } };
+          }
+          if (sql.includes("FROM af_engine_shadow")) {
+            return { async first() { return { trades: 42, gross_win_r: 54, gross_loss_r: 40, expectancy_r: 0.11 }; } };
+          }
+          return { async first() { return null; }, async run() { return { meta: { changes: 1 } }; } };
+        },
+      };
+    },
+  };
+  const result = await runCandidateCouncil({
+    AI_COUNCIL_AUTONOMOUS_ISSUANCE: "true",
+    AI_COUNCIL_EXTERNAL_ENABLED: "true",
+    AI: { async run(model, options) {
+      calls.push({ model, options });
+      return { response: JSON.stringify({
+        candidate_id: "baseline|BTCUSDTM|1h|1000|LONG",
+        vote: "SUPPORT_LONG",
+        reason: "ساختار کندل‌های بسته با جهت نامزد هم‌سو است.",
+      }) };
+    } },
+  }, db, {
+    symbol: "BTCUSDTM", timeframe: "1h", decision: "LONG", bar_time: 1000,
+    levels: { entry: 100, stop_loss: 99, tp1: 102, tp2: 104 },
+  }, [{ ts: 1000, open: 100, high: 101, low: 99, close: 100, volume: 10 }], 3601000);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((call) => call.options.max_tokens === 120));
+  assert.ok(calls.every((call) => call.options.messages[1].content.includes("حداکثر ۸۰ نویسه")));
+  assert.equal(result.allowed, true);
+  assert.equal(result.adjudication.unanimous, true);
+});
+
 test("only unanimous same-direction support is accepted", () => {
   const result = adjudicateCandidate(candidate, votes(["SUPPORT_LONG", "SUPPORT_LONG", "SUPPORT_LONG"]));
   assert.equal(result.unanimous, true);

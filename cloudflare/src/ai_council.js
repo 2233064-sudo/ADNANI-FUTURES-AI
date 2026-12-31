@@ -318,16 +318,19 @@ export async function runExternalPanel(env, report) {
   ];
   const results = await Promise.allSettled(AI_MODELS.map(async (model, index) => {
     // All models receive the same frozen evidence and none of the other reviews.
-    const prompt = ["You are an independent reviewer in the ADNANI Futures research council.",
-      "Review only the verified evidence below. Do not invent market facts or metrics.",
-      "Do not recommend LONG/SHORT entries. Do not authorize trades, configuration changes, or engine promotion.",
+    const prompt = [
+      "نقش: داور مستقل شورای پژوهشی ADNANI FUTURES.",
+      "فقط شواهد تأییدشده زیر را بررسی کن؛ هیچ عدد یا واقعیت تازه‌ای نساز.",
+      "هیچ پیشنهاد LONG/SHORT، سفارش، تغییر تنظیمات یا فعال‌سازی موتور نده.",
       lenses[index],
-      'Return ONLY valid JSON: {"stance":"SUPPORT|CONCERN|NEUTRAL","strongest_evidence":"...","main_concern":"...","validation_step":"..."}',
-      evidenceText].join("\n\n");
+      'فقط یک شیء JSON معتبر با دقیقاً این کلیدها برگردان: stance (SUPPORT یا CONCERN یا NEUTRAL)، strongest_evidence، main_concern، validation_step.',
+      "تمام مقدارها فارسی و بسیار کوتاه باشند؛ هر مقدار حداکثر ۸۰ نویسه. Markdown، کدبلاک یا توضیح بیرون JSON ممنوع است.",
+      evidenceText
+    ].join("\n\n");
     const response = await env.AI.run(model.id, { messages: [
-      { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
+      { role: "system", content: "فقط فارسی پاسخ بده. خروجی فقط یک JSON معتبر، کوتاه و بدون Markdown باشد." },
       { role: "user", content: prompt }
-    ], max_tokens: 180, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 120, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
     const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
     const finding = typeof rawFinding === "string" ? rawFinding :
       rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
