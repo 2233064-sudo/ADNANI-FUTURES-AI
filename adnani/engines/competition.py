@@ -62,8 +62,8 @@ def load(db_path: Path, symbol: str, tf: str, days: int, client=None):
 def verdict(ev, base_rs, paired_cmp=None, p_bonf_alpha: float = 0.05, n_tests: int = 1) -> dict:
     vd = v.stability_verdict(ev)
     rs = [t["result_r"] for t in ev["trades"]]
-    p = h.bootstrap_mean_p(rs)
-    ci = h.bootstrap_mean_ci(rs)
+    p = h.bootstrap_trade_mean_p(ev["trades"])
+    ci = h.bootstrap_trade_mean_ci(ev["trades"])
     cmp = h.diff_vs_baseline(rs, base_rs)
     reasons = list(vd["reasons"])
     if p is None or p * n_tests >= p_bonf_alpha:
@@ -136,12 +136,12 @@ def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int
     for name, ev in evs.items():
         tr = ev["trades"]
         rs = [t["result_r"] for t in tr]
-        ev["oos"]["expectancy_ci95"] = h.bootstrap_mean_ci(rs)
-        ev["oos"]["bootstrap_method"] = "iid_trade_percentile_bootstrap"
+        ev["oos"]["expectancy_ci95"] = h.bootstrap_trade_mean_ci(tr)
+        ev["oos"]["bootstrap_method"] = "fold_stratified_circular_block_bootstrap"
         paired = None if name == "baseline" else h.paired_bar_diff_vs_baseline(tr, evs["baseline"]["trades"], fl, bars)
         engine_verdict = (verdict(ev, base_rs, paired_cmp=paired, n_tests=n_tests) if name != "baseline"
-                          else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_mean_p(base_rs),
-                                    expectancy_ci95=h.bootstrap_mean_ci(base_rs), t_stat=h.t_stat(base_rs)))
+                          else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_trade_mean_p(tr),
+                                    expectancy_ci95=h.bootstrap_trade_mean_ci(tr), t_stat=h.t_stat(base_rs)))
         if name == "D_orderflow" and not tr:
             engine_verdict = dict(engine_verdict, status="INSUFFICIENT_SAMPLE",
                                   reasons=list(engine_verdict.get("reasons", [])) +
