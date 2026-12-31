@@ -79,7 +79,7 @@ for(let i=entry.length-1;i>0;i--){
 }
 function runSegment(filters, from, to) {
   const trades=[]; let busyUntil=-1; const dailyR=new Map();
-  const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0};
+  const diagnostics={skipped_entry_gap_windows:0,skipped_trend_gap_windows:0,unresolved_at_gap:0,unresolved_at_window_end:0};
   for(let i=from;i<to;i++){
     if(i<=busyUntil)continue;
     const c=entry[i], now=c.ts+step, tc=trendAt(now);
@@ -95,7 +95,13 @@ function runSegment(filters, from, to) {
     const futureEnd=Math.min(to,gapAt);
     const future=entry.slice(i+1,futureEnd);
     const r=simulate(d.decision,d.entry,d.stop_loss,d.tp1,d.tp2,now,future,expiryBars,{fee,slipBps:slippageBps,funding,finalize:false,expire:false});
-    if(r.result_r===null){if(gapAt<to)diagnostics.unresolved_at_gap++;break;}
+    if(r.result_r===null){
+      if(gapAt<to) diagnostics.unresolved_at_gap++;
+      else diagnostics.unresolved_at_window_end++;
+      // An unresolved position must block every later entry in this segment.
+      // Never allow overlapping trades merely because the fold boundary arrived first.
+      break;
+    }
     trades.push({symbol,direction:d.decision,result_r:r.result_r,status:r.status,entry_ts:now,exit_ts:r.exit_ts,net_rr:d.net_rr,sl_atr:d.sl_atr});
     const exitDay=new Date(r.exit_ts).toISOString().slice(0,10);
     dailyR.set(exitDay,(dailyR.get(exitDay)||0)+r.result_r);
@@ -151,7 +157,7 @@ if(betterFolds<Math.ceil(folds*0.75))reasons.push(`Selected candidate beats base
 if(modalShare<0.5)reasons.push(`Parameter selection unstable; modal candidate in ${Math.round(modalShare*100)}% folds`);
 const report={
  generated_at:new Date().toISOString(),symbol,timeframe:tf,trend_timeframe:htf,days,fee,slippage_bps:slippageBps,issuance_window_bars:expiryBars,position_expiry:"disabled_after_entry (matches live tracker)",cooldown_bars:cooldownBars,max_daily_loss_r:maxDailyLossR,
- data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle"},
+ data:{entry_candles:entry.length,trend_candles:trend.length,funding_points:funding.length,gaps,policy:"skip any decision window with a gap; truncate trade simulation at the next missing candle or fold boundary; unresolved positions block later entries within that segment"},
  method:"Production evaluateMtf + production simulate; closed candles only; live no-expiry-after-entry lifecycle; fee/slippage/historical funding; anchored purged walk-forward; each fold selects only from its own IS window and evaluates only that fold later in time; no pooled modal-candidate replay; no settings writes.",
  baseline_oos:baseM,candidate_oos:candidateM,folds:foldRows,selection_frequency:freq,modal_candidate:modal?.[0]||null,modal_share:modalShare,candidate_oos_policy:"fold_specific_walk_forward_selection",selection_min_trades:5,selection_score:"IS expectancy_r; requires finite positive PF and at least five closed IS trades",
  verdict:reasons.length?"REJECTED":"APPROVABLE_FOR_SHADOW_ONLY",reasons,applied:false
