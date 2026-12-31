@@ -24,14 +24,30 @@ export async function liveStats(db, days = 90) {
     const res = mine.filter((r) => RESOLVED.includes(r.status));
     const byReg = {};
     for (const rg of [...REGIMES, "UNKNOWN"]) { const x = res.filter((r) => r.regime === rg); if (x.length) byReg[rg] = stats(x); }
+    const pairs = new Map();
+    for (const row of mine) {
+      const key = [row.symbol, row.timeframe].join("|");
+      if (!pairs.has(key)) pairs.set(key, []);
+      pairs.get(key).push(row);
+    }
+    const by_pair = Object.fromEntries([...pairs.entries()].map(([key, rows]) => {
+      const settled = rows.filter((r) => RESOLVED.includes(r.status));
+      return [key, { symbol: rows[0].symbol, timeframe: rows[0].timeframe, evaluations: rows.length,
+        signals: rows.filter((r) => r.decision !== "NO_TRADE").length, ...stats(settled) }];
+    }));
     out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
-      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg,
+      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair,
       long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
   }
   const b = out.baseline;
   for (const e of Object.keys(out)) {
     const x = out[e];
     x.delta_expectancy_vs_baseline = e === "baseline" || x.expectancy_r === null || b.expectancy_r === null ? null : x.expectancy_r - b.expectancy_r;
+    for (const [key, pair] of Object.entries(x.by_pair)) {
+      const basePair = b.by_pair[key];
+      pair.delta_expectancy_vs_baseline = e === "baseline" || !basePair || pair.expectancy_r === null || basePair.expectancy_r === null
+        ? null : pair.expectancy_r - basePair.expectancy_r;
+    }
   }
   const regimes = {};
   for (const r of rows) if (r.engine === "baseline") regimes[r.regime || "UNKNOWN"] = (regimes[r.regime || "UNKNOWN"] || 0) + 1;
