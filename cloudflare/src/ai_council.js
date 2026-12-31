@@ -74,6 +74,8 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   const changed = previous.enabled !== marketData?.enabled ||
     previous.healthy !== marketData?.healthy ||
     previous.universe_symbols !== marketData?.universe_symbols ||
+    previous.expected_bar !== marketData?.expected_bar ||
+    JSON.stringify(previous.stale_sample || []) !== JSON.stringify(marketData?.stale_sample || []) ||
     previous.fresh_symbols !== marketData?.fresh_symbols ||
     previous.stale_symbols !== marketData?.stale_symbols ||
     previous.missing_symbols !== marketData?.missing_symbols ||
