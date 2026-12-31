@@ -59,7 +59,7 @@ export const HELP_TEXT = `ADNANI FUTURES AI – ربات سیگنال پژوهش
 /reset ID|all – بازگشت به پیش‌فرض
 /settings – تنظیمات موتور و ریسک
 /symbols [set XBTUSDTM ETHUSDTM]   /timeframes [set 1h 4h]
-/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters و /mtf set
+/pattern – استراتژی خطوط + کپی الگو | /mtf – موتور چندتایم‌فریمی | /mtf filters، /mtf set و /mtf shadow start
 /pattern backtest start – بک‌تست تایم‌فریم فعال | /pattern backtest start 5m – مقایسه مستقل ۵ دقیقه‌ای | /pattern backtest status – گزارش پیشرفت | /pattern backtest history – سابقه اجراها
 /engines – وضعیت موتورهای Shadow و AI (فقط مدیر)
 /ai status – وضعیت شورای هوش مصنوعی؛ دکمه اختصاصی برای روشن/خاموش کردن
