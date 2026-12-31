@@ -11,7 +11,7 @@ const MODELS = [
   { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
 ];
 
-export function councilEngineQualification(councilState, engineId = "baseline") {
+export function councilEngineQualification(councilState, engineId = "baseline", currentBaselineEvidence = undefined) {
   const research = councilState?.last_report;
   const gates = research?.gates || {};
   if (councilState?.enabled !== true || !research || gates.data_healthy !== true || gates.risk_safe !== true ||
@@ -25,9 +25,14 @@ export function councilEngineQualification(councilState, engineId = "baseline") 
     }
     return { allowed: false, reason: `engine ${engineId} requires explicit owner review before promotion` };
   }
-  const baseline = research.engine_evidence?.baseline;
+  // Candidate issuance must use a fresh D1 aggregate, not the council's daily
+  // snapshot. An omitted argument is retained for pure unit/backfill callers;
+  // the runtime always supplies the live aggregate and fails closed on query errors.
+  const baseline = currentBaselineEvidence === undefined
+    ? research.engine_evidence?.baseline
+    : currentBaselineEvidence;
   if (!baseline || Number(baseline.trades) < 30 || !(Number(baseline.profit_factor) > 1) || !(Number(baseline.expectancy_r) > 0)) {
-    return { allowed: false, reason: "baseline engine has insufficient or non-positive live research evidence" };
+    return { allowed: false, reason: "baseline current forward-shadow evidence is insufficient or non-positive" };
   }
   // Shadow/live metrics are not OOS proof. Require a separately persisted, fully
   // qualified baseline OOS report before any autonomous candidate review can run.
@@ -98,7 +103,31 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
   const councilRow = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind("ai:council:state").first();
   let councilState = null;
   try { councilState = JSON.parse(councilRow?.value || "null"); } catch {}
-  const qualification = councilEngineQualification(councilState, engineId);
+  let currentBaselineEvidence = undefined;
+  if (engineId === "baseline") {
+    try {
+      const since = new Date(now - 90 * 86400000).toISOString();
+      const live = await db.prepare(
+        "SELECT COUNT(*) AS trades, " +
+        "SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, " +
+        "SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, " +
+        "AVG(result_r) AS expectancy_r " +
+        "FROM af_engine_shadow WHERE engine='baseline' AND created_at>=? " +
+        "AND status IN ('SL','TP1_BE','TP1_TP2','TP2','EXPIRED','TP1_EXPIRED') AND result_r IS NOT NULL"
+      ).bind(since).first();
+      const grossWin = Number(live?.gross_win_r) || 0;
+      const grossLoss = Number(live?.gross_loss_r) || 0;
+      currentBaselineEvidence = {
+        trades: Number(live?.trades) || 0,
+        profit_factor: grossLoss > 0 ? grossWin / grossLoss : null,
+        expectancy_r: live?.expectancy_r == null ? null : Number(live.expectancy_r),
+        as_of: new Date(now).toISOString(),
+      };
+    } catch {
+      currentBaselineEvidence = null;
+    }
+  }
+  const qualification = councilEngineQualification(councilState, engineId, currentBaselineEvidence);
   if (!qualification.allowed) return qualification;
   const candidate = {
     id: [engineId, draft.symbol, draft.timeframe, barTime, direction].join("|"),
