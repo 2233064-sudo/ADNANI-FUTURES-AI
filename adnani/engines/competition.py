@@ -15,7 +15,7 @@ from pathlib import Path
 from .. import marketdata as md
 from ..backtest.engine import precompute
 from ..backtest.metrics import metrics
-from ..exchange.kucoin import tf_ms
+from ..exchange.kucoin import KuCoinFuturesClient, tf_ms
 from ..filters.library import HTF_MAP
 from ..research import validation as v
 from ..settings_store import SettingsStore
@@ -30,15 +30,31 @@ TF_ROLE = {"1d": "direction / regime", "4h": "direction / regime", "1h": "setup 
 ML_KINDS = ("lgbm", "rf", "logit")
 
 
-def load(db_path: Path, symbol: str, tf: str, days: int):
+def load(db_path: Path, symbol: str, tf: str, days: int, client=None):
+    keys = MTF_KEYS.get(tf, ("4h", "1d"))
+    htf_keys = sorted(k for k in set(keys) | {HTF_MAP.get(tf)} if k)
+    if client is not None:
+        # Explicit refresh path for auditable OOS runs. Never anchor a report to
+        # an old cache tail: use exchange server time and refill every required
+        # timeframe plus funding before computing folds.
+        end = client.server_time()
+        start = end - days * 86_400_000
+        candles = md.history(client, db_path, symbol, tf, start - 300 * tf_ms(tf), end)
+        if not candles:
+            raise ValueError(f"KuCoin returned no {symbol} {tf} candles for refreshed research")
+        htf = {
+            k: md.history(client, db_path, symbol, k, start - 300 * tf_ms(k), end)
+            for k in htf_keys
+        }
+        funding = md.sync_funding(client, db_path, symbol, candles[0].ts - 86_400_000, end + tf_ms(tf))
+        return candles, htf, funding, keys, start
     c_all = md.load_candles(db_path, symbol, tf)
     if not c_all:
-        raise ValueError(f"no cached {symbol} {tf} candles; fetch first")
+        raise ValueError(f"no cached {symbol} {tf} candles; use --refresh to fetch first")
     end = c_all[-1].ts
     start = end - days * 86_400_000
     candles = [c for c in c_all if c.ts >= start - 300 * tf_ms(tf)]
-    keys = MTF_KEYS.get(tf, ("4h", "1d"))
-    htf = {k: md.load_candles(db_path, symbol, k) for k in set(keys) | {HTF_MAP.get(tf)} if k}
+    htf = {k: md.load_candles(db_path, symbol, k) for k in htf_keys}
     funding = md.load_funding(db_path, symbol, candles[0].ts - 86_400_000, end + tf_ms(tf))
     return candles, htf, funding, keys, start
 
@@ -58,12 +74,13 @@ def verdict(ev, base_rs, p_bonf_alpha: float = 0.05, n_tests: int = 1) -> dict:
 
 
 def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int = 4, is_ratio: float = 0.5,
-        ml: bool = True, progress=None, n_tests: int = 1) -> dict:
+        ml: bool = True, progress=None, n_tests: int = 1, refresh: bool = False) -> dict:
     t0 = time.time()
     days = days or DEFAULT_DAYS.get(tf, 180)
     snap = SettingsStore(db_path).snapshot()
     s = snap["settings"]
-    candles, htf, funding, keys, start = load(db_path, symbol, tf, days)
+    client = KuCoinFuturesClient() if refresh else None
+    candles, htf, funding, keys, start = load(db_path, symbol, tf, days, client=client)
     first = next(k for k, c in enumerate(candles) if c.ts >= start)
     filt_htf = {HTF_MAP[tf]: htf[HTF_MAP[tf]]} if HTF_MAP.get(tf) in htf else {}
     bars = precompute(symbol, tf, candles, filt_htf, funding, snap["filters"], start=max(first, 210), progress=progress)
