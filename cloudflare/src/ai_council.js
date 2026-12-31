@@ -4,7 +4,13 @@ import * as store from "./store.js";
 import { liveStats } from "./api_engines.js";
 const KEY = "ai:council:state";
 const INTERVAL_MS = 15 * 60 * 1000;
-const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "external providers not configured", last_cycle_at: null, last_report: null, last_actor: null });
+const AI_MODELS = Object.freeze([
+  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4" },
+  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
+  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+]);
+const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "AI binding not configured", last_cycle_at: null, last_report: null, last_actor: null });
+const htmlSafe = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // Admin briefings are sent per chat: a changed safety state is immediate, otherwise
 // a compact digest is sent at most once every six hours.
 export function councilNoticeDue(state, report, now = Date.now(), chat = "default") {
@@ -24,7 +30,7 @@ export async function councilState(db) {
 }
 export async function setCouncilEnabled(db, enabled, actor) {
   const before = await councilState(db);
-  const next = { ...before, enabled: Boolean(enabled), mode: "local-only", provider_status: "external providers not configured", last_actor: String(actor), changed_at: new Date().toISOString() };
+  const next = { ...before, enabled: Boolean(enabled), last_actor: String(actor), changed_at: new Date().toISOString() };
   await db.batch([
     db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(KEY, JSON.stringify(next)),
     db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('ai_council','enabled',?,?,?,?)").bind(JSON.stringify(before.enabled), JSON.stringify(next.enabled), String(actor), "Telegram AI Council master switch; local-only; signal pause unchanged"),
@@ -65,7 +71,14 @@ export function evaluateCouncilEvidence(input) {
   };
 }
 export function formatCouncilReport(state, report = state.last_report) {
-  const lines = ["🤖 <b>شورای هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, "حالت: تحلیل محلی و موتورهای موجود پروژه", "اتصال OpenAI / Claude / Gemini: <b>انجام نشده</b>", `آخرین چرخه: ${state.last_cycle_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  const panel = report?.ai_panel;
+  const lines = ["🤖 <b>شورای هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه: ${state.last_cycle_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  if (panel?.models?.length) {
+    lines.push("🧠 <b>اعضای مستقل شورا:</b>");
+    for (const model of panel.models) {
+      lines.push(`${model.status === "OK" ? "✅" : "⚠️"} <b>${htmlSafe(model.name)}:</b> ${model.status === "OK" ? htmlSafe(model.finding) : "در این چرخه پاسخ نداد"}`);
+    }
+  }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
   else {
     lines.push(`نتیجه: <b>${report.verdict}</b>`, `معاملات بسته‌شده: ${report.metrics.trades}`);
@@ -78,9 +91,48 @@ export function formatCouncilReport(state, report = state.last_report) {
     }
     lines.push("━━━━━━━━━━━━━━", "صدور سیگنال توسط شورا: <b>غیرفعال</b>", `مکث ایمنی صدور سیگنال: <b>${report.gates.owner_pause_preserved ? "روشن و حفظ‌شده" : "خاموش"}</b>`);
   }
-  lines.push("", "⚠️ این نسخه شورای محلی است، نه اتصال چند LLM مستقل. هیچ سفارش واقعی ثبت نمی‌شود.");
+  lines.push("", "⚠️ مدل‌ها فقط شواهد را نقد و خلاصه می‌کنند؛ اجازه صدور سیگنال، تغییر تنظیمات یا ثبت سفارش ندارند.");
   return lines.join("\n");
 }
+export async function runExternalPanel(env, report) {
+  if (!env?.AI || typeof env.AI.run !== "function") {
+    return { status: "unavailable", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "UNAVAILABLE" })) };
+  }
+  const evidence = {
+    verdict: report.verdict,
+    metrics: report.metrics,
+    gates: report.gates,
+    engines: report.engine_evidence,
+    policy: "Research-only. Do not generate trade entries or orders. Identify data-quality concerns, contradictory evidence, and validation gaps."
+  };
+  const prompt = [
+    "You are an independent reviewer in the ADNANI Futures research council.",
+    "Review only the supplied verified summary. Do not invent market facts, prices, signals, or performance.",
+    "Do not recommend LONG/SHORT entries. Do not authorize trades or configuration changes.",
+    "Return a concise Persian assessment (maximum 70 words): strongest evidence, main concern, and one validation step.",
+    JSON.stringify(evidence)
+  ].join("\n\n");
+  const results = await Promise.allSettled(AI_MODELS.map(async (model) => {
+    const response = await env.AI.run(model.id, {
+      messages: [
+        { role: "system", content: "Be skeptical, evidence-bound, concise, and answer in Persian. Never issue trading instructions." },
+        { role: "user", content: prompt }
+      ],
+      max_tokens: 180,
+      temperature: 0.1,
+      chat_template_kwargs: { enable_thinking: false }
+    });
+    const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
+    if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
+    return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), usage: response?.usage || null };
+  }));
+  const models = results.map((result, index) => result.status === "fulfilled"
+    ? result.value
+    : { ...AI_MODELS[index], status: "ERROR", error: String(result.reason?.message || result.reason || "provider error").slice(0, 180) });
+  const success_count = models.filter((m) => m.status === "OK").length;
+  return { status: success_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed", success_count, models, checked_at: new Date().toISOString() };
+}
+
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB, state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
@@ -93,7 +145,9 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
   const engineStats = await liveStats(db, 90).catch((e) => { store.log(db, "WARN", "ai_council", `engine stats unavailable: ${e.message}`); return null; });
   const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, engine_stats: engineStats, now_ms: now });
-  const next = { ...state, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
+  report.ai_panel = aiPanel;
+  const next = { ...state, mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
