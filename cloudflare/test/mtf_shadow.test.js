@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import { recordMtfShadow } from "../src/mtf_service.js";
+import { save, setMtfShadowVersion, mtfShadowVersion } from "../src/versions.js";
 
 const skip = !sqliteAvailable && "node:sqlite unavailable";
 test("MTF shadow stores decisions separately and resolves outcomes with the shared simulator", { skip }, async () => {
@@ -36,5 +37,19 @@ test("MTF shadow marks missing post-entry candles unresolved instead of inventin
       decision: { decision: "WAIT" }, expiryBars: 10 });
     assert.equal(db.raw.prepare("SELECT status FROM af_mtf_shadow WHERE version_id=8 AND bar_time=0").get().status, "UNRESOLVED");
     assert.equal(db.raw.prepare("SELECT result_r FROM af_mtf_shadow WHERE version_id=8 AND bar_time=0").get().result_r, null);
+  } finally { db.raw.close(); }
+});
+test("MTF Shadow version pointer is separate, validated, and reversible", { skip }, async () => {
+  const db = makeD1();
+  try {
+    const id = await save(db, { label: "MTF candidate", actor: "test-admin" });
+    await setMtfShadowVersion(db, id, "test-admin");
+    const selected = await mtfShadowVersion(db);
+    assert.equal(selected.id, id);
+    assert.ok(Object.hasOwn(selected.snap, "mtf_filters"));
+    assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM af_config_versions WHERE status='SHADOW'").get().n, 0,
+      "MTF Shadow must not overwrite the generic engine Shadow selector");
+    await setMtfShadowVersion(db, null, "test-admin");
+    assert.equal(await mtfShadowVersion(db), null);
   } finally { db.raw.close(); }
 });
