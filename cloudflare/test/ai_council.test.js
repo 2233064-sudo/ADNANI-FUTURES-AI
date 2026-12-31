@@ -40,7 +40,8 @@ test("stale heartbeat, data errors and risk above one percent are visible vetoes
 test("report explicitly distinguishes local-only council from connected external models", () => {
   const r = evaluateCouncilEvidence(base);
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
-  assert.match(html, /اتصال OpenAI \/ Claude \/ Gemini: <b>انجام نشده<\/b>/);
+  assert.match(html, /حالت: تحلیل محلی/);
+  assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
   assert.match(html, /صدور سیگنال توسط شورا: <b>غیرفعال<\/b>/);
 });
 
