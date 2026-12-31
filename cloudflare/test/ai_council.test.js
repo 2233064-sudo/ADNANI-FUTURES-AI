@@ -100,3 +100,13 @@ test("Workers AI panel fails closed when the AI binding is absent", async () => 
   assert.equal(panel.success_count, 0);
   assert.ok(panel.models.every((m) => m.status === "UNAVAILABLE"));
 });
+
+
+test("Workers AI panel stays paused until the free-tier gate is explicitly enabled", async () => {
+  let calls = 0;
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "false", AI: { async run() { calls += 1; return { response: "نباید اجرا شود" }; } } }, evaluateCouncilEvidence(base));
+  assert.equal(panel.status, "paused_free_tier_verification");
+  assert.equal(panel.success_count, 0);
+  assert.equal(calls, 0);
+  assert.ok(panel.models.every((m) => m.status === "PAUSED"));
+});
