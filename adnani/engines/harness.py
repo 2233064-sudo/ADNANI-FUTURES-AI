@@ -263,6 +263,54 @@ def bootstrap_mean_p(rs: list[float], n: int = 10000, seed: int = 11) -> float |
     return round(le / n, 4)
 
 
+def bootstrap_mean_ci(rs: list[float], n: int = 10000, seed: int = 17) -> dict | None:
+    """Percentile 95% bootstrap CI for mean trade expectancy in R."""
+    if len(rs) < 10:
+        return None
+    rnd = random.Random(seed)
+    k = len(rs)
+    means = sorted(sum(rs[rnd.randrange(k)] for _ in range(k)) / k for _ in range(n))
+    return {"lower": round(means[int(0.025 * n)], 4), "upper": round(means[min(n - 1, int(0.975 * n))], 4),
+            "mean": round(sum(rs) / k, 4), "n": k, "resamples": n, "method": "iid_trade_percentile_bootstrap"}
+
+
+def paired_bar_diff_vs_baseline(a_trades: list[dict], b_trades: list[dict], folds: list[dict], bars: list,
+                                n: int = 5000, seed: int = 23) -> dict:
+    """Paired circular block bootstrap of per-candle R returns; no-trade bars are zero for both engines."""
+    a = {(int(t.get("fold", -1)), int(t["bar_index"])): float(t["result_r"]) for t in a_trades}
+    b = {(int(t.get("fold", -1)), int(t["bar_index"])): float(t["result_r"]) for t in b_trades}
+    keys = [(int(f["fold"]), int(bars[j].i)) for f in folds for j in range(f["oos"][0], f["oos"][1])]
+    if len(keys) < 100:
+        return {"delta_r_per_oos_bar": None, "ci95": None, "p_better": None, "bars": len(keys),
+                "method": "paired_circular_block_bootstrap", "note": "insufficient common OOS bars"}
+    fold_deltas = [
+        [a.get((int(f["fold"]), int(bars[j].i)), 0.0) - b.get((int(f["fold"]), int(bars[j].i)), 0.0)
+         for j in range(f["oos"][0], f["oos"][1])]
+        for f in folds
+    ]
+    fold_deltas = [values for values in fold_deltas if values]
+    delta = [value for values in fold_deltas for value in values]
+    mean = sum(delta) / len(delta)
+    block = max(2, int(math.sqrt(len(delta))))
+    rnd = random.Random(seed)
+    weights = [len(values) for values in fold_deltas]
+    draws = []
+    for _ in range(n):
+        sample = []
+        while len(sample) < len(delta):
+            fold_index = rnd.choices(range(len(fold_deltas)), weights=weights, k=1)[0]
+            values = fold_deltas[fold_index]
+            start = rnd.randrange(len(values))
+            sample.extend(values[(start + off) % len(values)] for off in range(min(block, len(values))))
+        sample = sample[:len(delta)]
+        draws.append(sum(sample) / len(sample))
+    draws.sort()
+    lo, hi = draws[int(0.025*n)], draws[min(n-1, int(0.975*n))]
+    return {"delta_r_per_oos_bar": round(mean, 6), "ci95": [round(lo, 6), round(hi, 6)],
+            "p_better": round(sum(x <= 0 for x in draws) / n, 4), "bars": len(keys), "block_bars": block,
+            "resamples": n, "method": "paired_circular_block_bootstrap"}
+
+
 def t_stat(rs: list[float]) -> float | None:
     if len(rs) < 3:
         return None

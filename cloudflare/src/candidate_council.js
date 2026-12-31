@@ -60,12 +60,14 @@ export function councilEngineQualification(councilState, engineId = "baseline", 
   const oos = baselineOos?.oos || {};
   const folds = Array.isArray(oos.folds) ? oos.folds.map(Number) : [];
   const bootstrapP = Number(baselineOos?.verdict?.bootstrap_p);
+  const ciLower = Number(baselineOos?.oos?.expectancy_ci95?.lower);
   const oosQualified = baselineOos?.status === "ELIGIBLE_FOR_SHADOW_PROMOTION" &&
     Number(oos.trades) >= 30 && Number(oos.pf) > 1 && Number(oos.expectancy_r) > 0 &&
     folds.length >= 3 && folds.every((value) => Number.isFinite(value) && value > 0) &&
+    Number.isFinite(ciLower) && ciLower > 0 &&
     baselineOos?.verdict?.bootstrap_p != null && Number.isFinite(bootstrapP) && bootstrapP <= 0.05;
   if (!oosQualified) {
-    return { allowed: false, reason: "baseline has no qualifying OOS report: 30+ trades, PF>1, positive expectancy, 3+ positive folds, and bootstrap p<=0.05 required" };
+    return { allowed: false, reason: "baseline OOS must have 30+ trades, PF>1, positive expectancy, 3+ positive folds, 95% bootstrap CI lower bound >0, and bootstrap p<=0.05" };
   }
   return { allowed: true, reason: "baseline live and OOS evidence qualified; candidate still requires unanimous three-model support" };
 }

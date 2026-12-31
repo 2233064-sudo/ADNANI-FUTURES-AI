@@ -8,6 +8,7 @@ const RESEARCH_ENGINES = [...Object.keys(ENGINES), "G_lgbm", "G_rf", "G_logit"];
 const STATUSES = ["BASELINE", "REJECTED", "INSUFFICIENT_SAMPLE", "NO_TRADES", "ELIGIBLE_FOR_SHADOW_PROMOTION"];
 const RESOLVED = ["SL", "TP1", "TP1_BE", "TP1_TP2", "TP2", "EXPIRED", "TP1_EXPIRED"];
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const roundP = (x) => Math.round(x * 10000) / 10000;
 
 async function sha256(text) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -17,21 +18,47 @@ async function sha256(text) {
 /** Live shadow statistics per engine, per regime and versus the baseline on the same candles. */
 export async function liveStats(db, days = 90) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
-  const rows = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,regime,status,result_r FROM af_engine_shadow WHERE created_at>=? ORDER BY id DESC LIMIT 50000").bind(since).all()).results;
+  const rows = (await db.prepare("SELECT engine,symbol,timeframe,bar_time,decision,regime,reason,status,result_r FROM af_engine_shadow WHERE created_at>=? ORDER BY id DESC LIMIT 50000").bind(since).all()).results;
   const out = {};
   for (const e of Object.keys(ENGINES)) {
     const mine = rows.filter((r) => r.engine === e);
     const res = mine.filter((r) => RESOLVED.includes(r.status));
     const byReg = {};
     for (const rg of [...REGIMES, "UNKNOWN"]) { const x = res.filter((r) => r.regime === rg); if (x.length) byReg[rg] = stats(x); }
+    const pairs = new Map();
+    for (const row of mine) {
+      const key = [row.symbol, row.timeframe].join("|");
+      if (!pairs.has(key)) pairs.set(key, []);
+      pairs.get(key).push(row);
+    }
+    const by_pair = Object.fromEntries([...pairs.entries()].map(([key, rows]) => {
+      const settled = rows.filter((r) => RESOLVED.includes(r.status));
+      return [key, { symbol: rows[0].symbol, timeframe: rows[0].timeframe, evaluations: rows.length,
+        signals: rows.filter((r) => r.decision !== "NO_TRADE").length, ...stats(settled) }];
+    }));
+    const reasonGroups = new Map();
+    for (const row of mine) {
+      const reason = String(row.reason || "علت ثبت نشده").slice(0, 160);
+      if (!reasonGroups.has(reason)) reasonGroups.set(reason, []);
+      reasonGroups.get(reason).push(row);
+    }
+    const by_reason = Object.fromEntries([...reasonGroups.entries()]
+      .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
+      .map(([reason, rows]) => [reason, { evaluations: rows.length,
+        ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
     out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
-      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg,
+      unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair, by_reason,
       long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
   }
   const b = out.baseline;
   for (const e of Object.keys(out)) {
     const x = out[e];
     x.delta_expectancy_vs_baseline = e === "baseline" || x.expectancy_r === null || b.expectancy_r === null ? null : x.expectancy_r - b.expectancy_r;
+    for (const [key, pair] of Object.entries(x.by_pair)) {
+      const basePair = b.by_pair[key];
+      pair.delta_expectancy_vs_baseline = e === "baseline" || !basePair || pair.expectancy_r === null || basePair.expectancy_r === null
+        ? null : pair.expectancy_r - basePair.expectancy_r;
+    }
   }
   const regimes = {};
   for (const r of rows) if (r.engine === "baseline") regimes[r.regime || "UNKNOWN"] = (regimes[r.regime || "UNKNOWN"] || 0) + 1;
@@ -54,22 +81,42 @@ export function parseReport(rep) {
     if (!STATUSES.includes(status)) throw new Error(`invalid report: status of ${e}`);
     const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_drawdown_r),
       sharpe: num(o.sharpe), sortino: num(o.sortino), max_consec_losses: num(o.max_consecutive_losses), sample: o.sample_status || null,
-      folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [], monte_carlo: v.monte_carlo || null };
+      folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [],
+      expectancy_ci95: o.expectancy_ci95 && Number.isFinite(Number(o.expectancy_ci95.lower)) && Number.isFinite(Number(o.expectancy_ci95.upper))
+        ? { lower: num(o.expectancy_ci95.lower), upper: num(o.expectancy_ci95.upper), n: num(o.expectancy_ci95.n), method: String(o.expectancy_ci95.method || "") } : null,
+      monte_carlo: v.monte_carlo || null };
     // Baseline is the only autonomous issuance lane. Derive its OOS status from
     // the report itself; the Python baseline verdict intentionally has no promotion
     // status because it is the reference engine, not a challenger.
     if (e === "baseline") {
       const p = num(vd.bootstrap_p);
+      const ciPass = oos.expectancy_ci95 !== null && oos.expectancy_ci95.lower > 0;
       const stableFolds = oos.folds.length >= 3 && oos.folds.every((x) => x !== null && x > 0);
       status = (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 && (oos.expectancy_r || 0) > 0 &&
-        stableFolds && p !== null && p <= 0.05 ? "ELIGIBLE_FOR_SHADOW_PROMOTION" :
+        stableFolds && ciPass && p !== null && p <= 0.05 ? "ELIGIBLE_FOR_SHADOW_PROMOTION" :
         (oos.trades || 0) < 30 ? "INSUFFICIENT_SAMPLE" : "REJECTED";
     }
     // Never trust an uploaded challenger "eligible": it must be consistent with
     // the evidence in the same file. Baseline uses the stricter OOS gate above.
-    const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 && (oos.expectancy_r || 0) > 0;
+    const pairedCi = vd.paired_vs_baseline?.ci95;
+    const ci = oos.expectancy_ci95;
+    const verdictCi = vd.expectancy_ci95;
+    const rawP = num(vd.bootstrap_p);
+    const adjustedP = num(vd.bootstrap_p_adjusted);
+    const correctionTests = num(vd.multiple_testing_tests);
+    const expectedAdjustedP = rawP === null || correctionTests === null ? null : roundP(Math.min(1, rawP * correctionTests));
+    const correctionConsistent = expectedAdjustedP !== null && adjustedP !== null &&
+      Math.abs(expectedAdjustedP - adjustedP) <= 0.0002;
+    const consistent = vd.edge_proven === true && (oos.trades || 0) >= 30 && (oos.pf || 0) > 1 &&
+      (oos.expectancy_r || 0) > 0 && ci && Number(ci.lower) > 0 && verdictCi && Number(verdictCi.lower) > 0 &&
+      adjustedP !== null && adjustedP <= 0.05 && correctionTests !== null && correctionTests >= 1 &&
+      correctionConsistent && Array.isArray(pairedCi) && Number(pairedCi[0]) > 0;
     if (e !== "baseline" && status === "ELIGIBLE_FOR_SHADOW_PROMOTION" && !consistent) status = "REJECTED";
-    out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: { edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [], bootstrap_p: num(vd.bootstrap_p), vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
+    out.push({ engine: e, symbol: sym, timeframe: tf, days, status, oos, verdict: {
+      edge_proven: vd.edge_proven === true, reasons: Array.isArray(vd.reasons) ? vd.reasons.map(String).slice(0, 10) : [],
+      bootstrap_p: num(vd.bootstrap_p), bootstrap_p_adjusted: adjustedP, multiple_testing_tests: correctionTests,
+      expectancy_ci95: ci || null, paired_vs_baseline: vd.paired_vs_baseline || null,
+      vs_baseline: vd.vs_baseline || null, ml: v.ml || null } });
   }
   if (!out.length) throw new Error("invalid report: no engines");
   return out;

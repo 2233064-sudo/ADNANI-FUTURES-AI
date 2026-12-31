@@ -59,22 +59,28 @@ def load(db_path: Path, symbol: str, tf: str, days: int, client=None):
     return candles, htf, funding, keys, start
 
 
-def verdict(ev, base_rs, p_bonf_alpha: float = 0.05, n_tests: int = 1) -> dict:
+def verdict(ev, base_rs, paired_cmp=None, p_bonf_alpha: float = 0.05, n_tests: int = 1) -> dict:
     vd = v.stability_verdict(ev)
     rs = [t["result_r"] for t in ev["trades"]]
     p = h.bootstrap_mean_p(rs)
+    ci = h.bootstrap_mean_ci(rs)
     cmp = h.diff_vs_baseline(rs, base_rs)
     reasons = list(vd["reasons"])
     if p is None or p * n_tests >= p_bonf_alpha:
         reasons.append(f"not significant after Bonferroni (p={p}, tests={n_tests})")
+    if ci is None or ci["lower"] <= 0:
+        reasons.append("OOS expectancy 95% bootstrap CI includes zero or sample is too small")
     if cmp["delta_expectancy_r"] is None or cmp["ci95"] is None or cmp["ci95"][0] <= 0:
-        reasons.append("not better than baseline with 95% confidence")
-    return dict(vd, bootstrap_p=p, t_stat=h.t_stat(rs), vs_baseline=cmp,
+        reasons.append("not better than baseline with 95% confidence (trade bootstrap)")
+    if paired_cmp is None or paired_cmp["ci95"] is None or paired_cmp["ci95"][0] <= 0:
+        reasons.append("paired same-candle block-bootstrap does not prove positive edge over baseline")
+    return dict(vd, bootstrap_p=p, bootstrap_p_adjusted=None if p is None else round(min(1.0, p * n_tests), 4),
+                multiple_testing_tests=n_tests, expectancy_ci95=ci, t_stat=h.t_stat(rs), vs_baseline=cmp,
+                paired_vs_baseline=paired_cmp,
                 status="ELIGIBLE_FOR_SHADOW_PROMOTION" if not reasons else "REJECTED", reasons=reasons)
 
-
 def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int = 4, is_ratio: float = 0.5,
-        ml: bool = True, progress=None, n_tests: int = 1, refresh: bool = False) -> dict:
+        ml: bool = True, progress=None, n_tests: int = 6, refresh: bool = False) -> dict:
     t0 = time.time()
     days = days or DEFAULT_DAYS.get(tf, 180)
     snap = SettingsStore(db_path).snapshot()
@@ -129,10 +135,22 @@ def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int
     base_rs = [t["result_r"] for t in evs["baseline"]["trades"]]
     for name, ev in evs.items():
         tr = ev["trades"]
+        rs = [t["result_r"] for t in tr]
+        ev["oos"]["expectancy_ci95"] = h.bootstrap_mean_ci(rs)
+        ev["oos"]["bootstrap_method"] = "iid_trade_percentile_bootstrap"
+        paired = None if name == "baseline" else h.paired_bar_diff_vs_baseline(tr, evs["baseline"]["trades"], fl, bars)
+        engine_verdict = (verdict(ev, base_rs, paired_cmp=paired, n_tests=n_tests) if name != "baseline"
+                          else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_mean_p(base_rs),
+                                    expectancy_ci95=h.bootstrap_mean_ci(base_rs), t_stat=h.t_stat(base_rs)))
+        if name == "D_orderflow" and not tr:
+            engine_verdict = dict(engine_verdict, status="INSUFFICIENT_SAMPLE",
+                                  reasons=list(engine_verdict.get("reasons", [])) +
+                                  ["Historical KuCoin tape/CVD/open-interest series are unavailable; D_orderflow correctly abstains on NO_DATA and is not statistically scored."])
         out["engines"][name] = {
             "oos": ev["oos"], "is_last_fold": ev["is_last"], "folds": ev["folds"],
-            "verdict": verdict(ev, base_rs, n_tests=n_tests) if name != "baseline" else dict(v.stability_verdict(ev), bootstrap_p=h.bootstrap_mean_p(base_rs), t_stat=h.t_stat(base_rs)),
+            "verdict": engine_verdict,
             "by_direction": h.by_key(tr, "direction"), "by_regime": h.by_key(tr, "regime"),
+            "by_reason": h.by_key(tr, "why"),
             "monte_carlo": v.monte_carlo(tr) if len(tr) >= 10 else None,
         }
     # risk-parameter sensitivity: does the ranking survive small changes of the exit geometry?

@@ -1,6 +1,9 @@
 name: fresh-oos-research
 
 on:
+  # Weekly refreshed OOS evidence; each challenger is tested on identical KuCoin candles.
+  schedule:
+    - cron: "17 2 * * 1"
   push:
     branches: [main]
     paths:
@@ -69,7 +72,8 @@ jobs:
       - name: Fetch fresh KuCoin candles and run purged walk-forward competition
         run: |
           mkdir -p artifacts
-          python -m adnani compete "$SYMBOL" "$TIMEFRAME" --days "$DAYS" --folds 4 --no-ml --refresh --out artifacts
+          # Six challenger hypotheses (A_math..center): Bonferroni correction is applied across the full family.
+          python -m adnani compete "$SYMBOL" "$TIMEFRAME" --days "$DAYS" --folds 4 --tests 6 --no-ml --refresh --out artifacts
       - name: Validate report and build idempotent D1 upload
         run: |
           REPORT="$(find artifacts -maxdepth 1 -name 'compete_*.json' -print -quit)"

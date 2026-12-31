@@ -51,10 +51,14 @@ test("research council gates and baseline evidence are required", () => {
   assert.equal(councilEngineQualification(state, "baseline", undefined, context).allowed, false, "positive Shadow metrics must not substitute for OOS proof");
   const qualified = { ...state, last_report: { ...state.last_report, oos_evidence: [{
     id: 1, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
-    oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] },
+    oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17],
+      expectancy_ci95: { lower: 0.02, upper: 0.21, n: 36, method: "iid_trade_percentile_bootstrap" } },
     verdict: { bootstrap_p: 0.03 },
   }] } };
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, context).allowed, true);
+  const noCi = { ...qualified, last_report: { ...qualified.last_report, oos_evidence: [{ ...qualified.last_report.oos_evidence[0], oos: { ...qualified.last_report.oos_evidence[0].oos, expectancy_ci95: null } }] } };
+  assert.equal(councilEngineQualification(noCi, "baseline", undefined, context).allowed, false,
+    "a positive point estimate without a positive bootstrap confidence bound must fail closed");
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "ETHUSDTM", timeframe: "1h" }).allowed, false,
     "BTC OOS proof must never qualify an ETH candidate");
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "BTCUSDTM", timeframe: "15m" }).allowed, false,
@@ -105,7 +109,8 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
   const makeReport = (overrides = {}) => ({
     symbol: "BTCUSDTM", timeframe: "1h", days: 365,
     engines: { baseline: {
-      oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11, net_r: 4.62 },
+      oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11, net_r: 4.62,
+        expectancy_ci95: { lower: 0.02, upper: 0.19, n: 42, method: "iid_trade_percentile_bootstrap" } },
       folds: [
         { oos: { expectancy_r: 0.08 } },
         { oos: { expectancy_r: 0.12 } },
@@ -117,6 +122,9 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
     } },
   });
   assert.equal(parseReport(makeReport())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
+  assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11,
+    expectancy_ci95: { lower: -0.01, upper: 0.19, n: 42 } } }))[0].status, "REJECTED",
+    "point expectancy cannot qualify when the bootstrap interval crosses zero");
   assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.08 } }))[0].status, "REJECTED");
   assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.03 }, folds: [
     { oos: { expectancy_r: 0.08 } }, { oos: { expectancy_r: -0.02 } }, { oos: { expectancy_r: 0.09 } },
@@ -125,6 +133,26 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
   assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 0.95, expectancy_r: 0.11 } }))[0].status, "REJECTED");
 });
 
+test("challenger OOS reports require multiple-testing-adjusted p and paired confidence", () => {
+  const make = (verdict = {}) => ({
+    symbol: "BTCUSDTM", timeframe: "1h", days: 365,
+    engines: { A_math: {
+      oos: { total_trades: 45, profit_factor: 1.3, expectancy_r: 0.12,
+        expectancy_ci95: { lower: 0.02, upper: 0.2, n: 45 } },
+      folds: [{ oos: { expectancy_r: 0.1 } }, { oos: { expectancy_r: 0.12 } }, { oos: { expectancy_r: 0.14 } }],
+      verdict: { status: "ELIGIBLE_FOR_SHADOW_PROMOTION", edge_proven: true, bootstrap_p: 0.004,
+        bootstrap_p_adjusted: 0.024, multiple_testing_tests: 6,
+        expectancy_ci95: { lower: 0.02, upper: 0.2 },
+        paired_vs_baseline: { ci95: [0.001, 0.02] }, ...verdict }
+    } }
+  });
+  assert.equal(parseReport(make())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: 0.12 }))[0].status, "REJECTED");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: 0.001 }))[0].status, "REJECTED",
+    "the server must recompute Bonferroni-adjusted p rather than trusting an uploaded value");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: undefined }))[0].status, "REJECTED");
+  assert.equal(parseReport(make({ paired_vs_baseline: { ci95: [-0.01, 0.02] } }))[0].status, "REJECTED");
+});
 test("candidate OOS loader reads only the exact symbol/timeframe and fails closed on malformed JSON", async () => {
   const calls = [];
   const db = {
