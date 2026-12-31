@@ -54,6 +54,13 @@ test("research council gates and baseline evidence are required", () => {
     verdict: { bootstrap_p: 0.03 },
   }] } };
   assert.equal(councilEngineQualification(qualified, "baseline").allowed, true);
+  assert.equal(councilEngineQualification(qualified, "baseline", {
+    trades: 92, profit_factor: 0.8487, expectancy_r: -0.0814,
+  }).allowed, false, "fresh negative shadow performance overrides a stale positive council snapshot");
+  assert.equal(councilEngineQualification(qualified, "baseline", null).allowed, false, "live metric query failure fails closed");
+  assert.equal(councilEngineQualification(qualified, "baseline", {
+    trades: 42, profit_factor: 1.35, expectancy_r: 0.11,
+  }).allowed, true, "fresh positive shadow performance can satisfy the live evidence gate");
   for (const invalid of [
     { oos: { trades: 29, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
     { oos: { trades: 36, pf: 0.9, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] }, verdict: { bootstrap_p: 0.03 } },
