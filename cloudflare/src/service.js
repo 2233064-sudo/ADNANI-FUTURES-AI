@@ -102,9 +102,9 @@ export class DataLoader {
     const n = Math.max(minBars, this.s.timeframes.includes(tf) ? this.s.history_bars : minBars);
     return this.candles(sym, tf, n);
   }
-  trades(sym) { return this.once(`t:${sym}`, () => this.kc.recentTrades(sym, this.requestOptions.retries, this.requestOptions.timeoutMs)); }
-  contract(sym) { return this.once(`c:${sym}`, () => this.kc.contract(sym, this.requestOptions.retries, this.requestOptions.timeoutMs)); }
-  funding(sym) { return this.once(`f:${sym}`, () => this.kc.fundingCurrent(sym, this.requestOptions.retries, this.requestOptions.timeoutMs)); }
+  trades(sym) { return this.once(`t:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.recentTrades(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.recentTrades(sym)); }
+  contract(sym) { return this.once(`c:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.contract(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.contract(sym)); }
+  funding(sym) { return this.once(`f:${sym}`, () => Object.keys(this.requestOptions).length ? this.kc.fundingCurrent(sym, this.requestOptions.retries, this.requestOptions.timeoutMs) : this.kc.fundingCurrent(sym)); }
   async oi(sym) {
     return this.once(`oi:${sym}`, async () => {
       const r = await this.db.prepare("SELECT ts,open_interest,mark_price FROM af_oi_snapshots WHERE symbol=? AND ts>=? ORDER BY ts").bind(sym, this.now - 8 * 86400000).all();
@@ -239,12 +239,15 @@ export async function track(db, kc, sym, tf, s, now = Date.now(), requestOptions
   });
   const oldest = Math.min(...cursors);
   // Bounded page reads now advance from each signal's last processed candle, not its original entry.
-  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages: requestOptions.maxPages || 10, ...requestOptions });
+  const maxPages = Number.isInteger(requestOptions.maxPages) ? requestOptions.maxPages : 50;
+  const candles = await kc.klines(sym, tf, oldest + step, end, { nowMs: now, maxPages, ...requestOptions });
   const candleEnd = candles.length ? candles[candles.length - 1].ts : oldest;
   const changed = [];
   let funding = [];
   if (candleEnd > oldest) {
-    try { funding = await kc.fundingHistory(sym, oldest, candleEnd, requestOptions); }
+    try { funding = Object.keys(requestOptions).length
+      ? await kc.fundingHistory(sym, oldest, candleEnd, requestOptions)
+      : await kc.fundingHistory(sym, oldest, candleEnd); }
     catch (e) {
       await log(db, "WARN", "track", `${sym} ${tf}: funding history unavailable; outcome postponed: ${e.message}`);
       return changed;
@@ -358,7 +361,9 @@ export async function scanPair(env, loader, snap, sym, tf, source = "cron", shad
 }
 
 export async function snapshotOI(db, kc, sym, requestOptions = {}) {
-  const c = await kc.contract(sym, requestOptions.retries, requestOptions.timeoutMs);
+  const c = Object.keys(requestOptions).length
+    ? await kc.contract(sym, requestOptions.retries, requestOptions.timeoutMs)
+    : await kc.contract(sym);
   const oi = Number(c.openInterest);
   if (!Number.isFinite(oi) || oi <= 0) throw new Error("open interest missing in contract data");
   const ts = Math.floor(Date.now() / 60000) * 60000;
