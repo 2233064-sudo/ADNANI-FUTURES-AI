@@ -981,7 +981,7 @@ export async function syncBotCommands(env) {
   if (!telegramConfigured(env)) return { skipped: true };
   const db = env.DB;
   const key = "ui:bot_commands_version";
-  const version = "2";
+  const version = "3";
   const current = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
   if (current?.value === version) return { skipped: true };
   await tg(env, "setMyCommands", { commands: USER_BOT_COMMANDS });
@@ -998,7 +998,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "12";
+export const KB_VERSION = "13";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
