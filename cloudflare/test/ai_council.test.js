@@ -316,8 +316,10 @@ test("research council displays normalized live cause families and rejection rea
 test("Workers AI JSON schema object payloads are normalized into valid reviews", async () => {
   const response = { stance: "NEUTRAL", strongest_evidence: "چهار بخش OOS بررسی شد",
     main_concern: "فاصله اطمینان هنوز صفر را دربرمی‌گیرد", validation_step: "نمونه مستقل را افزایش بده" };
-  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { return { response }; } } }, evaluateCouncilEvidence(base));
+  const sourceReport = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T01:03:02.029Z" };
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run() { return { response }; } } }, sourceReport);
   assert.equal(panel.valid_review_count, 3);
+  assert.equal(panel.evidence_snapshot_at, "2026-12-31T01:03:02.029Z");
   assert.ok(panel.models.every((model) => model.review.structured === true));
 });
 
@@ -394,4 +396,34 @@ test("healthy model panel is not presented as candidate-ready without a qualifie
   });
   assert.match(html, /مدل‌ها سالم‌اند؛ در انتظار Baseline واجد OOS و نمونه زنده هم‌نماد/);
   assert.doesNotMatch(html, /آماده بررسی نامزدهای واجد شرایط/);
+});
+
+
+test("OOS report distinguishes standalone positive edge from rejection versus Baseline", () => {
+  const report = evaluateCouncilEvidence(base);
+  report.ai_panel = {
+    checked_at: "2026-12-31T12:12:14.660Z",
+    evidence_snapshot_at: "2026-12-31T01:03:02.029Z",
+    adjudication: {
+      valid_structured_reviews: 3, stance_counts: { SUPPORT: 0, CONCERN: 3, NEUTRAL: 0 },
+      disagreement: "اختلاف صریح در برچسب موضع شناسایی نشد.", oos_report_count: 35,
+      oos_status_counts: { REJECTED: 30, INSUFFICIENT_SAMPLE: 5 },
+      engines: { center: { decision: "INSUFFICIENT_LIVE_SAMPLE", live_trades: 3, oos_pairs: [{
+        symbol: "BNBUSDTM", timeframe: "1h", oos_status: "REJECTED", oos_trades: 31,
+        oos_pf: 2.19, oos_expectancy_r: 0.3599,
+        expectancy_ci95: { lower: 0.0688, upper: 0.6771 },
+        bootstrap_p_adjusted: 0.0456, edge_proven: true,
+        paired_vs_baseline: { ci95: [-0.000154, 0.009005] },
+        rejection_reasons: ["paired same-candle block-bootstrap does not prove positive edge over baseline"],
+        live_trades: 0, decision: "KEEP_SHADOW_AND_RESEARCH"
+      }] } }
+    }, models: []
+  };
+  const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_cycle_at: "2026-12-31T01:03:02.029Z", last_report: report });
+  assert.match(html, /زمان مبنای شواهد مدل‌ها: 2026-12-31T01:03:02.029Z/);
+  assert.match(html, /آخرین تحلیل مستقل مدل‌ها: 2026-12-31T12:12:14.660Z/);
+  assert.match(html, /لبه مستقل مثبت گزارش شده/);
+  assert.match(html, /CI اختلاف با پایه \[-0.000154, 0.009005\]/);
+  assert.match(html, /paired same-candle block-bootstrap does not prove positive edge over baseline/);
+  assert.match(html, /REJECTED یعنی شروط ارتقا/);
 });

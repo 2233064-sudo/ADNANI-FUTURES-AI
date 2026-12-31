@@ -180,7 +180,9 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
         oos_pf: o.pf ?? null, oos_expectancy_r: o.expectancy_r ?? null,
         expectancy_ci95: o.expectancy_ci95 || null, bootstrap_p: row.verdict?.bootstrap_p ?? null,
         bootstrap_p_adjusted: row.verdict?.bootstrap_p_adjusted ?? null,
-        paired_vs_baseline: row.verdict?.paired_vs_baseline || null, oos_pass: oosPass,
+        paired_vs_baseline: row.verdict?.paired_vs_baseline || null,
+      rejection_reasons: Array.isArray(row.verdict?.reasons) ? row.verdict.reasons.slice(0, 3) : [],
+      edge_proven: row.verdict?.edge_proven === true, oos_pass: oosPass,
         live_pair_pass: livePass, live_trades: Number(livePair?.trades) || 0,
         live_pf: livePair?.profit_factor ?? null, live_expectancy_r: livePair?.expectancy_r ?? null,
         oos_diagnostics: o.diagnostics || null,
@@ -248,7 +250,9 @@ async function loadOosEvidence(db) {
 export function formatCouncilReport(state, report = state.last_report) {
   const panel = report?.ai_panel;
   const deliberation = report?.ai_panel?.adjudication;
-  const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`,
+    `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || report?.generated_at || state.last_cycle_at || "نامشخص"}`,
+    "━━━━━━━━━━━━━━"];
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
@@ -264,12 +268,17 @@ export function formatCouncilReport(state, report = state.last_report) {
     lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `رأی ساختاریافته معتبر: ${deliberation.valid_structured_reviews ?? 0}/3`, `مواضع معتبر: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
     const oosStatusSummary = Object.entries(deliberation.oos_status_counts || {}).map(([status, count]) => `${status}: ${count}`).join(" | ");
     lines.push(`گزارش‌های مستقل OOS: ${deliberation.oos_report_count ?? 0}${oosStatusSummary ? ` | ${oosStatusSummary}` : ""}`);
+    lines.push("راهنما: REJECTED یعنی شروط ارتقا/برتری آماری کامل نشده‌اند؛ لزوماً به معنی منفی بودن بازده مستقل نیست.");
     for (const [id, item] of Object.entries(deliberation.engines || {})) {
       const pairItems = item.oos_pairs || [];
       const pairs = pairItems.slice(0, 2).map((p) => {
         const ci = p.expectancy_ci95;
         const ciText = ci ? `, CI95 [${ci.lower}, ${ci.upper}]` : "، CI95 ناموجود";
-        return `${p.symbol}/${p.timeframe}: OOS ${p.oos_status || "نامشخص"}، ${p.oos_trades} نتیجه، PF ${p.oos_pf ?? "-"}، E ${p.oos_expectancy_r ?? "-"}${ciText}، p_adj=${p.bootstrap_p_adjusted ?? "-"}؛ زنده هم‌نماد ${p.live_trades}؛ ${p.decision}`;
+        const pairedCi = p.paired_vs_baseline?.ci95;
+        const pairedText = Array.isArray(pairedCi) && pairedCi.length === 2 ? `, CI اختلاف با پایه [${pairedCi[0]}, ${pairedCi[1]}]` : "";
+        const rejectionText = p.rejection_reasons?.length ? `; علت: ${p.rejection_reasons.join("؛ ")}` : "";
+        const edgeText = p.edge_proven ? "؛ لبه مستقل مثبت گزارش شده" : "";
+        return `${p.symbol}/${p.timeframe}: OOS ${p.oos_status || "نامشخص"}، ${p.oos_trades} نتیجه، PF ${p.oos_pf ?? "-"}، E ${p.oos_expectancy_r ?? "-"}${ciText}، p_adj=${p.bootstrap_p_adjusted ?? "-"}${pairedText}${edgeText}؛ زنده هم‌نماد ${p.live_trades}؛ ${p.decision}${rejectionText}`;
       }).join(" | ");
       const more = pairItems.length > 2 ? `؛ ${pairItems.length - 2} جفت دیگر در گزارش کامل` : "";
       lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}${more}`);
@@ -336,7 +345,7 @@ export function formatCouncilReport(state, report = state.last_report) {
       `وضعیت صدور: <b>این گزارش مجوز صدور نیست؛ هر نامزد Baseline باید OOS همان نماد/تایم‌فریم، داده سالم، ریسک مجاز و رأی متفق سه مدل را جداگانه بگذراند.</b>`,
       `موتورهای Shadow: <b>فقط پژوهشی؛ ارتقا نیازمند OOS معتبر و تأیید مالک است.</b>`,
       `مکث ایمنی مالک: <b>${ownerPause ? "روشن" : "خاموش"}</b>`,
-      state.safety_status_refreshed_at ? `آخرین تازه‌سازی وضعیت ایمنی: ${state.safety_status_refreshed_at}` : "");
+      state.safety_status_refreshed_at ? `آخرین ثبت کامل وضعیت ایمنی: ${state.safety_status_refreshed_at} (ضربان زنده در ردیف ناظر داده جداگانه است)` : "");
   }
   lines.push("", "⚠️ مدل‌ها فقط فرصت مشخص را بررسی می‌کنند؛ حق تغییر Entry/SL/TP، ریسک یا ثبت سفارش ندارند. انتشار پژوهشی فقط پس از اجماع هر سه مدل و عبور از کنترل‌های قطعی ممکن است.");
   return lines.join("\n");
@@ -437,7 +446,8 @@ export async function runExternalPanel(env, report) {
   const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
   const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
   return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
-    success_count, valid_review_count, models, adjudication, checked_at: new Date().toISOString() };
+    success_count, valid_review_count, models, adjudication,
+    evidence_snapshot_at: report.generated_at || null, checked_at: new Date().toISOString() };
 }
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
