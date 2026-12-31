@@ -1,14 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adjudicateCandidate, councilEngineQualification, loadCandidateOosEvidence } from "../src/candidate_council.js";
+import { adjudicateCandidate, councilEngineQualification, loadCandidateOosEvidence, runCandidateCouncil } from "../src/candidate_council.js";
 import { ownerPauseActive, scannerRunPlan } from "../src/service.js";
 import { parseReport } from "../src/api_engines.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
-  model: ["Meta Llama 3.3 70B", "DeepSeek R1 Distill Qwen 32B", "Hermes 2 Pro Mistral 7B"][i],
+  model: ["Qwen 3.8 27B", "Google Gemma 4 26B", "Z.ai GLM 4.7 Flash"][i],
   status: "OK", candidate_id: candidate.id, vote, reason: "evidence reviewed",
 }));
+
+
+test("candidate inference fails closed unless the separate external free-tier gate is explicitly enabled", async () => {
+  let calls = 0;
+  const env = {
+    AI_COUNCIL_AUTONOMOUS_ISSUANCE: "true",
+    AI: { async run() { calls += 1; return { response: "{}" }; } },
+  };
+  const result = await runCandidateCouncil(env, {}, {
+    symbol: "BTCUSDTM", timeframe: "1h", decision: "LONG", bar_time: 1000,
+    levels: { entry: 100, stop_loss: 99, tp1: 102, tp2: 104 },
+  }, [{ ts: 1000, open: 100, high: 101, low: 99, close: 100 }], 2000);
+  assert.equal(result.allowed, false);
+  assert.match(result.reason, /free-tier cost verification/);
+  assert.equal(calls, 0);
+});
 
 test("only unanimous same-direction support is accepted", () => {
   const result = adjudicateCandidate(candidate, votes(["SUPPORT_LONG", "SUPPORT_LONG", "SUPPORT_LONG"]));
