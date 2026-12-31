@@ -346,7 +346,8 @@ async function doAdmin(env, cmd, args, actor) {
       // Opening the AI menu is read-only. State changes require the explicit
       // inline "on" or "off" button; repeated menu taps are safe.
       const current = await councilState(db);
-      return { html: formatCouncilReport(current), markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
+      const scopeNote = "\n\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.";
+      return { html: formatCouncilReport(current) + scopeNote, markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
     }
     case "mtf": {
       const mode = await mtfMode(db);
@@ -502,7 +503,7 @@ export async function handleUpdate(update, env, ctx) {
         const next = await setCouncilEnabled(db, action === "on", uid);
         const markup = { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] };
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: next.enabled ? "شورای محلی روشن شد." : "شورا خاموش شد." });
-        await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: formatCouncilReport(next), parse_mode: "HTML", reply_markup: markup });
+        await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: formatCouncilReport(next) + "\n\nℹ️ دامنه فعلی: شورای پژوهشی، پایش و داوری. واگذاری کامل عملیات روزمره ربات هنوز فعال نشده است؛ سفارش واقعی، تغییر اهرم و برداشت در اختیار AI نیست.", parse_mode: "HTML", reply_markup: markup });
       } catch (e) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: String(e.message).slice(0, 180), show_alert: true }); }
       return true;
     }
@@ -956,7 +957,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "10";
+export const KB_VERSION = "11";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -971,7 +972,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🤖 <b>شورای هوش مصنوعی</b>: روشن/خاموش کردن مدیریت محلی و گزارش هفت نقش تخصصی\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🤖 <b>شورای هوش مصنوعی</b>: دکمه ورود به مدیریت AI و روشن/خاموش کردن شورای پژوهشی؛ دامنه فعلی فقط پژوهش، پایش و داوری است\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {

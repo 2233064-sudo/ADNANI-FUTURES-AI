@@ -19,3 +19,12 @@ test("admin keyboard exposes MTF strategy controls without replacing existing to
   assert.deepEqual(BUTTONS["↩️ بازگشت به حالت قبل"], ["pattern_restore"]);
   assert.ok(labels.includes("🎯 استراتژی الگو"));
 });
+
+
+test("admin keyboard exposes the AI Council entry without removing the existing research button", () => {
+  const keyboard = adminKeyboard();
+  const labels = keyboard.keyboard.flat().map((button) => button.text);
+  assert.ok(labels.includes("🧠 شورای پژوهشی هوش مصنوعی"));
+  assert.ok(labels.includes("🤖 تمام ربات تلگرام در اختیار AI"));
+  assert.deepEqual(BUTTONS["🤖 تمام ربات تلگرام در اختیار AI"], ["ai"]);
+});
