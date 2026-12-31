@@ -148,6 +148,8 @@ test("challenger OOS reports require multiple-testing-adjusted p and paired conf
   });
   assert.equal(parseReport(make())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
   assert.equal(parseReport(make({ bootstrap_p_adjusted: 0.12 }))[0].status, "REJECTED");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: 0.001 }))[0].status, "REJECTED",
+    "the server must recompute Bonferroni-adjusted p rather than trusting an uploaded value");
   assert.equal(parseReport(make({ bootstrap_p_adjusted: undefined }))[0].status, "REJECTED");
   assert.equal(parseReport(make({ paired_vs_baseline: { ci95: [-0.01, 0.02] } }))[0].status, "REJECTED");
 });
