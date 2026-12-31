@@ -113,15 +113,26 @@ test("Workers AI panel stays paused until the free-tier gate is explicitly enabl
   assert.ok(panel.models.every((m) => m.status === "PAUSED"));
 });
 
-test("statistical adjudication keeps weak engines in Shadow and requires OOS folds", () => {
+test("statistical adjudication requires same-symbol live/OOS evidence and paired bootstrap", () => {
+  const pair = { trades: 55, profit_factor: 1.4, expectancy_r: 0.2 };
+  const challengerPair = { trades: 55, profit_factor: 1.3, expectancy_r: 0.3, delta_expectancy_vs_baseline: 0.1 };
   const r = adjudicateResearch({
-    baseline: { trades: 50, profit_factor: 1.4, expectancy_r: 0.2 },
-    C_quant: { trades: 60, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.3 },
-    A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05 }
+    baseline: { trades: 50, profit_factor: 1.4, expectancy_r: 0.2, by_pair: { "XBTUSDTM|1h": pair } },
+    C_quant: { trades: 60, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.3, by_pair: {} },
+    A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05, by_pair: { "XBTUSDTM|1h": challengerPair } }
   }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
-    oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09] }, verdict: { bootstrap_p: 0.03 } }], []);
+    oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09],
+      expectancy_ci95: { lower: 0.02, upper: 0.14 } },
+    verdict: { bootstrap_p: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
   assert.equal(r.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
   assert.equal(r.engines.A_math.decision, "ELIGIBLE_FOR_OWNER_REVIEW");
+  const mixed = adjudicateResearch({
+    baseline: { by_pair: { "ETHUSDTM|1h": pair } },
+    A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05, by_pair: {} }
+  }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
+    oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09], expectancy_ci95: { lower: 0.02, upper: 0.14 } },
+    verdict: { bootstrap_p: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
+  assert.equal(mixed.engines.A_math.decision, "OOS_VALIDATION_REQUIRED", "ETH live evidence cannot validate XBT OOS results");
   assert.match(r.policy, /فعال‌سازی خودکار ممنوع/);
 });
 test("OOS adjudication rejects missing fold evidence", () => {
@@ -139,6 +150,18 @@ test("existing saved model answers receive one-time deliberation backfill withou
   assert.equal(prior.ai_panel.adjudication, undefined);
 });
 
+test("unstructured model prose is never counted as a valid council vote", () => {
+  const prior = { engine_evidence: {}, ai_panel: { models: [
+    { name: "Gemma", status: "OK", finding: "قوی‌ترین شواهد: داده‌ها سالم هستند. مهم‌ترین نگرانی: نمونه کم است." },
+    { name: "Llama", status: "OK", finding: "نگران هستم، لطفاً آزمون بیشتری انجام دهید." },
+    { name: "Qwen", status: "OK", finding: "{\"stance\":\"CONCERN\"}" }
+  ] } };
+  const next = backfillDeliberation(prior, []);
+  assert.equal(next.ai_panel.adjudication.valid_structured_reviews, 0);
+  assert.deepEqual(next.ai_panel.adjudication.stance_counts, { SUPPORT: 0, CONCERN: 0, NEUTRAL: 0 });
+  assert.match(next.ai_panel.adjudication.disagreement, /اجماع معتبر تشکیل نشد/);
+  assert.ok(next.ai_panel.models.every((m) => m.review.structured === false));
+});
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
   report.ai_panel = { success_count: 3, models: [{ name: "Gemma", status: "OK", review: { stance: "CONCERN" } }] };
