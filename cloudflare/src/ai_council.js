@@ -1,6 +1,7 @@
 // Local-only AI Council controller. It coordinates verified project telemetry and
 // existing deterministic engines; it does not pretend external LLMs are connected.
 import * as store from "./store.js";
+import { liveStats } from "./api_engines.js";
 const KEY = "ai:council:state";
 const INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "external providers not configured", last_cycle_at: null, last_report: null, last_actor: null });
@@ -27,18 +28,25 @@ export function evaluateCouncilEvidence(input) {
   const sampleSufficient = trades >= 30, evidencePositive = sampleSufficient && expectancy > 0 && pf > 1;
   const paused = Boolean(input.paused), riskPct = Number(input.risk_pct), riskSafe = Number.isFinite(riskPct) && riskPct > 0 && riskPct <= 1;
   const long = Math.max(0, Number(input.long_candidates) || 0), short = Math.max(0, Number(input.short_candidates) || 0), active = Math.max(0, Number(input.active_signals) || 0);
+  const engines = input.engine_stats?.engines || {};
+  const engineMetric = (id) => engines[id] || { trades: 0, profit_factor: null, expectancy_r: null, evaluations: 0 };
+  const quant = engineMetric("C_quant"), smc = engineMetric("B_smc"), mtf = engineMetric("E_mtf"), baseline = engineMetric("baseline");
+  const quantReady = Number(quant.trades) >= 30;
+  const quantPositive = quantReady && Number(quant.profit_factor) > 1 && Number(quant.expectancy_r) > 0;
+  const validatedEngines = Object.entries(engines).filter(([id, m]) => id !== "baseline" && Number(m.trades) >= 30 && Number(m.profit_factor) > 1 && Number(m.expectancy_r) > 0).length;
   return {
     verdict: "MONITORING_ONLY", publish_allowed: false, settings_change_allowed: false,
     metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss },
     seats: [
       { id: "coordinator", name: "مدیر ارشد", status: "COMPLETE", finding: "گزارش هفت نقش از داده‌های تأییدشده جمع‌بندی شد؛ اختیار عبور از محدودیت‌ها ندارد." },
-      { id: "market", name: "تحلیل‌گر ساختار بازار", status: "OBSERVATION", finding: `آخرین ارزیابی‌های ذخیره‌شده: LONG=${long}، SHORT=${short}؛ این آمار جایگزین تحلیل کندل زنده نیست.` },
-      { id: "quant", name: "پژوهشگر کمی", status: sampleSufficient ? (evidencePositive ? "POSITIVE_NOT_PROMOTED" : "REJECT") : "INSUFFICIENT_SAMPLE", finding: sampleSufficient ? `نمونه ${trades} معامله؛ PF=${pf === null ? "ناموجود" : Number.isFinite(pf) ? pf.toFixed(2) : "∞"}؛ امیدریاضی=${expectancy == null ? "ناموجود" : expectancy.toFixed(3) + "R"}.` : `فقط ${trades} معامله بسته‌شده؛ حداقل ۳۰ معامله برای غربال اولیه لازم است.` },
+      { id: "market", name: "تحلیل‌گر ساختار بازار", status: "OBSERVATION", finding: `آخرین ارزیابی‌ها: LONG=${long}، SHORT=${short}؛ Shadow اسمارت‌مانی ${smc.trades} معامله و MTF ${mtf.trades} معامله حل‌شده دارد. این‌ها رأی موتورهای پژوهشی‌اند، نه سیگنال زنده.` },
+      { id: "quant", name: "پژوهشگر کمی", status: quantReady ? (quantPositive ? "POSITIVE_NOT_PROMOTED" : "REJECT") : "INSUFFICIENT_SAMPLE", finding: `موتور C_Quant: ${quant.trades} معامله حل‌شده، PF=${quant.profit_factor == null ? "ناموجود" : Number(quant.profit_factor).toFixed(2)}، امیدریاضی=${quant.expectancy_r == null ? "ناموجود" : Number(quant.expectancy_r).toFixed(3) + "R"}؛ پایه: ${baseline.trades} معامله، PF=${baseline.profit_factor == null ? "ناموجود" : Number(baseline.profit_factor).toFixed(2)}. این نتایج Shadow هستند و مجوز فعال‌سازی نیستند.` },
       { id: "risk", name: "مسئول ریسک", status: riskSafe ? (paused ? "VETO_PAUSED" : "GUARDED") : "VETO_RISK_CONFIG", finding: `مکث صدور سیگنال: ${paused ? "روشن" : "خاموش"}؛ ریسک تنظیم‌شده: ${Number.isFinite(riskPct) ? riskPct + "%" : "نامشخص"}؛ سیگنال فعال: ${active}.` },
-      { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: "هیچ تنظیم جدیدی صرفاً با رأی AI فعال نمی‌شود؛ شواهد OOS، آزمون چندنمادی و Shadow لازم است." },
+      { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: `از میان موتورهای Shadow، ${validatedEngines} موتور به‌صورت اولیه PF>1 و امیدریاضی مثبت با حداقل ۳۰ معامله دارند؛ این غربال ساده جای آزمون OOS چندگانه و بوت‌استرپ را نمی‌گیرد.` },
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
+    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline }])),
     gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
@@ -66,6 +74,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const active = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL").first();
   const pairs = await db.prepare("SELECT SUM(CASE WHEN last_decision='LONG' AND last_error IS NULL THEN 1 ELSE 0 END) AS longs, SUM(CASE WHEN last_decision='SHORT' AND last_error IS NULL THEN 1 ELSE 0 END) AS shorts FROM af_pair_state").first();
   const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
+  const engineStats = await liveStats(db, 90).catch((e) => { store.log(db, "WARN", "ai_council", `engine stats unavailable: ${e.message}`); return null; });
   const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, now_ms: now });
   const next = { ...state, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
