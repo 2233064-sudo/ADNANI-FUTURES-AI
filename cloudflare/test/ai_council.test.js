@@ -279,15 +279,15 @@ test("new OOS evidence refreshes saved adjudication without additional model inf
 });
 test("live safety refresh updates owner pause and autonomous status without changing model reviews", () => {
   const report = evaluateCouncilEvidence({ ...base, paused: true, trades: 45, expectancy_r: 0.2 });
-  report.ai_panel = { success_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
-  const state = { enabled: true, last_report: report, autonomous_issuance_enabled: false };
+  report.ai_panel = { success_count: 3, valid_review_count: 3, models: [{ name: "Qwen 3.8 27B", status: "OK", review: { stance: "CONCERN" } }] };
+  const state = { enabled: true, external_inference_enabled: true, last_report: report, autonomous_issuance_enabled: false };
   const refreshed = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1 }, true, 1790000001000);
   assert.equal(refreshed.autonomous_issuance_enabled, true);
   assert.equal(refreshed.last_report.gates.owner_pause_active, false);
   assert.equal(refreshed.last_report.seats.find((s) => s.id === "risk").status, "GUARDED");
   assert.equal(refreshed.last_report.ai_panel.models[0].review.stance, "CONCERN");
   const html = formatCouncilReport(refreshed);
-  assert.match(html, /درگاه بررسی سه‌مدلی: <b>فعال/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>آماده بررسی نامزدهای واجد شرایط/);
   assert.match(html, /صدور سیگنال: <b>فقط برای Baseline/);
   assert.match(html, /مکث ایمنی مالک: <b>خاموش/);
   const unsafe = refreshCouncilSafetySnapshot(state, { paused: false, risk_pct: 1.5 }, true, 1790000002000);
