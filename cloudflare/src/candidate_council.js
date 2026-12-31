@@ -6,9 +6,9 @@ function timeframeMs(tf) {
 }
 
 const MODELS = [
-  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
-  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill Qwen 32B" },
-  { id: "@hf/nousresearch/hermes-2-pro-mistral-7b", name: "Hermes 2 Pro Mistral 7B" },
+  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4 26B" },
+  { id: "@cf/zai-org/glm-4.7-flash", name: "Z.ai GLM 4.7 Flash" },
 ];
 
 export async function loadCandidateOosEvidence(db, symbol, timeframe) {
@@ -102,6 +102,10 @@ function parseModelJson(raw) {
 export async function runCandidateCouncil(env, db, draft, evidence, now = Date.now()) {
   const enabled = String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true";
   if (!enabled) return { allowed: false, reason: "autonomous candidate review is disabled" };
+  // Both independent gates are required: enabling signal review must never silently
+  // activate paid external inference before the account's free-tier boundary is verified.
+  const externalEnabled = String(env?.AI_COUNCIL_EXTERNAL_ENABLED || "false").toLowerCase() === "true";
+  if (!externalEnabled) return { allowed: false, reason: "external model inference is disabled pending free-tier cost verification" };
   if (!env?.AI || typeof env.AI.run !== "function") return { allowed: false, reason: "Workers AI binding unavailable" };
 
   const direction = String(draft?.decision || "");
@@ -210,25 +214,16 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
         { role: "user", content: prompt },
       ],
       max_tokens: 120, temperature: 0.1,
-      response_format: { type: "json_schema", json_schema: {
-        type: "object",
-        properties: {
-          candidate_id: { type: "string" },
-          vote: { type: "string", enum: ["SUPPORT_LONG", "SUPPORT_SHORT", "REJECT", "ABSTAIN"] },
-          reason: { type: "string" }
-        },
-        required: ["candidate_id", "vote", "reason"],
-        additionalProperties: false
-      } },
       chat_template_kwargs: { enable_thinking: false },
     });
     const rawValue = result?.response ?? result?.choices?.[0]?.message?.content ?? result?.result?.response ?? "";
     const raw = typeof rawValue === "string" ? rawValue :
       rawValue && typeof rawValue === "object" ? JSON.stringify(rawValue) : "";
     const x = parseModelJson(raw);
-    if (String(x.candidate_id || "") !== candidate.id ||
-        !["SUPPORT_LONG","SUPPORT_SHORT","REJECT","ABSTAIN"].includes(x.vote)) throw new Error("malformed or mismatched model vote");
-    return { model: model.name, status: "OK", candidate_id: candidate.id, vote: x.vote, reason: String(x.reason || "").slice(0, 280) };
+    if (typeof x.candidate_id !== "string" || x.candidate_id !== candidate.id ||
+        !["SUPPORT_LONG","SUPPORT_SHORT","REJECT","ABSTAIN"].includes(x.vote) ||
+        typeof x.reason !== "string" || !x.reason.trim()) throw new Error("malformed or mismatched model vote");
+    return { model: model.name, status: "OK", candidate_id: candidate.id, vote: x.vote, reason: x.reason.slice(0, 280) };
   }));
 
   const normalized = reviews.map((r, i) => r.status === "fulfilled" ? r.value :
