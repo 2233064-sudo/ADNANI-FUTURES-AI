@@ -176,7 +176,8 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       } else out.waiting++;
       if (completeEvaluation) {
         await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
-        await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, 0);
+        // Avoid a redundant D1 row write when this symbol was never cooling down.
+        if (Number(retryAfter[symbol]) > 0) await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, 0);
       } else {
         await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, now + retryDelayMs);
       }
