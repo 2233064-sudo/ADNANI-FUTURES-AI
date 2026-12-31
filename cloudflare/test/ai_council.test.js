@@ -123,7 +123,7 @@ test("statistical adjudication requires same-symbol live/OOS evidence and paired
   }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
     oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09],
       expectancy_ci95: { lower: 0.02, upper: 0.14 } },
-    verdict: { bootstrap_p: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
+    verdict: { bootstrap_p: 0.03, bootstrap_p_adjusted: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
   assert.equal(r.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
   assert.equal(r.engines.A_math.decision, "ELIGIBLE_FOR_OWNER_REVIEW");
   const mixed = adjudicateResearch({
@@ -131,7 +131,7 @@ test("statistical adjudication requires same-symbol live/OOS evidence and paired
     A_math: { trades: 55, profit_factor: 1.3, expectancy_r: 0.1, delta_expectancy_vs_baseline: 0.05, by_pair: {} }
   }, [{ engine: "A_math", symbol: "XBTUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
     oos: { trades: 40, pf: 1.2, expectancy_r: 0.08, folds: [0.1, 0.04, 0.09], expectancy_ci95: { lower: 0.02, upper: 0.14 } },
-    verdict: { bootstrap_p: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
+    verdict: { bootstrap_p: 0.03, bootstrap_p_adjusted: 0.03, paired_vs_baseline: { ci95: [0.0001, 0.001] } } }], []);
   assert.equal(mixed.engines.A_math.decision, "OOS_VALIDATION_REQUIRED", "ETH live evidence cannot validate XBT OOS results");
   assert.match(r.policy, /فعال‌سازی خودکار ممنوع/);
 });
