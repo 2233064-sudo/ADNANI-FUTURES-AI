@@ -110,6 +110,17 @@ test("Workers AI panel requests JSON mode and accepts only complete structured r
   assert.equal(panel.adjudication.valid_structured_reviews, 3);
 });
 
+test("two structured model replies never count as unanimous council approval", async () => {
+  const valid = JSON.stringify({ stance: "SUPPORT", strongest_evidence: "شواهد کافی", main_concern: "ریسک باقی است",
+    validation_step: "آزمون را ادامه بده" });
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run(model) {
+    return { response: model.includes("qwen") ? "پاسخ متنی بدون JSON" : valid };
+  } } }, evaluateCouncilEvidence(base));
+  assert.equal(panel.success_count, 3);
+  assert.equal(panel.adjudication.valid_structured_reviews, 2);
+  assert.match(panel.adjudication.disagreement, /2 از ۳/);
+});
+
 test("Workers AI panel fails closed when the AI binding is absent", async () => {
   const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true" }, evaluateCouncilEvidence(base));
   assert.equal(panel.status, "unavailable");
