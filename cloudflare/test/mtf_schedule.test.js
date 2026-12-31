@@ -79,6 +79,7 @@ test("per-symbol retry cooldown prevents one missing-data symbol from starving t
   });
   assert.deepEqual(result.batch, ["B", "C"]);
   assert.equal(result.dueCount, 3);
+  assert.equal(result.coolingDownCount, 1);
 });
 
 test("live MTF scheduler rotates stable tie order and reports when all due symbols were selected", () => {
