@@ -120,6 +120,14 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
     disagreement: disagreement ? "اختلاف نظر ثبت شد؛ هیچ رأیی به‌تنهایی ملاک نیست." : "اختلاف صریح در برچسب موضع شناسایی نشد.",
     engines, policy: "هیچ موتور با این داوری فعال نمی‌شود. نتیجه ELIGIBLE_FOR_OWNER_REVIEW فقط اجازه بررسی انسانی و PR مستقل است؛ فعال‌سازی خودکار ممنوع است." };
 }
+export function backfillDeliberation(report, oosEvidence = []) {
+  if (!report?.ai_panel) return report;
+  const models = (report.ai_panel.models || []).map((model) => model.status === "OK" && !model.review
+    ? { ...model, review: parseReview(model.finding) } : model);
+  const ai_panel = { ...report.ai_panel, models,
+    adjudication: report.ai_panel.adjudication || adjudicateResearch(report.engine_evidence || {}, oosEvidence, models.filter((m) => m.status === "OK")) };
+  return { ...report, oos_evidence: oosEvidence, ai_panel };
+}
 async function loadOosEvidence(db) {
   try {
     const rows = (await db.prepare("SELECT id,engine,symbol,timeframe,status,oos,verdict FROM af_engine_reports ORDER BY id DESC LIMIT 500").all()).results || [];
@@ -209,6 +217,15 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   const db = env.DB, state = await councilState(db);
   if (!state.enabled) return { skipped: "disabled" };
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+    // Backfill the new deliberation stage from already-saved model answers.
+    // This uses no additional inference and does not reset the daily model-call budget.
+    if (state.last_report?.ai_panel && !state.last_report.ai_panel.adjudication) {
+      const report = backfillDeliberation(state.last_report, await loadOosEvidence(db));
+      const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
+      await store.kvSet(db, KEY, next);
+      await store.log(db, "INFO", "ai_council", "one-time deliberation backfill complete; no additional model inference");
+      return { report, state: next, deliberation_backfill: true };
+    }
     // One-time activation bridge: if the local report predates external inference,
     // run the three-model panel once without rebuilding metrics or bypassing the
     // normal 24-hour evidence-cycle limit. Persist even a failed attempt to avoid
