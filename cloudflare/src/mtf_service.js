@@ -8,6 +8,25 @@ import { mtfMode } from "./mtf_mode.js";
 import { mtfShadowVersion, ensureMtfShadowBaseline } from "./versions.js";
 import { simulate } from "./sim.js";
 
+/** Select due symbols by oldest completed MTF bar, with stable tie-breaking and retry cooldowns. */
+export function selectMtfBatch(symbols, { lastBars = {}, retryAfter = {}, expectedBar, maxSymbols = 10, cursor = 0, now = Date.now() } = {}) {
+  const stable = [...new Set((Array.isArray(symbols) ? symbols : []).filter((s) => typeof s === "string" && s))].sort();
+  if (!stable.length) return { batch: [], dueCount: 0, stableSymbols: stable };
+  const expected = Number(expectedBar), n = stable.length;
+  const start = ((Math.floor(Number(cursor) || 0) % n) + n) % n;
+  const pending = stable.map((symbol, index) => {
+    const raw = Number(lastBars[symbol]);
+    const lastDone = Number.isFinite(raw) && raw >= 0 && raw <= expected ? raw : 0;
+    const retryAt = Number(retryAfter[symbol]) || 0;
+    return { symbol, lastDone, retryAt, rank: (index - start + n) % n };
+  }).filter((item) => item.lastDone !== expected);
+  const coolingDownCount = pending.filter((item) => item.retryAt > now).length;
+  const due = pending.filter((item) => item.retryAt <= now)
+    .sort((a, b) => a.lastDone - b.lastDone || a.rank - b.rank || a.symbol.localeCompare(b.symbol));
+  const limit = Math.max(1, Math.min(n, Math.floor(Number(maxSymbols) || 10)));
+  return { batch: due.slice(0, limit).map((item) => item.symbol), dueCount: due.length, coolingDownCount, stableSymbols: stable };
+}
+
 /** Record and resolve the isolated MTF strategy candidate for a selected config version. */
 export async function recordMtfShadow(db, { versionId, profile, symbol, timeframe, barTime, candles, decision,
   fee = 0.0006, slippageBps = 3, expiryBars = 48, dataValid = true }) {
@@ -53,17 +72,28 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   const snap = await snapshot(db), s = snap.settings;
   if (s.paused) return { active: true, paused: true, scanned: 0, symbols: 0 };
   const contracts = await kc.activeContracts();
-  // Keep the 5m MTF scan responsive while retaining a broad, liquidity-ranked universe.
-  // Ten symbols per cron tick across 75 symbols yields an ~8-minute full cycle.
+  // Keep the broad liquidity-ranked universe, but schedule oldest due bars first.
+  // Stable tie-breaking prevents turnover-rank reordering from starving lower-ranked symbols.
   const symbols = selectUniverse(contracts, s.symbols, 75);
   if (!symbols.length) throw new Error("هیچ قرارداد فعال USDT-M برای اسکن معتبر نیست.");
   await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
   let shadow = await mtfShadowVersion(db).catch(() => null);
   if (!shadow) { try { shadow = await ensureMtfShadowBaseline(db, "system:mtf-shadow"); } catch (e) { await log(db, "WARN", "mtf-shadow", "baseline snapshot: " + e.message); } }
   const cursor = Number(await kvGet(db, "mtf:cursor", 0)) || 0;
-  const batch = Array.from({ length: Math.min(maxSymbols, symbols.length) }, (_, i) => symbols[(cursor + i) % symbols.length]);
+  const entryEndForSchedule = lastClosedBar(preset.entryTf, now);
+  const prefixes = { last: `mtf:lastbar:${profile}:`, retry: `mtf:retry-after:${profile}:` };
+  const markerRows = await db.prepare("SELECT key,value FROM af_kv WHERE key LIKE ? OR key LIKE ?")
+    .bind(`${prefixes.last}%`, `${prefixes.retry}%`).all();
+  const lastBars = {}, retryAfter = {};
+  for (const row of markerRows.results || []) {
+    const key = String(row.key), value = Number(row.value);
+    if (key.startsWith(prefixes.last)) lastBars[key.slice(prefixes.last.length)] = value;
+    else if (key.startsWith(prefixes.retry)) retryAfter[key.slice(prefixes.retry.length)] = value;
+  }
+  const schedule = selectMtfBatch(symbols, { lastBars, retryAfter, expectedBar: entryEndForSchedule, maxSymbols, cursor, now });
+  const batch = schedule.batch;
   const shadowFilters = shadow?.snap && Object.hasOwn(shadow.snap, "mtf_filters") ? shadow.snap.mtf_filters : null;
-  const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
+  const out = { active: true, profile, symbols: symbols.length, due: schedule.dueCount, cooling_down: schedule.coolingDownCount, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {
     try {
       const [trendCandles, entryCandles] = await Promise.all([
@@ -71,8 +101,6 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         kc.klines(symbol, preset.entryTf, lastClosedBar(preset.entryTf, now) - 179 * tfMs(preset.entryTf), lastClosedBar(preset.entryTf, now), { nowMs: now }),
       ]);
       const trendEnd = lastClosedBar(preset.trendTf, now), entryEnd = lastClosedBar(preset.entryTf, now);
-      const lastDone = await kvGet(db, `mtf:lastbar:${profile}:${symbol}`, null);
-      if (lastDone === entryEnd) { out.waiting++; continue; }
       const gaps = findGaps(trendCandles, preset.trendTf).length + findGaps(entryCandles, preset.entryTf).length;
       const lateMin = (now - (entryEnd + tfMs(preset.entryTf))) / 60000;
       const staleLimit = Math.max(1, Number(s.max_signal_delay_min) || 15);
@@ -94,6 +122,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       }
       let signal = null, issueReason = d.reason || "بدون تریگر";
       let completeEvaluation = !stale && !gaps;
+      let retryDelayMs = 5 * 60 * 1000;
       if (d.decision === "LONG" || d.decision === "SHORT") {
         const [contract, funding] = await Promise.all([
           kc.contract(symbol).catch(() => null),
@@ -104,6 +133,7 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
           d.reason = "اطلاعات قرارداد یا نرخ فاندینگ برای محاسبه ریسک/هزینه کامل نیست.";
           issueReason = d.reason;
           completeEvaluation = false;
+          retryDelayMs = 60 * 1000;
           out.waiting++;
         } else {
         const draft = {
@@ -115,7 +145,12 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         if (signal) { out.issued.push(signal.id); await notify("signal", signal); }
         }
       } else out.waiting++;
-      if (completeEvaluation) await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
+      if (completeEvaluation) {
+        await kvSet(db, `mtf:lastbar:${profile}:${symbol}`, entryEnd);
+        await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, 0);
+      } else {
+        await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, now + retryDelayMs);
+      }
       await db.prepare("INSERT INTO af_scan_log(symbol,timeframe,bar_time,decision,score,details,elapsed_ms) VALUES (?,?,?,?,?,?,?)")
         .bind(symbol, preset.entryTf, entryEnd, signal ? d.decision : "NO_TRADE", Number(d.setup_score) || 0,
           JSON.stringify({ source: "mtf", profile, trend_timeframe: preset.trendTf, decision: d.decision, reason: d.reason || null, issue: issueReason, trend_structure: d.trendStructure || null, entry_structure: d.entryStructure || null, net_rr: d.net_rr || null, gaps }),
@@ -123,11 +158,14 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
       out.scanned++;
     } catch (e) {
       out.errors.push({ symbol, error: String(e.message || e).slice(0, 180) });
+      await kvSet(db, `mtf:retry-after:${profile}:${symbol}`, now + 60 * 1000);
       await log(db, "WARN", "mtf-scan", `${symbol} ${preset.trendTf}/${preset.entryTf}: ${e.message}`);
     }
   }
-  await kvSet(db, "mtf:cursor", (cursor + batch.length) % symbols.length);
-  out.nextCursor = (cursor + batch.length) % symbols.length;
-  out.completedCycle = out.nextCursor === 0;
+  const nextCursor = (cursor + batch.length) % symbols.length;
+  await kvSet(db, "mtf:cursor", nextCursor);
+  out.nextCursor = nextCursor;
+  out.completedCycle = batch.length === schedule.dueCount && schedule.coolingDownCount === 0;
+  out.dueRemaining = Math.max(0, schedule.dueCount - batch.length) + schedule.coolingDownCount;
   return out;
 }
