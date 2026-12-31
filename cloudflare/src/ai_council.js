@@ -65,6 +65,37 @@ export function refreshCouncilSafetySnapshot(state, settings, autonomousEnabled,
   };
 }
 
+export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, dataErrors = 0, now = Date.now()) {
+  if (!state?.last_report) return state;
+  const report = state.last_report;
+  const healthy = heartbeatAgeMs !== null && heartbeatAgeMs < 180000 &&
+    Number(dataErrors || 0) === 0 && marketData?.healthy !== false;
+  const previous = report.market_data || {};
+  const changed = previous.enabled !== marketData?.enabled ||
+    previous.healthy !== marketData?.healthy ||
+    previous.fresh_symbols !== marketData?.fresh_symbols ||
+    previous.stale_symbols !== marketData?.stale_symbols ||
+    previous.missing_symbols !== marketData?.missing_symbols ||
+    report.gates?.data_healthy !== healthy ||
+    report.gates?.market_data_fresh !== (marketData?.healthy !== false);
+  if (!changed) return state;
+  const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
+    ...seat,
+    status: healthy ? "HEALTHY" : "WARNING",
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${marketData?.enabled ? `پوشش MTF: ${marketData.fresh_symbols}/${marketData.universe_symbols} نماد تازه؛ ${marketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
+  }));
+  const nextReport = {
+    ...report,
+    market_data: marketData || null,
+    metrics: { ...(report.metrics || {}), market_data: marketData || null },
+    seats,
+    gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: marketData?.healthy !== false },
+    generated_at: new Date(now).toISOString(),
+    data_status_refreshed_at: new Date(now).toISOString(),
+  };
+  return { ...state, last_report: nextReport, data_status_refreshed_at: new Date(now).toISOString() };
+}
+
 export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
   const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
   const stale = unique.filter((symbol) => {
@@ -518,6 +549,17 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     await store.kvSet(db, KEY, state);
   }
   if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+    // Re-check live market freshness every cron tick without spending model inference.
+    const liveHeartbeat = await store.kvGet(db, "heartbeat:cron", null);
+    const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
+    const liveErrors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first().catch(() => ({ n: 0 }));
+    const marketData = await loadMarketDataFreshness(db, now).catch(() => ({ enabled: true, healthy: false, universe_symbols: 0, fresh_symbols: 0, stale_symbols: 0, missing_symbols: 0, reason: "market freshness query failed", as_of: new Date(now).toISOString() }));
+    const dataRefreshed = refreshCouncilDataSnapshot(state, marketData, liveHeartbeatAge, Number(liveErrors?.n) || 0, now);
+    if (dataRefreshed !== state) {
+      state = dataRefreshed;
+      await store.kvSet(db, KEY, state);
+      await store.log(db, "INFO", "ai_council", `live market freshness refreshed; fresh=${marketData.fresh_symbols || 0}/${marketData.universe_symbols || 0}; stale=${marketData.stale_symbols || 0}; no model inference`);
+    }
     // Refresh saved statistical adjudication when a new OOS report arrives.
     // Only the indexed MAX(id) is checked each minute; full report rows are read only on change.
     if (state.last_report?.ai_panel) {
