@@ -167,7 +167,8 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
         liveTrades < 30 ? "INSUFFICIENT_LIVE_SAMPLE" : !livePass ? "KEEP_SHADOW_AND_RESEARCH" :
         "OOS_VALIDATION_REQUIRED" };
   }
-  const validReviews = reviews.filter((r) => r.review?.structured === true);
+  const validReviews = AI_MODELS.map((expected) => reviews.find((r) =>
+    r.status === "OK" && r.name === expected.name && r.review?.structured === true)).filter(Boolean);
   const stances = validReviews.map((r) => r.review.stance);
   const counts = Object.fromEntries(["SUPPORT","CONCERN","NEUTRAL"].map((s) => [s, stances.filter((x) => x === s).length]));
   const disagreement = validReviews.length !== 3
