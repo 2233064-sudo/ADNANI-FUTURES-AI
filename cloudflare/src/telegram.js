@@ -372,7 +372,7 @@ async function doAdmin(env, cmd, args, actor) {
           if (!mode.active) return { html: "ابتدا موتور MTF را فعال کنید؛ شروع Shadow تنظیمات زنده را تغییر نمی‌دهد." };
           const existing = await versions.mtfShadowVersion(db);
           if (existing) return { html: "Shadow مستقل MTF از قبل روی نسخه #" + existing.id + " فعال است." };
-          const baseline = await versions.save(db, { label: "MTF baseline shadow", source: "telegram-mtf-shadow-baseline", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
+          const baseline = await versions.save(db, { label: "MTF baseline shadow", source: "manual", actor, note: "Snapshot of the current MTF configuration for isolated research only." });
           await versions.setMtfShadowVersion(db, baseline, actor);
           return { html: "🧪 Shadow مستقل MTF آغاز شد. نسخه #" + baseline + " از تنظیمات فعلی ذخیره شد؛ هیچ تنظیم زنده یا سیگنال ارسالی تغییر نکرد." };
         }
