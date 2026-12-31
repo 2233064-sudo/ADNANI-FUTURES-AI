@@ -1,5 +1,5 @@
 // Candidate-specific unanimous AI review. Research-only, fail-closed, and tightly budgeted.
-const MODELS = [
+function timeframeMs(tf) {\n  const m = String(tf || "").match(/^(\\d+)(m|h|d)$/i);\n  if (!m) return 0;\n  return Number(m[1]) * ({ m: 60000, h: 3600000, d: 86400000 }[m[2].toLowerCase()]);\n}\n\nconst MODELS = [
   { id: "@cf/google/gemma-4-26b-a4b-it", name: "Gemma 4" },
   { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Llama 3.3 70B" },
   { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
@@ -39,7 +39,7 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
 
   const direction = String(draft?.decision || "");
   const candles = Array.isArray(evidence) ? evidence.slice(-40) : [];
-  const barTime = Number(draft?.bar_time);
+  const barTime = Number(draft?.bar_time);\n  const step = timeframeMs(draft?.timeframe);
   const last = candles[candles.length - 1];
   if (!draft?.symbol || !draft?.timeframe || !["LONG", "SHORT"].includes(direction) ||
       !Number.isFinite(barTime) || !last || Number(last.ts) !== barTime ||
