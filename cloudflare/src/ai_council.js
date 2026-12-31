@@ -6,9 +6,10 @@ const KEY = "ai:council:state";
 // Conservative free-tier safeguard: at most one three-model panel per UTC day.
 const INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AI_MODELS = Object.freeze([
-  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4" },
+  // These three Workers AI models are explicitly listed by Cloudflare as JSON Mode compatible.
   { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
-  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill Qwen 32B" },
+  { id: "@hf/nousresearch/hermes-2-pro-mistral-7b", name: "Hermes 2 Pro Mistral 7B" },
 ]);
 const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "AI binding not configured", last_cycle_at: null, last_report: null, last_actor: null });
 const htmlSafe = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -295,8 +296,17 @@ export async function runExternalPanel(env, report) {
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
       { role: "user", content: prompt }
-    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_object" },
-      chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_schema", json_schema: {
+      type: "object",
+      properties: {
+        stance: { type: "string", enum: ["SUPPORT", "CONCERN", "NEUTRAL"] },
+        strongest_evidence: { type: "string" },
+        main_concern: { type: "string" },
+        validation_step: { type: "string" }
+      },
+      required: ["stance", "strongest_evidence", "main_concern", "validation_step"],
+      additionalProperties: false
+    } }, chat_template_kwargs: { enable_thinking: false } });
     const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
     if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
     return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), review: parseReview(finding), usage: response?.usage || null };
@@ -305,8 +315,9 @@ export async function runExternalPanel(env, report) {
     { ...AI_MODELS[index], status: "ERROR", error: String(result.reason?.message || result.reason || "provider error").slice(0, 180) });
   const success_count = models.filter((m) => m.status === "OK").length;
   const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
-  return { status: success_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
-    success_count, models, adjudication, checked_at: new Date().toISOString() };
+  const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
+  return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
+    success_count, valid_review_count, models, adjudication, checked_at: new Date().toISOString() };
 }
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
@@ -358,7 +369,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const next = {
         ...state,
         mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only",
-        provider_status: `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`,
+        provider_status: `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`,
         last_report: report,
         last_activation_panel_at: new Date(now).toISOString(),
         last_activation_panel_status: aiPanel.status
@@ -381,7 +392,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
