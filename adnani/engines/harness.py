@@ -339,3 +339,27 @@ def by_key(trades, key) -> dict:
     for t in trades:
         out.setdefault(t.get(key), []).append(t)
     return {k: (v.short(metrics(x)) if len(x) >= 10 else {"total_trades": len(x), "note": "sample < 10"}) for k, x in out.items()}
+
+def reason_family(why: str) -> str:
+    """Collapse numeric reason strings into stable, auditable strategy families."""
+    text = str(why or "").strip()
+    if text.startswith("momentum er"):
+        return "momentum_continuation"
+    if text.startswith("mean reversion z"):
+        return "mean_reversion"
+    if text.startswith("HTF ") and "EMA20 re-cross" in text:
+        return "mtf_ema20_recross"
+    if text == "order flow aligned":
+        return "orderflow_aligned"
+    if text.startswith("sweep +"):
+        return "liquidity_sweep_confirmed"
+    return text[:80] or "unspecified"
+
+
+def by_reason_family(trades: list[dict]) -> dict:
+    grouped = {}
+    for trade in trades:
+        grouped.setdefault(reason_family(trade.get("why", "")), []).append(trade)
+    return {key: (v.short(metrics(rows)) if len(rows) >= 10 else
+                  {"total_trades": len(rows), "note": "sample < 10"})
+            for key, rows in grouped.items()}
