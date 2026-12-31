@@ -79,7 +79,7 @@ def verdict(ev, base_rs, paired_cmp=None, p_bonf_alpha: float = 0.05, n_tests: i
                 status="ELIGIBLE_FOR_SHADOW_PROMOTION" if not reasons else "REJECTED", reasons=reasons)
 
 def run(db_path: Path, symbol: str, tf: str, days: int | None = None, folds: int = 4, is_ratio: float = 0.5,
-        ml: bool = True, progress=None, n_tests: int = 1, refresh: bool = False) -> dict:
+        ml: bool = True, progress=None, n_tests: int = 6, refresh: bool = False) -> dict:
     t0 = time.time()
     days = days or DEFAULT_DAYS.get(tf, 180)
     snap = SettingsStore(db_path).snapshot()
