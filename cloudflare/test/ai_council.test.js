@@ -386,7 +386,7 @@ test("external council receives all compact OOS rows up to the explicit cap", as
 
 
 test("healthy model panel is not presented as candidate-ready without a qualified baseline pair", () => {
-  const report = evaluateCouncilEvidence({ ...base, trades: 45, expectancy_r: 0.2 });
+  const report = evaluateCouncilEvidence({ ...base, trades: 45, expectancy_r: 0.2, paused: false });
   report.ai_panel = { success_count: 3, valid_review_count: 3, adjudication: { baseline_oos_pairs: [] }, models: [] };
   const html = formatCouncilReport({
     enabled: true, external_inference_enabled: true, autonomous_issuance_enabled: true,
