@@ -133,6 +133,24 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
   assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 0.95, expectancy_r: 0.11 } }))[0].status, "REJECTED");
 });
 
+test("challenger OOS reports require multiple-testing-adjusted p and paired confidence", () => {
+  const make = (verdict = {}) => ({
+    symbol: "BTCUSDTM", timeframe: "1h", days: 365,
+    engines: { A_math: {
+      oos: { total_trades: 45, profit_factor: 1.3, expectancy_r: 0.12,
+        expectancy_ci95: { lower: 0.02, upper: 0.2, n: 45 } },
+      folds: [{ oos: { expectancy_r: 0.1 } }, { oos: { expectancy_r: 0.12 } }, { oos: { expectancy_r: 0.14 } }],
+      verdict: { status: "ELIGIBLE_FOR_SHADOW_PROMOTION", edge_proven: true, bootstrap_p: 0.004,
+        bootstrap_p_adjusted: 0.024, multiple_testing_tests: 6,
+        expectancy_ci95: { lower: 0.02, upper: 0.2 },
+        paired_vs_baseline: { ci95: [0.001, 0.02] }, ...verdict }
+    } }
+  });
+  assert.equal(parseReport(make())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: 0.12 }))[0].status, "REJECTED");
+  assert.equal(parseReport(make({ bootstrap_p_adjusted: undefined }))[0].status, "REJECTED");
+  assert.equal(parseReport(make({ paired_vs_baseline: { ci95: [-0.01, 0.02] } }))[0].status, "REJECTED");
+});
 test("candidate OOS loader reads only the exact symbol/timeframe and fails closed on malformed JSON", async () => {
   const calls = [];
   const db = {
