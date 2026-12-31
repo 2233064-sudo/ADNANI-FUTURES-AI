@@ -59,6 +59,10 @@ export function formatCouncilReport(state, report = state.last_report) {
     const pf = report.metrics.profit_factor;
     lines.push(`PF: ${pf == null ? "ناموجود" : Number(pf).toFixed(2)} | امیدریاضی: ${report.metrics.expectancy_r == null ? "ناموجود" : Number(report.metrics.expectancy_r).toFixed(3) + "R"}`);
     for (const seat of report.seats) lines.push(`${["HEALTHY","COMPLETE","GUARDED"].includes(seat.status) ? "✅" : seat.status.startsWith("VETO") || seat.status === "REJECT" ? "⛔" : "ℹ️"} <b>${seat.name}:</b> ${seat.finding}`);
+    if (report.engine_evidence && Object.keys(report.engine_evidence).length) {
+      lines.push("🧩 <b>موتورهای Shadow در ۹۰ روز اخیر:</b>");
+      for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
+    }
     lines.push("━━━━━━━━━━━━━━", "صدور سیگنال توسط شورا: <b>غیرفعال</b>", `مکث ایمنی صدور سیگنال: <b>${report.gates.owner_pause_preserved ? "روشن و حفظ‌شده" : "خاموش"}</b>`);
   }
   lines.push("", "⚠️ این نسخه شورای محلی است، نه اتصال چند LLM مستقل. هیچ سفارش واقعی ثبت نمی‌شود.");
