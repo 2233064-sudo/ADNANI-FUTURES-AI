@@ -474,7 +474,6 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive, autonomousBaseline);
     out.autonomous_baseline_lane = Boolean(autonomousBaseline && mtfActive);
     if (mtfActive) {
-      await progress("mtf-start", { max_symbols: 6 });
       try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 6 }); }
       catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
       await progress("mtf-complete", { scanned: out.mtf?.scanned || 0, errors: out.mtf?.errors?.length || (out.mtf?.error ? 1 : 0) });
