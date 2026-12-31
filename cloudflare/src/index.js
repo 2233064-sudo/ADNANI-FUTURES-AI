@@ -80,7 +80,7 @@ async function health(env) {
     env.DB.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS evaluations").first().catch(() => null),
   ]);
   const parse = (row) => { try { return row?.value ? JSON.parse(row.value) : null; } catch { return null; } };
-  const hb = parse(hbRow), progress = parse(progressRow);
+  const progress = parse(progressRow);
   const age = hbRow?.age_ms === undefined ? null : Number(hbRow.age_ms);
   const progressAge = progressRow?.age_ms === undefined ? null : Number(progressRow.age_ms);
   return json({ ok: true, service: env.SERVICE_NAME || "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hbRow?.updated_at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age >= 0 && age < 180000, progress: progress ? { phase: progress.phase, at: progressRow?.updated_at || null, age_s: progressAge === null ? null : Math.round(progressAge / 1000) } : null, lock_active: Number(lockRow?.active || 0) === 1, lock_until: Number(lockRow?.until || 0) || null }, signals: counts });
