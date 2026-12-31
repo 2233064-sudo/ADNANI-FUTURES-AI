@@ -254,6 +254,11 @@ export function formatCouncilReport(state, report = state.last_report) {
     `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || "نامشخص؛ زمان snapshot مدل‌ها ثبت نشده است"}`,
     `آخرین به‌روزرسانی گزارش تجمیعی: ${report?.generated_at || "نامشخص"}`,
     "━━━━━━━━━━━━━━"];
+  const reportUpdatedAt = Date.parse(report?.generated_at || "");
+  const modelCheckedAt = Date.parse(panel?.checked_at || "");
+  if (Number.isFinite(reportUpdatedAt) && Number.isFinite(modelCheckedAt) && reportUpdatedAt > modelCheckedAt) {
+    lines.push("⚠️ گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است؛ پاسخ مدل‌ها لزوماً این نسخهٔ جدید را پوشش نمی‌دهند.");
+  }
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
