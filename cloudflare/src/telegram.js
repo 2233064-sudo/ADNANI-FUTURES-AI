@@ -747,6 +747,7 @@ export async function handleUpdate(update, env, ctx) {
   if (cmd === "patternstatus") { cmd = "pattern"; args = ["backtest", "status"]; }
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
+  if (cmd === "signals") return false; // preserve the legacy graphical signal-status dashboard and its reset controls
   const admin = await isAdmin(env, uid);
   if (cmd === "panel") {
     // web panel for every role (group managers, analysts, viewers); permissions are enforced server-side per request
@@ -998,7 +999,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "14";
+export const KB_VERSION = "15";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -1013,7 +1014,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>منوی اصلی مدیر ساده‌سازی شد</b>\n\nدکمه‌های پرکاربرد در صفحه اصلی قرار دارند. ابزارهای تخصصی MTF، Shadow و بک‌تست همچنان از فرمان‌های مدیریتی و منوهای تعاملی در دسترس‌اند.\n\nسامانه فقط سیگنال پژوهشی ارائه می‌کند و سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>منوی مدیر بازآرایی شد</b>\n\nکیبورد اصلی جمع‌وجورتر شده و داشبورد گرافیکی بررسی سیگنال‌ها، وضعیت‌ها و بازنشانی سیگنال‌ها حفظ شده است. ابزارهای تخصصی MTF، Shadow و بک‌تست نیز از مسیرهای مدیریتی قبلی در دسترس‌اند.\n\nسامانه فقط سیگنال پژوهشی ارائه می‌کند و سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {
