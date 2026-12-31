@@ -261,6 +261,8 @@ export function formatCouncilReport(state, report = state.last_report) {
   }
   if (deliberation) {
     lines.push("⚖️ <b>اختلاف نظر و داوری آماری:</b>", `رأی ساختاریافته معتبر: ${deliberation.valid_structured_reviews ?? 0}/3`, `مواضع معتبر: موافق ${deliberation.stance_counts?.SUPPORT || 0} | نگران ${deliberation.stance_counts?.CONCERN || 0} | خنثی ${deliberation.stance_counts?.NEUTRAL || 0}`, htmlSafe(deliberation.disagreement));
+    const oosStatusSummary = Object.entries(deliberation.oos_status_counts || {}).map(([status, count]) => `${status}: ${count}`).join(" | ");
+    lines.push(`گزارش‌های مستقل OOS: ${deliberation.oos_report_count ?? 0}${oosStatusSummary ? ` | ${oosStatusSummary}` : ""}`);
     for (const [id, item] of Object.entries(deliberation.engines || {})) {
       const pairItems = item.oos_pairs || [];
       const pairs = pairItems.slice(0, 2).map((p) => {
@@ -287,7 +289,7 @@ export function formatCouncilReport(state, report = state.last_report) {
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
   else {
     lines.push(`نتیجه: <b>${report.verdict}</b>`, `سیگنال‌های پژوهشی بسته‌شده: ${report.metrics.trades}`);
-    if (Number.isFinite(Number(report.metrics.signals_issued_90d))) lines.push(`سیگنال‌های ثبت‌شده در ۹۰ روز: ${report.metrics.signals_issued_90d} | سیگنال‌های فعال فعلی: ${report.metrics.signals_active_now ?? 0}`);
+    if (Number.isFinite(Number(report.metrics.signals_issued_90d))) lines.push(`سیگنال‌های ثبت‌شده در ۹۰ روز اخیر: ${report.metrics.signals_issued_90d} | سیگنال‌های فعال فعلی: ${report.metrics.signals_active_now ?? 0}`);
     const pf = report.metrics.profit_factor;
     lines.push(`PF: ${pf == null ? "ناموجود" : Number(pf).toFixed(2)} | امیدریاضی: ${report.metrics.expectancy_r == null ? "ناموجود" : Number(report.metrics.expectancy_r).toFixed(3) + "R"}`);
     for (const seat of report.seats) lines.push(`${["HEALTHY","COMPLETE","GUARDED"].includes(seat.status) ? "✅" : seat.status.startsWith("VETO") || seat.status === "REJECT" ? "⛔" : "ℹ️"} <b>${seat.name}:</b> ${seat.finding}`);
