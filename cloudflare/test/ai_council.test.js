@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -126,4 +126,13 @@ test("OOS adjudication rejects missing fold evidence", () => {
   const r = adjudicateResearch({ A_math: { trades: 60, profit_factor: 1.4, expectancy_r: 0.2, delta_expectancy_vs_baseline: 0.1 } },
     [{ engine: "A_math", status: "ELIGIBLE_FOR_SHADOW_PROMOTION", oos: { trades: 60, pf: 1.4, expectancy_r: 0.2, folds: [] }, verdict: { bootstrap_p: 0.01 } }], []);
   assert.equal(r.engines.A_math.decision, "OOS_VALIDATION_REQUIRED");
+});
+
+test("existing saved model answers receive one-time deliberation backfill without new inference", () => {
+  const prior = { engine_evidence: { C_quant: { trades: 45, profit_factor: 0.8, expectancy_r: -0.1, delta_expectancy_vs_baseline: -0.2 } },
+    ai_panel: { status: "healthy", success_count: 1, models: [{ name: "Gemma", status: "OK", finding: "داده‌ها نیازمند اعتبارسنجی بیشتر هستند." }] } };
+  const next = backfillDeliberation(prior, []);
+  assert.equal(next.ai_panel.models[0].review.stance, "NEUTRAL");
+  assert.equal(next.ai_panel.adjudication.engines.C_quant.decision, "KEEP_SHADOW_AND_RESEARCH");
+  assert.equal(prior.ai_panel.adjudication, undefined);
 });
