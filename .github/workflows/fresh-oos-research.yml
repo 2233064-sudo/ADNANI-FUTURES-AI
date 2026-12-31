@@ -1,6 +1,9 @@
 name: fresh-oos-research
 
 on:
+  # Weekly refreshed OOS evidence; each challenger is tested on identical KuCoin candles.
+  schedule:
+    - cron: "17 2 * * 1"
   push:
     branches: [main]
     paths:
