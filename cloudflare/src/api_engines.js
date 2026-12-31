@@ -65,6 +65,17 @@ export async function liveStats(db, days = 90) {
   return { days, engines: out, regime_counts: regimes, rows: rows.length };
 }
 
+function compactDiagnosticGroups(groups, limit = 12) {
+  if (!groups || typeof groups !== "object" || Array.isArray(groups)) return {};
+  return Object.fromEntries(Object.entries(groups).slice(0, limit).map(([label, metric]) => [String(label).slice(0, 100), {
+    trades: num(metric?.total_trades ?? metric?.trades),
+    win_rate: num(metric?.win_rate),
+    profit_factor: num(metric?.profit_factor),
+    expectancy_r: num(metric?.expectancy_r),
+    net_r: num(metric?.net_r),
+  }]));
+}
+
 /** Validate an uploaded `python -m adnani compete` JSON and return one row per engine. Status is re-derived server-side. */
 export function parseReport(rep) {
   if (!rep || typeof rep !== "object") throw new Error("invalid report: expected the JSON written by python -m adnani compete");
@@ -79,12 +90,17 @@ export function parseReport(rep) {
     const o = v && v.oos ? v.oos : {}, vd = v && v.verdict ? v.verdict : {};
     let status = e === "baseline" ? "BASELINE" : String(vd.status || "");
     if (!STATUSES.includes(status)) throw new Error(`invalid report: status of ${e}`);
-    const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_drawdown_r),
+    const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_dd_r ?? o.max_drawdown_r),
       sharpe: num(o.sharpe), sortino: num(o.sortino), max_consec_losses: num(o.max_consecutive_losses), sample: o.sample_status || null,
       folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [],
       expectancy_ci95: o.expectancy_ci95 && Number.isFinite(Number(o.expectancy_ci95.lower)) && Number.isFinite(Number(o.expectancy_ci95.upper))
         ? { lower: num(o.expectancy_ci95.lower), upper: num(o.expectancy_ci95.upper), n: num(o.expectancy_ci95.n), method: String(o.expectancy_ci95.method || "") } : null,
-      monte_carlo: v.monte_carlo || null };
+      monte_carlo: v.monte_carlo || null,
+      diagnostics: {
+        by_direction: compactDiagnosticGroups(v.by_direction, 4),
+        by_regime: compactDiagnosticGroups(v.by_regime, 10),
+        by_reason_family: compactDiagnosticGroups(v.by_reason_family, 10),
+      } };
     // Baseline is the only autonomous issuance lane. Derive its OOS status from
     // the report itself; the Python baseline verdict intentionally has no promotion
     // status because it is the reference engine, not a challenger.
