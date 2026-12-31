@@ -383,3 +383,15 @@ test("external council receives all compact OOS rows up to the explicit cap", as
   assert.match(prompts[0], /COIN21USDTM/);
   assert.equal(prompts[0].includes("COIN00USDTM"), true);
 });
+
+
+test("healthy model panel is not presented as candidate-ready without a qualified baseline pair", () => {
+  const report = evaluateCouncilEvidence({ ...base, trades: 45, expectancy_r: 0.2 });
+  report.ai_panel = { success_count: 3, valid_review_count: 3, adjudication: { baseline_oos_pairs: [] }, models: [] };
+  const html = formatCouncilReport({
+    enabled: true, external_inference_enabled: true, autonomous_issuance_enabled: true,
+    mode: "cloudflare-workers-ai", provider_status: "3/3 پاسخ؛ 3/3 رأی معتبر", last_report: report
+  });
+  assert.match(html, /مدل‌ها سالم‌اند؛ در انتظار Baseline واجد OOS و نمونه زنده هم‌نماد/);
+  assert.doesNotMatch(html, /آماده بررسی نامزدهای واجد شرایط/);
+});
