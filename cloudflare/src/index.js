@@ -73,12 +73,17 @@ async function telegramHealth(env) {
 }
 
 async function health(env) {
-  const hb = await store.kvGet(env.DB, "heartbeat:cron").catch(() => null);
-  const progress = await store.kvGet(env.DB, "heartbeat:cron:progress").catch(() => null);
-  const lock = await store.kvGet(env.DB, "lock:tick").catch(() => null);
-  const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS evaluations").first().catch(() => null);
-  const age = hb ? Date.now() - hb.at : null;
-  return json({ ok: true, service: env.SERVICE_NAME || "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hb?.at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age < 180000, progress: progress ? { phase: progress.phase, at: progress.at, age_s: Math.round((Date.now() - Number(progress.at || 0)) / 1000) } : null, lock_active: Number(lock?.until || 0) > Date.now(), lock_until: Number(lock?.until || 0) || null }, signals: counts });
+  const [hbRow, progressRow, lockRow, counts] = await Promise.all([
+    env.DB.prepare("SELECT value,updated_at,(CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 AS age_ms FROM af_kv WHERE key='heartbeat:cron'").first().catch(() => null),
+    env.DB.prepare("SELECT value,updated_at,(CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 AS age_ms FROM af_kv WHERE key='heartbeat:cron:progress'").first().catch(() => null),
+    env.DB.prepare("SELECT value,CAST(json_extract(value,'$.until') AS INTEGER) AS until,CASE WHEN CAST(json_extract(value,'$.until') AS INTEGER)>CAST(strftime('%s','now') AS INTEGER)*1000 THEN 1 ELSE 0 END AS active FROM af_kv WHERE key='lock:tick'").first().catch(() => null),
+    env.DB.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS evaluations").first().catch(() => null),
+  ]);
+  const parse = (row) => { try { return row?.value ? JSON.parse(row.value) : null; } catch { return null; } };
+  const progress = parse(progressRow);
+  const age = hbRow?.age_ms === undefined ? null : Number(hbRow.age_ms);
+  const progressAge = progressRow?.age_ms === undefined ? null : Number(progressRow.age_ms);
+  return json({ ok: true, service: env.SERVICE_NAME || "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hbRow?.updated_at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age >= 0 && age < 180000, progress: progress ? { phase: progress.phase, at: progressRow?.updated_at || null, age_s: progressAge === null ? null : Math.round(progressAge / 1000) } : null, lock_active: Number(lockRow?.active || 0) === 1, lock_until: Number(lockRow?.until || 0) || null }, signals: counts });
 }
 
 async function login(request, env, url) {
@@ -137,36 +142,37 @@ export default {
       return json({ ok: false, error: "internal error" }, 500);
     }
   },
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil((async () => {
-      try {
-        if (new Date(event.scheduledTime).getUTCMinutes() === 7) await ensureWebhook(env).catch((e) => store.log(env.DB, "WARN", "telegram", `webhook check: ${e.message}`));
-        await tick(env, { notify: (k, s) => deliver(env, k, s) });
-        const councilRun = await runCouncilCycle(env, Date.now()).catch(async (e) => { await store.log(env.DB, "WARN", "ai_council", e.message); return null; });
-        if (councilRun?.report) {
-          const noticeState = { ...(councilRun.state || {}), last_admin_notice_by_chat: { ...(councilRun.state?.last_admin_notice_by_chat || {}) } };
-          let noticeChanged = false;
-          for (const chat of await adminChats(env)) {
-            const notice = councilNoticeDue(noticeState, councilRun.report, Date.now(), chat);
-            if (!notice.due) continue;
-            try {
-              await send(env, chat, formatCouncilReport(noticeState, councilRun.report), undefined, { parse_mode: "HTML" });
-              noticeState.last_admin_notice_by_chat[String(chat)] = { at: new Date().toISOString(), signature: notice.signature };
-              noticeChanged = true;
-            } catch (e) {
-              await store.log(env.DB, "WARN", "ai_council", "admin briefing " + chat + ": " + e.message);
-            }
+  async scheduled(event, env) {
+    try {
+      if (new Date(event.scheduledTime).getUTCMinutes() === 7) await ensureWebhook(env).catch((e) => store.log(env.DB, "WARN", "telegram", `webhook check: ${e.message}`));
+      await tick(env, { notify: (k, s) => deliver(env, k, s) });
+      const councilRun = await runCouncilCycle(env, Date.now()).catch(async (e) => { await store.log(env.DB, "WARN", "ai_council", e.message); return null; });
+      if (councilRun?.report) {
+        const noticeState = { ...(councilRun.state || {}), last_admin_notice_by_chat: { ...(councilRun.state?.last_admin_notice_by_chat || {}) } };
+        let noticeChanged = false;
+        for (const chat of await adminChats(env)) {
+          const notice = councilNoticeDue(noticeState, councilRun.report, Date.now(), chat);
+          if (!notice.due) continue;
+          try {
+            await send(env, chat, formatCouncilReport(noticeState, councilRun.report), undefined, { parse_mode: "HTML" });
+            noticeState.last_admin_notice_by_chat[String(chat)] = { at: new Date().toISOString(), signature: notice.signature };
+            noticeChanged = true;
+          } catch (e) {
+            await store.log(env.DB, "WARN", "ai_council", "admin briefing " + chat + ": " + e.message);
           }
-          if (noticeChanged) await store.kvSet(env.DB, "ai:council:state", noticeState);
         }
-        await applyBranding(env, [...adminEnv(env)]).then((r) => r && store.log(env.DB, Object.values(r).every((v) => v === "ok") ? "INFO" : "WARN", "brand", JSON.stringify(r))).catch((e) => store.log(env.DB, "WARN", "brand", e.message));
-        await checkAlerts(env, (chat, html, markup) => send(env, chat, html, markup, { parse_mode: "HTML" })).catch((e) => store.log(env.DB, "WARN", "alerts", e.message));
-        await maybeDailyReport(env, async (html) => { for (const id of await adminChats(env)) await send(env, id, html, undefined, { parse_mode: "HTML" }).catch((e) => store.log(env.DB, "WARN", "report", e.message)); }).catch((e) => store.log(env.DB, "WARN", "report", e.message));
-        await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
-        await syncBotCommands(env).catch((e) => store.log(env.DB, "WARN", "telegram", `command menu sync: ${e.message}`));
-        await store.snapshot(env.DB).then((snap) => maybeAutoCleanup(env.DB, snap.settings, { now: event.scheduledTime }))
-          .then((r) => r && store.log(env.DB, "INFO", "cleanup", `auto cleanup #${r.run_id}: ${JSON.stringify(r.actions)}`)).catch((e) => store.log(env.DB, "WARN", "cleanup", `auto cleanup: ${e.message}`));
-      } catch (e) { await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {}); }
-    })());
+        if (noticeChanged) await store.kvSet(env.DB, "ai:council:state", noticeState);
+      }
+      await applyBranding(env, [...adminEnv(env)]).then((r) => r && store.log(env.DB, Object.values(r).every((v) => v === "ok") ? "INFO" : "WARN", "brand", JSON.stringify(r))).catch((e) => store.log(env.DB, "WARN", "brand", e.message));
+      await checkAlerts(env, (chat, html, markup) => send(env, chat, html, markup, { parse_mode: "HTML" })).catch((e) => store.log(env.DB, "WARN", "alerts", e.message));
+      await maybeDailyReport(env, async (html) => { for (const id of await adminChats(env)) await send(env, id, html, undefined, { parse_mode: "HTML" }).catch((e) => store.log(env.DB, "WARN", "report", e.message)); }).catch((e) => store.log(env.DB, "WARN", "report", e.message));
+      await announceUiUpgrade(env).catch((e) => store.log(env.DB, "WARN", "telegram", `ui announce: ${e.message}`));
+      await syncBotCommands(env).catch((e) => store.log(env.DB, "WARN", "telegram", `command menu sync: ${e.message}`));
+      await store.snapshot(env.DB).then((snap) => maybeAutoCleanup(env.DB, snap.settings, { now: event.scheduledTime }))
+        .then((r) => r && store.log(env.DB, "INFO", "cleanup", `auto cleanup #${r.run_id}: ${JSON.stringify(r.actions)}`)).catch((e) => store.log(env.DB, "WARN", "cleanup", `auto cleanup: ${e.message}`));
+    } catch (e) {
+      await store.log(env.DB, "ERROR", "cron", e.message).catch(() => {});
+      throw e;
+    }
   },
 };

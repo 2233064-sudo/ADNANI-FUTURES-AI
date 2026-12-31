@@ -374,9 +374,18 @@ export async function snapshotOI(db, kc, sym, requestOptions = {}) {
 }
 
 /** Shared D1 lease serializes cron and Telegram manual scans, so portfolio read/check/insert cannot race. */
-export async function acquireScanLease(db, { now = Date.now(), ttl = 170000, token = crypto.randomUUID() } = {}) {
-  const r = await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES ('lock:tick',?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ?")
-    .bind(JSON.stringify({ until: now + ttl, token }), now).run();
+export async function acquireScanLease(db, { ttl = 170000, token = crypto.randomUUID() } = {}) {
+  // Use D1's clock for both expiry comparison and new lease creation. Worker
+  // wall clocks can drift between colo/runtime and D1; a skewed client clock
+  // must not leave an expired scan lease permanently unclaimable.
+  const nowMs = "CAST(strftime('%s','now') AS INTEGER) * 1000";
+  const sql = `INSERT INTO af_kv(key,value,updated_at)
+    VALUES ('lock:tick', json_object('until', ${nowMs} + ?, 'token', ?), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    ON CONFLICT(key) DO UPDATE SET
+      value=json_object('until', ${nowMs} + ?, 'token', ?),
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE CAST(json_extract(af_kv.value,'$.until') AS INTEGER) < ${nowMs}`;
+  const r = await db.prepare(sql).bind(ttl, token, ttl, token).run();
   return r.meta.changes ? token : null;
 }
 export async function releaseScanLease(db, token) {
@@ -387,18 +396,25 @@ export async function releaseScanLease(db, token) {
 /** One cron tick. Work is bounded so a single invocation stays small (Cloudflare Free plan). */
 export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs = DEFAULT_CRON_PAIR_BUDGET, notify = async () => {} } = {}) {
   const db = env.DB;
-  const leaseToken = await acquireScanLease(db, { now });
-  if (!leaseToken) return { skipped: "locked" };
   const out = { scanned: [], tracked: 0, oi: null };
   const cronRequestOptions = { retries: 0, timeoutMs: 5000, maxPages: 10 };
   const progress = async (phase, details = {}) => {
     try { await kvSet(db, "heartbeat:cron:progress", { at: Date.now(), scheduled_at: now, phase, ...details }); } catch {}
   };
+  await progress("lease-attempt");
+  const leaseToken = await acquireScanLease(db);
+  if (!leaseToken) {
+    const lock = await kvGet(db, "lock:tick", null);
+    await progress("skipped-lock", { lock_until: Number(lock?.until || 0) });
+    return { skipped: "locked", lock_until: Number(lock?.until || 0) };
+  }
   await progress("started");
   try {
     const snap = await snapshot(db);
+    await progress("snapshot-loaded");
     const s = snap.settings;
     const scanSettings = await effectiveScanSettings(db, kc, s, cronRequestOptions);
+    await progress("universe-ready", { universe_symbols: scanSettings.symbols?.length || 0 });
     const scanSnap = { ...snap, settings: scanSettings };
     const minute = Math.floor(now / 60000);
     // 1) open-interest snapshots (round-robin, one symbol per minute) - builds the OI history KuCoin REST lacks
@@ -521,7 +537,7 @@ export async function scanAll(env, { kc = new KuCoin(), now = Date.now(), notify
   const modeAtRequest = await patternModeModule.patternMode(db);
   const mtfModeModule = await import("./mtf_mode.js");
   const mtfAtRequest = await mtfModeModule.mtfMode(db);
-  const leaseToken = await acquireScanLease(db, { now });
+  const leaseToken = await acquireScanLease(db);
   if (!leaseToken) {
     // A busy cron lease must never make an active pattern-mode request look like
     // a legacy 1h/4h scan. The scheduled invocation already owns the scan slot.
