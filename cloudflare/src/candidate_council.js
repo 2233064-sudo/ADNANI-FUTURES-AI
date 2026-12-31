@@ -11,6 +11,23 @@ const MODELS = [
   { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
 ];
 
+export async function loadCandidateOosEvidence(db, symbol, timeframe) {
+  const row = await db.prepare(
+    "SELECT id,engine,symbol,timeframe,status,oos,verdict FROM af_engine_reports " +
+    "WHERE engine='baseline' AND symbol=? AND timeframe=? ORDER BY id DESC LIMIT 1"
+  ).bind(symbol, timeframe).first();
+  if (!row) return [];
+  try {
+    return [{
+      ...row,
+      oos: typeof row.oos === "string" ? JSON.parse(row.oos || "{}") : (row.oos || {}),
+      verdict: typeof row.verdict === "string" ? JSON.parse(row.verdict || "{}") : (row.verdict || {}),
+    }];
+  } catch {
+    return null;
+  }
+}
+
 export function councilEngineQualification(councilState, engineId = "baseline", currentBaselineEvidence = undefined, candidateContext = null) {
   const research = councilState?.last_report;
   const gates = research?.gates || {};
@@ -106,6 +123,19 @@ export async function runCandidateCouncil(env, db, draft, evidence, now = Date.n
   try { councilState = JSON.parse(councilRow?.value || "null"); } catch {}
   let currentBaselineEvidence = undefined;
   if (engineId === "baseline") {
+    // OOS uploads can arrive between the daily council cycles. Read the latest
+    // pair-specific D1 report at candidate time instead of trusting a stale
+    // snapshot embedded in ai:council:state.
+    let latestOos;
+    try {
+      latestOos = await loadCandidateOosEvidence(db, draft.symbol, draft.timeframe);
+    } catch {
+      return { allowed: false, reason: "baseline OOS evidence query unavailable" };
+    }
+    if (latestOos === null) return { allowed: false, reason: "baseline OOS evidence is malformed" };
+    if (councilState?.last_report) {
+      councilState = { ...councilState, last_report: { ...councilState.last_report, oos_evidence: latestOos } };
+    }
     try {
       const since = new Date(now - 90 * 86400000).toISOString();
       const live = await db.prepare(

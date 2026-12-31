@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adjudicateCandidate, councilEngineQualification } from "../src/candidate_council.js";
+import { adjudicateCandidate, councilEngineQualification, loadCandidateOosEvidence } from "../src/candidate_council.js";
 import { ownerPauseActive, scannerRunPlan } from "../src/service.js";
 import { parseReport } from "../src/api_engines.js";
 
@@ -123,4 +123,33 @@ test("baseline OOS report is promoted only by server-derived strict evidence", (
   ] }))[0].status, "REJECTED");
   assert.equal(parseReport(makeReport({ oos: { total_trades: 29, profit_factor: 1.35, expectancy_r: 0.11 } }))[0].status, "INSUFFICIENT_SAMPLE");
   assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 0.95, expectancy_r: 0.11 } }))[0].status, "REJECTED");
+});
+
+test("candidate OOS loader reads only the exact symbol/timeframe and fails closed on malformed JSON", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      calls.push(sql);
+      return {
+        bind(...args) {
+          calls.push(args);
+          return { async first() {
+            return { id: 8, engine: "baseline", symbol: "XBTUSDTM", timeframe: "1h",
+              status: "REJECTED", oos: JSON.stringify({ trades: 91, pf: 0.697 }),
+              verdict: JSON.stringify({ bootstrap_p: 0.9286 }) };
+          } };
+        },
+      };
+    },
+  };
+  const rows = await loadCandidateOosEvidence(db, "XBTUSDTM", "1h");
+  assert.equal(calls[1][0], "XBTUSDTM");
+  assert.equal(calls[1][1], "1h");
+  assert.equal(rows[0].oos.trades, 91);
+  assert.equal(rows[0].verdict.bootstrap_p, 0.9286);
+  assert.match(calls[0], /engine='baseline' AND symbol=\? AND timeframe=\?/);
+  const missing = await loadCandidateOosEvidence({ prepare() { return { bind() { return { async first() { return null; } }; } }; } }, "ETHUSDTM", "1h");
+  assert.deepEqual(missing, []);
+  const malformed = await loadCandidateOosEvidence({ prepare() { return { bind() { return { async first() { return { oos: "{", verdict: "{}" }; } }; } }; } }, "XBTUSDTM", "1h");
+  assert.equal(malformed, null);
 });
