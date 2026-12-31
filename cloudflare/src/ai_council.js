@@ -434,6 +434,11 @@ export async function runExternalPanel(env, report) {
     return { status: "blocked_missing_evidence_snapshot", success_count: 0, valid_review_count: 0,
       models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_MISSING_EVIDENCE_SNAPSHOT" })) };
   }
+  const snapshotAt = Date.parse(report.evidence_snapshot_at), reportAt = Date.parse(report.generated_at || "");
+  if (Number.isFinite(reportAt) && reportAt - snapshotAt > 5 * 60 * 1000) {
+    return { status: "blocked_report_newer_than_evidence", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_STALE_EVIDENCE_SNAPSHOT" })) };
+  }
   // Keep the model context useful but compact: aggregate engine metrics and only the
   // statistical fields required to understand OOS evidence. Large by_pair/reason
   // diagnostics stay in D1 and are never copied into model prompts.
