@@ -68,3 +68,23 @@ test("MTF universe is capped at 75 liquid eligible contracts", () => {
   assert.ok(selected.includes("ASSET136USDTM"));
   assert.ok(!selected.includes("ASSET061USDTM"));
 });
+
+
+test("unchanged active universe is not rewritten on every cron tick", async () => {
+  const { shouldRefreshUniverse } = await import("../src/service.js");
+  const current = { symbols: ["BTCUSDTM", "ETHUSDTM"], updated_at: 1000000 };
+  assert.equal(shouldRefreshUniverse(current, ["ETHUSDTM", "BTCUSDTM"], 1100000), false,
+    "turnover order changes must not force a D1 write when membership is unchanged");
+  assert.equal(shouldRefreshUniverse(current, ["BTCUSDTM", "SOLUSDTM"], 1100000), true,
+    "membership changes must be persisted immediately");
+  assert.equal(shouldRefreshUniverse(current, ["BTCUSDTM", "ETHUSDTM"], 1300000), true,
+    "the unchanged universe is refreshed at the bounded five-minute interval");
+});
+
+test("universe refresh handles numeric and ISO D1 timestamps", async () => {
+  const { shouldRefreshUniverse } = await import("../src/service.js");
+  const symbols = ["BTCUSDTM"];
+  assert.equal(shouldRefreshUniverse({ symbols, updated_at: 1000000 }, symbols, 1100000), false);
+  assert.equal(shouldRefreshUniverse({ symbols, updated_at: new Date(1000000).toISOString() }, symbols, 1100000), false);
+  assert.equal(shouldRefreshUniverse({ symbols, updated_at: "invalid" }, symbols, 1100000), true);
+});

@@ -53,7 +53,7 @@ test("live council data snapshot refreshes stale market coverage without changin
     models: [{ id: "qwen", status: "OK", review: { structured: true, stance: "NEUTRAL" } }] };
   const state = { last_report: report, last_cycle_at: "2026-12-31T01:00:00.000Z" };
   const market = { enabled: true, healthy: false, universe_symbols: 75, fresh_symbols: 63,
-    stale_symbols: 12, missing_symbols: 2, as_of: "2026-12-31T02:00:00.000Z" };
+    stale_symbols: 12, missing_symbols: 2, expected_bar: 900000, stale_sample: ["BTCUSDTM", "ETHUSDTM"], as_of: "2026-12-31T02:00:00.000Z" };
   const next = refreshCouncilDataSnapshot(state, market, 1000, 0, 1790000001000);
   assert.equal(next.last_report.gates.data_healthy, false);
   assert.equal(next.last_report.gates.market_data_fresh, false);
@@ -65,9 +65,13 @@ test("live council data snapshot refreshes stale market coverage without changin
   assert.equal(next.last_report.evidence_snapshot_at, report.evidence_snapshot_at,
     "a data-only refresh must not pretend that the AI evidence was rebuilt");
   const repeated = refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000);
-  assert.notEqual(repeated, next);
-  assert.equal(repeated.last_report.market_data.as_of, new Date(1790000002000).toISOString());
+  assert.equal(repeated, next, "unchanged health data must not trigger another D1 row write");
+  assert.equal(repeated.last_report.market_data.as_of, new Date(1790000001000).toISOString());
   assert.equal(repeated.last_report.evidence_snapshot_at, report.evidence_snapshot_at);
+  const advancedBar = refreshCouncilDataSnapshot(next, { ...market, expected_bar: 1200000 }, 1000, 0, 1790000003000);
+  assert.notEqual(advancedBar, next, "a new closed-candle evidence boundary must be persisted");
+  assert.equal(advancedBar.last_report.market_data.expected_bar, 1200000);
+  assert.equal(advancedBar.last_report.evidence_snapshot_at, report.evidence_snapshot_at);
 });
 
 test("stale heartbeat, data errors and risk above one percent are visible vetoes", () => {
