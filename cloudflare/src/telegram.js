@@ -343,7 +343,10 @@ async function doAdmin(env, cmd, args, actor) {
   switch (cmd) {
     case "engines": return enginesText(env);
     case "ai": {
-      if ((args[0] || "").toLowerCase() === "status") return { html: formatCouncilReport(await councilState(db)) };
+      if ((args[0] || "").toLowerCase() === "status") {
+        const current = await councilState(db);
+        return { html: formatCouncilReport(current), markup: { inline_keyboard: [[{ text: current.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: current.enabled ? "af:ai:off" : "af:ai:on" }]] } };
+      }
       const current = await councilState(db);
       const next = await setCouncilEnabled(db, !current.enabled, actor);
       return { html: formatCouncilReport(next), markup: { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] } };

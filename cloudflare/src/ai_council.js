@@ -5,6 +5,19 @@ import { liveStats } from "./api_engines.js";
 const KEY = "ai:council:state";
 const INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "external providers not configured", last_cycle_at: null, last_report: null, last_actor: null });
+// Admin briefings are sent per chat: a changed safety state is immediate, otherwise
+// a compact digest is sent at most once every six hours.
+export function councilNoticeDue(state, report, now = Date.now(), chat = "default") {
+  const gates = report?.gates || {};
+  const signature = JSON.stringify({
+    data_healthy: gates.data_healthy === true,
+    risk_safe: gates.risk_safe === true,
+    owner_pause_preserved: gates.owner_pause_preserved === true,
+  });
+  const prior = state?.last_admin_notice_by_chat?.[String(chat)] || {};
+  const age = prior.at ? now - Date.parse(prior.at) : Infinity;
+  return { due: prior.signature !== signature || age >= 6 * 60 * 60 * 1000, signature };
+}
 export async function councilState(db) {
   const saved = await store.kvGet(db, KEY, null);
   return { ...DEFAULT_STATE, ...(saved && typeof saved === "object" ? saved : {}) };
