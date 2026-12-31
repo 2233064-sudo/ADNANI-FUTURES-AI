@@ -493,6 +493,19 @@ export async function handleUpdate(update, env, ctx) {
     const q = update.callback_query, data = String(q.data || "");
     if (!data.startsWith("af:")) return false;
     const uid = String(q.from.id);
+    if (data.startsWith("af:ai:")) {
+      if (!(await isAdmin(env, uid))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true }); return true; }
+      if (!(await store.rateLimit(db, `ai-council:${uid}`, 3, 60000))) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "درخواست تکراری است؛ کمی صبر کنید.", show_alert: true }); return true; }
+      try {
+        const action = data.slice("af:ai:".length);
+        if (action !== "on" && action !== "off") throw new Error("فرمان نامعتبر است.");
+        const next = await setCouncilEnabled(db, action === "on", uid);
+        const markup = { inline_keyboard: [[{ text: next.enabled ? "⏹ خاموش‌کردن مدیریت AI" : "▶️ روشن‌کردن مدیریت AI", callback_data: next.enabled ? "af:ai:off" : "af:ai:on" }]] };
+        await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: next.enabled ? "شورای محلی روشن شد." : "شورا خاموش شد." });
+        await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: formatCouncilReport(next), parse_mode: "HTML", reply_markup: markup });
+      } catch (e) { await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: String(e.message).slice(0, 180), show_alert: true }); }
+      return true;
+    }
     if (data.startsWith("af:pattern:")) {
       if (!(await isAdmin(env, uid))) {
         await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیر مجاز است.", show_alert: true });
