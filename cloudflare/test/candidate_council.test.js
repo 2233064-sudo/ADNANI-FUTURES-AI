@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adjudicateCandidate, councilEngineQualification } from "../src/candidate_council.js";
 import { ownerPauseActive, scannerRunPlan } from "../src/service.js";
+import { parseReport } from "../src/api_engines.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
@@ -84,4 +85,28 @@ test("MTF keeps its existing mode while the council can run a separate qualified
   assert.deepEqual(scannerRunPlan(false, false, true, true), { runPattern: false, runLegacy: true });
   assert.deepEqual(scannerRunPlan(false, true, true, true), { runPattern: false, runLegacy: false });
   assert.deepEqual(scannerRunPlan(true, false, false, false), { runPattern: true, runLegacy: true });
+});
+
+test("baseline OOS report is promoted only by server-derived strict evidence", () => {
+  const makeReport = (overrides = {}) => ({
+    symbol: "BTCUSDTM", timeframe: "1h", days: 365,
+    engines: { baseline: {
+      oos: { total_trades: 42, profit_factor: 1.35, expectancy_r: 0.11, net_r: 4.62 },
+      folds: [
+        { oos: { expectancy_r: 0.08 } },
+        { oos: { expectancy_r: 0.12 } },
+        { oos: { expectancy_r: 0.09 } },
+        { oos: { expectancy_r: 0.15 } },
+      ],
+      verdict: { bootstrap_p: 0.03 },
+      ...overrides,
+    } },
+  });
+  assert.equal(parseReport(makeReport())[0].status, "ELIGIBLE_FOR_SHADOW_PROMOTION");
+  assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.08 } }))[0].status, "REJECTED");
+  assert.equal(parseReport(makeReport({ verdict: { bootstrap_p: 0.03 }, folds: [
+    { oos: { expectancy_r: 0.08 } }, { oos: { expectancy_r: -0.02 } }, { oos: { expectancy_r: 0.09 } },
+  ] }))[0].status, "REJECTED");
+  assert.equal(parseReport(makeReport({ oos: { total_trades: 29, profit_factor: 1.35, expectancy_r: 0.11 } }))[0].status, "INSUFFICIENT_SAMPLE");
+  assert.equal(parseReport(makeReport({ oos: { total_trades: 42, profit_factor: 0.95, expectancy_r: 0.11 } }))[0].status, "REJECTED");
 });
