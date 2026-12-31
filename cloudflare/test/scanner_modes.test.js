@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scannerRunPlan, scanAll, acquireScanLease } from "../src/service.js";
+import { scannerRunPlan, cronPairBudget, DEFAULT_CRON_PAIR_BUDGET, scanAll, acquireScanLease } from "../src/service.js";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 import * as store from "../src/store.js";
 import { activateMtfMode } from "../src/mtf_mode.js";
@@ -56,4 +56,13 @@ test("manual scan never falls back to legacy pairs while MTF owns a busy scan le
     assert.equal(result[0].mtf.profile, "day");
     assert.equal(result[0].mtf.symbols, 3);
   } finally { db.raw.close(); }
+});
+
+test("cron scan budget clears a 100-pair universe inside the freshness window without overloading combined modes", () => {
+  assert.equal(DEFAULT_CRON_PAIR_BUDGET, 7);
+  assert.equal(cronPairBudget(false, false, false), 7);
+  assert.equal(cronPairBudget(true, false, false), 4);
+  assert.equal(cronPairBudget(false, true, true), 2);
+  assert.equal(cronPairBudget(false, true, false), 7);
+  assert.equal(cronPairBudget(false, false, false, 3), 3);
 });
