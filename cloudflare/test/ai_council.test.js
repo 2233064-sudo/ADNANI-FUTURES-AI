@@ -42,7 +42,7 @@ test("report explicitly distinguishes local-only council from connected external
   const html = formatCouncilReport({ enabled: true, mode: "local-only", last_cycle_at: r.generated_at, last_report: r });
   assert.match(html, /حالت: تحلیل محلی/);
   assert.match(html, /وضعیت مدل‌ها: <b>نامشخص<\/b>/);
-  assert.match(html, /درگاه بررسی سه‌مدلی: <b>غیرفعال/);
+  assert.match(html, /درگاه بررسی سه‌مدلی: <b>متوقف یا فاقد تمام شروط لازم/);
   assert.match(html, /وضعیت صدور: <b>این گزارش مجوز صدور نیست/);
   assert.match(html, /موتورهای Shadow: <b>فقط پژوهشی/);
 });
