@@ -10,6 +10,20 @@ const RESOLVED = ["SL", "TP1", "TP1_BE", "TP1_TP2", "TP2", "EXPIRED", "TP1_EXPIR
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const roundP = (x) => Math.round(x * 10000) / 10000;
 
+function reasonFamily(reason) {
+  const value = String(reason || "").trim();
+  if (value.startsWith("momentum er")) return "momentum_continuation";
+  if (value.startsWith("mean reversion z")) return "mean_reversion";
+  if (value.startsWith("HTF ") && value.includes("EMA20 re-cross")) return "mtf_ema20_recross";
+  if (value === "order flow aligned") return "orderflow_aligned";
+  if (value === "order-flow data missing or conflicting") return "orderflow_data_missing";
+  if (value.startsWith("sweep +")) return "liquidity_sweep_confirmed";
+  if (value === "higher timeframes not aligned") return "mtf_bias_not_aligned";
+  if (value === "no entry trigger") return "mtf_entry_trigger_missing";
+  if (value === "no statistical setup") return "quant_setup_not_found";
+  return value.slice(0, 80) || "unspecified";
+}
+
 async function sha256(text) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -46,8 +60,22 @@ export async function liveStats(db, days = 90) {
       .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
       .map(([reason, rows]) => [reason, { evaluations: rows.length,
         ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
+    const tradeReasonGroups = new Map(), rejectionReasonGroups = new Map();
+    for (const row of mine) {
+      const family = reasonFamily(row.reason);
+      const target = row.decision === "NO_TRADE" ? rejectionReasonGroups : tradeReasonGroups;
+      if (!target.has(family)) target.set(family, []);
+      target.get(family).push(row);
+    }
+    const summarizeReasons = (groups) => Object.fromEntries([...groups.entries()]
+      .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
+      .map(([family, rows]) => [family, { evaluations: rows.length,
+        ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
+    const by_trade_reason_family = summarizeReasons(tradeReasonGroups);
+    const by_rejection_reason_family = summarizeReasons(rejectionReasonGroups);
     out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
       unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair, by_reason,
+      by_trade_reason_family, by_rejection_reason_family,
       long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
   }
   const b = out.baseline;
