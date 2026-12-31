@@ -6,9 +6,10 @@ const KEY = "ai:council:state";
 // Conservative free-tier safeguard: at most one three-model panel per UTC day.
 const INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AI_MODELS = Object.freeze([
-  { id: "@cf/google/gemma-4-26b-a4b-it", name: "Google Gemma 4" },
+  // These three Workers AI models are explicitly listed by Cloudflare as JSON Mode compatible.
   { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Meta Llama 3.3 70B" },
-  { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B" },
+  { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill Qwen 32B" },
+  { id: "@hf/nousresearch/hermes-2-pro-mistral-7b", name: "Hermes 2 Pro Mistral 7B" },
 ]);
 const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "AI binding not configured", last_cycle_at: null, last_report: null, last_actor: null });
 const htmlSafe = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -89,7 +90,12 @@ export function evaluateCouncilEvidence(input) {
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
-    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {} }])),
+    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, {
+      evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
+      delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
+      by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
+      by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
+    }])),
     gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
@@ -155,6 +161,7 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
         paired_vs_baseline: row.verdict?.paired_vs_baseline || null, oos_pass: oosPass,
         live_pair_pass: livePass, live_trades: Number(livePair?.trades) || 0,
         live_pf: livePair?.profit_factor ?? null, live_expectancy_r: livePair?.expectancy_r ?? null,
+        oos_diagnostics: o.diagnostics || null,
         decision: oosPass && livePass ? "ELIGIBLE_FOR_OWNER_REVIEW" : "KEEP_SHADOW_AND_RESEARCH" };
     });
     const liveTrades = Number(live.trades) || 0;
@@ -239,6 +246,18 @@ export function formatCouncilReport(state, report = state.last_report) {
       }).join(" | ");
       const more = pairItems.length > 2 ? `؛ ${pairItems.length - 2} جفت دیگر در گزارش کامل` : "";
       lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}${more}`);
+      if (["C_quant", "D_orderflow", "E_mtf"].includes(id)) {
+        const diagnostics = pairItems.slice(0, 2).map((p) => {
+          const d = p.oos_diagnostics || {};
+          const families = Object.entries(d.by_reason_family || {}).sort((a, b) => (b[1].trades || 0) - (a[1].trades || 0))
+            .slice(0, 2).map(([name, m]) => `${name}: ${m.trades ?? 0} معامله، E=${m.expectancy_r ?? "-"}R`);
+          const regimes = Object.entries(d.by_regime || {}).sort((a, b) => (b[1].trades || 0) - (a[1].trades || 0))
+            .slice(0, 2).map(([name, m]) => `${name} ${m.expectancy_r ?? "-"}R`);
+          if (!p.oos_trades && id === "D_orderflow") return `${p.symbol}: داده تاریخی Order Flow موجود نیست`;
+          return `${p.symbol}: ${families.join("؛ ") || "علت معامله‌ای ثبت نشده"}؛ رژیم‌ها: ${regimes.join(", ") || "نمونه ناکافی"}`;
+        }).filter(Boolean);
+        if (diagnostics.length) lines.push(`  علت OOS: ${diagnostics.join(" | ")}`);
+      }
     }
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
@@ -252,9 +271,15 @@ export function formatCouncilReport(state, report = state.last_report) {
       for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
       lines.push("🔎 <b>علت‌یابی C_Quant / D_Orderflow / E_MTF:</b>");
       for (const id of ["C_quant", "D_orderflow", "E_mtf"]) {
-        const reasons = Object.entries(report.engine_evidence[id]?.by_reason || {}).slice(0, 3)
-          .map(([reason, m]) => `${htmlSafe(reason)} (${m.evaluations} ارزیابی، ${m.trades} معامله حل‌شده)`);
-        lines.push(`• ${id}: ${reasons.length ? reasons.join("؛ ") : "داده علت‌یابی ثبت‌شده کافی نیست"}`);
+        const evidence = report.engine_evidence[id] || {};
+        const tradeReasons = Object.entries(evidence.by_trade_reason_family || {}).slice(0, 2)
+          .map(([reason, m]) => `${htmlSafe(reason)}: ${m.trades} معامله، PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)}، E ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
+        const rejections = Object.entries(evidence.by_rejection_reason_family || {}).slice(0, 2)
+          .map(([reason, m]) => `${htmlSafe(reason)}: ${m.evaluations} ارزیابی`);
+        const parts = [];
+        if (tradeReasons.length) parts.push(`معاملات: ${tradeReasons.join("؛ ")}`);
+        if (rejections.length) parts.push(`عدم ورود: ${rejections.join("؛ ")}`);
+        lines.push(`• ${id}: ${parts.length ? parts.join(" | ") : "علت‌یابی زنده هنوز در داده‌های ذخیره‌شده موجود نیست"}`);
       }
     }
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
@@ -295,18 +320,30 @@ export async function runExternalPanel(env, report) {
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "You are independent from the other reviewers. Answer in Persian, be skeptical, evidence-bound, and output only the requested JSON." },
       { role: "user", content: prompt }
-    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_object" },
-      chat_template_kwargs: { enable_thinking: false } });
-    const finding = response?.response || response?.choices?.[0]?.message?.content || response?.result?.response || "";
-    if (typeof finding !== "string" || !finding.trim()) throw new Error("empty model response");
+    ], max_tokens: 220, temperature: 0.1, response_format: { type: "json_schema", json_schema: {
+      type: "object",
+      properties: {
+        stance: { type: "string", enum: ["SUPPORT", "CONCERN", "NEUTRAL"] },
+        strongest_evidence: { type: "string" },
+        main_concern: { type: "string" },
+        validation_step: { type: "string" }
+      },
+      required: ["stance", "strongest_evidence", "main_concern", "validation_step"],
+      additionalProperties: false
+    } }, chat_template_kwargs: { enable_thinking: false } });
+    const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
+    const finding = typeof rawFinding === "string" ? rawFinding :
+      rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
+    if (!finding.trim()) throw new Error("empty model response");
     return { ...model, status: "OK", finding: finding.trim().slice(0, 1200), review: parseReview(finding), usage: response?.usage || null };
   }));
   const models = results.map((result, index) => result.status === "fulfilled" ? result.value :
     { ...AI_MODELS[index], status: "ERROR", error: String(result.reason?.message || result.reason || "provider error").slice(0, 180) });
   const success_count = models.filter((m) => m.status === "OK").length;
   const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
-  return { status: success_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
-    success_count, models, adjudication, checked_at: new Date().toISOString() };
+  const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
+  return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
+    success_count, valid_review_count, models, adjudication, checked_at: new Date().toISOString() };
 }
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
@@ -332,15 +369,32 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const oosChanged = latestId > savedMaxId;
       const legacyReview = !Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean");
-      if (oosChanged || legacyReview) {
+      const diagnosticsMissing = Object.values(state.last_report.engine_evidence || {}).some((m) =>
+        !m || !m.by_trade_reason_family || !m.by_rejection_reason_family);
+      if (oosChanged || legacyReview || diagnosticsMissing) {
         const freshOos = await loadOosEvidence(db);
-        const report = backfillDeliberation(state.last_report, freshOos, oosChanged);
+        let sourceReport = state.last_report;
+        if (diagnosticsMissing) {
+          const refreshed = await liveStats(db, 90).catch(() => null);
+          if (refreshed?.engines) {
+            const engine_evidence = Object.fromEntries(Object.entries(refreshed.engines).map(([id, m]) => [id, {
+              evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
+              delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
+              by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
+              by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
+            }]));
+            sourceReport = { ...sourceReport, engine_evidence };
+          }
+        }
+        const report = backfillDeliberation(sourceReport, freshOos, oosChanged);
         const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
         await store.kvSet(db, KEY, next);
-        await store.log(db, "INFO", "ai_council", oosChanged
-          ? "new OOS evidence adjudicated against matching live symbol/timeframe; no new model inference"
-          : "legacy model reviews reclassified; unstructured prose is not counted as votes");
-        return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged };
+        const reason = oosChanged ? "new OOS evidence adjudicated against matching live symbol/timeframe" :
+          legacyReview ? "legacy model reviews reclassified; unstructured prose is not counted as votes" :
+          "live engine reason-family diagnostics refreshed";
+        await store.log(db, "INFO", "ai_council", reason + "; no new model inference");
+        return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged,
+          live_diagnostics_refresh: diagnosticsMissing };
       }
     }
     // One-time activation bridge: if the local report predates external inference,
@@ -358,7 +412,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const next = {
         ...state,
         mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only",
-        provider_status: `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`,
+        provider_status: `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`,
         last_report: report,
         last_activation_panel_at: new Date(now).toISOString(),
         last_activation_panel_status: aiPanel.status
@@ -381,7 +435,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} مدل پاسخ دادند`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };

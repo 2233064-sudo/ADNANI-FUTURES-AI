@@ -10,6 +10,20 @@ const RESOLVED = ["SL", "TP1", "TP1_BE", "TP1_TP2", "TP2", "EXPIRED", "TP1_EXPIR
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const roundP = (x) => Math.round(x * 10000) / 10000;
 
+function reasonFamily(reason) {
+  const value = String(reason || "").trim();
+  if (value.startsWith("momentum er")) return "momentum_continuation";
+  if (value.startsWith("mean reversion z")) return "mean_reversion";
+  if (value.startsWith("HTF ") && value.includes("EMA20 re-cross")) return "mtf_ema20_recross";
+  if (value === "order flow aligned") return "orderflow_aligned";
+  if (value === "order-flow data missing or conflicting") return "orderflow_data_missing";
+  if (value.startsWith("sweep +")) return "liquidity_sweep_confirmed";
+  if (value === "higher timeframes not aligned") return "mtf_bias_not_aligned";
+  if (value === "no entry trigger") return "mtf_entry_trigger_missing";
+  if (value === "no statistical setup") return "quant_setup_not_found";
+  return value.slice(0, 80) || "unspecified";
+}
+
 async function sha256(text) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -46,8 +60,22 @@ export async function liveStats(db, days = 90) {
       .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
       .map(([reason, rows]) => [reason, { evaluations: rows.length,
         ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
+    const tradeReasonGroups = new Map(), rejectionReasonGroups = new Map();
+    for (const row of mine) {
+      const family = reasonFamily(row.reason);
+      const target = row.decision === "NO_TRADE" ? rejectionReasonGroups : tradeReasonGroups;
+      if (!target.has(family)) target.set(family, []);
+      target.get(family).push(row);
+    }
+    const summarizeReasons = (groups) => Object.fromEntries([...groups.entries()]
+      .sort((a, b) => b[1].length - a[1].length).slice(0, 8)
+      .map(([family, rows]) => [family, { evaluations: rows.length,
+        ...stats(rows.filter((r) => RESOLVED.includes(r.status))) }]));
+    const by_trade_reason_family = summarizeReasons(tradeReasonGroups);
+    const by_rejection_reason_family = summarizeReasons(rejectionReasonGroups);
     out[e] = { evaluations: mine.length, signals: mine.filter((r) => r.decision !== "NO_TRADE").length, open: mine.filter((r) => r.status === "OPEN").length,
       unresolved: mine.filter((r) => r.status === "UNRESOLVED").length, ...stats(res), by_regime: byReg, by_pair, by_reason,
+      by_trade_reason_family, by_rejection_reason_family,
       long: stats(res.filter((r) => r.decision === "LONG")), short: stats(res.filter((r) => r.decision === "SHORT")) };
   }
   const b = out.baseline;
@@ -65,6 +93,17 @@ export async function liveStats(db, days = 90) {
   return { days, engines: out, regime_counts: regimes, rows: rows.length };
 }
 
+function compactDiagnosticGroups(groups, limit = 12) {
+  if (!groups || typeof groups !== "object" || Array.isArray(groups)) return {};
+  return Object.fromEntries(Object.entries(groups).slice(0, limit).map(([label, metric]) => [String(label).slice(0, 100), {
+    trades: num(metric?.total_trades ?? metric?.trades),
+    win_rate: num(metric?.win_rate),
+    profit_factor: num(metric?.profit_factor),
+    expectancy_r: num(metric?.expectancy_r),
+    net_r: num(metric?.net_r),
+  }]));
+}
+
 /** Validate an uploaded `python -m adnani compete` JSON and return one row per engine. Status is re-derived server-side. */
 export function parseReport(rep) {
   if (!rep || typeof rep !== "object") throw new Error("invalid report: expected the JSON written by python -m adnani compete");
@@ -79,12 +118,17 @@ export function parseReport(rep) {
     const o = v && v.oos ? v.oos : {}, vd = v && v.verdict ? v.verdict : {};
     let status = e === "baseline" ? "BASELINE" : String(vd.status || "");
     if (!STATUSES.includes(status)) throw new Error(`invalid report: status of ${e}`);
-    const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_drawdown_r),
+    const oos = { trades: num(o.total_trades), win_rate: num(o.win_rate), pf: num(o.profit_factor), expectancy_r: num(o.expectancy_r), net_r: num(o.net_r), max_dd_r: num(o.max_dd_r ?? o.max_drawdown_r),
       sharpe: num(o.sharpe), sortino: num(o.sortino), max_consec_losses: num(o.max_consecutive_losses), sample: o.sample_status || null,
       folds: Array.isArray(v.folds) ? v.folds.map((f) => (f && f.oos ? num(f.oos.expectancy_r) : null)) : [],
       expectancy_ci95: o.expectancy_ci95 && Number.isFinite(Number(o.expectancy_ci95.lower)) && Number.isFinite(Number(o.expectancy_ci95.upper))
         ? { lower: num(o.expectancy_ci95.lower), upper: num(o.expectancy_ci95.upper), n: num(o.expectancy_ci95.n), method: String(o.expectancy_ci95.method || "") } : null,
-      monte_carlo: v.monte_carlo || null };
+      monte_carlo: v.monte_carlo || null,
+      diagnostics: {
+        by_direction: compactDiagnosticGroups(v.by_direction, 4),
+        by_regime: compactDiagnosticGroups(v.by_regime, 10),
+        by_reason_family: compactDiagnosticGroups(v.by_reason_family, 10),
+      } };
     // Baseline is the only autonomous issuance lane. Derive its OOS status from
     // the report itself; the Python baseline verdict intentionally has no promotion
     // status because it is the reference engine, not a challenger.

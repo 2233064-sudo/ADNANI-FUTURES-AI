@@ -26,3 +26,24 @@ test("OOS upload SQL executes against D1 schema and is idempotent", { skip: !sql
   const second = db.raw.prepare("SELECT COUNT(*) AS n FROM af_engine_reports WHERE source_sha=?").get(built.sha).n;
   assert.equal(second, first, "replaying the same report must not create duplicate rows");
 });
+
+test("OOS uploader preserves bounded regime, direction and normalized reason attribution", () => {
+  const enriched = structuredClone(report);
+  enriched.engines.C_quant.by_direction = {
+    LONG: { total_trades: 12, win_rate: 0.5, profit_factor: 1.2, expectancy_r: 0.1, net_r: 1.2 },
+  };
+  enriched.engines.C_quant.by_regime = {
+    TRENDING: { total_trades: 15, win_rate: 0.53, profit_factor: 1.3, expectancy_r: 0.12, net_r: 1.8 },
+  };
+  enriched.engines.C_quant.by_reason_family = {
+    momentum_continuation: { total_trades: 15, win_rate: 0.53, profit_factor: 1.3, expectancy_r: 0.12, net_r: 1.8 },
+    mean_reversion: { total_trades: 4, win_rate: 0.25, profit_factor: 0.4, expectancy_r: -0.3, net_r: -1.2 },
+  };
+  enriched.engines.C_quant.oos.max_dd_r = 12.34;
+  const row = buildOosUpload(enriched).rows.find((item) => item.engine === "C_quant");
+  assert.equal(row.oos.max_dd_r, 12.34);
+  assert.equal(row.oos.diagnostics.by_direction.LONG.trades, 12);
+  assert.equal(row.oos.diagnostics.by_regime.TRENDING.expectancy_r, 0.12);
+  assert.equal(row.oos.diagnostics.by_reason_family.momentum_continuation.trades, 15);
+  assert.equal(row.oos.diagnostics.by_reason_family.mean_reversion.expectancy_r, -0.3);
+});

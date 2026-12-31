@@ -159,3 +159,47 @@ def test_competition_refreshes_all_timeframes_and_funding(monkeypatch, tmp_path)
     assert start == 2_000_000_000_000 - 365 * 86_400_000
     assert [x[1] for x in calls if x[0] == "history"] == ["1h", "1d", "4h"]
     assert calls[-1][0] == "funding"
+
+def test_reason_family_diagnostics_collapse_numeric_c_and_mtf_reasons():
+    trades = [
+        {"why": "momentum er 0.38", "result_r": 1.0},
+        {"why": "momentum er 0.47", "result_r": -1.0},
+        {"why": "mean reversion z 2.45", "result_r": 0.5},
+        {"why": "HTF 4h/1d +1, EMA20 re-cross", "result_r": 0.25},
+        {"why": "HTF 1d -1, EMA20 re-cross", "result_r": -0.25},
+    ]
+    grouped = h.by_reason_family(trades)
+    assert grouped["momentum_continuation"]["total_trades"] == 2
+    assert grouped["mean_reversion"]["total_trades"] == 1
+    assert grouped["mtf_ema20_recross"]["total_trades"] == 2
+
+
+def test_oos_expectancy_uses_fold_stratified_circular_block_bootstrap():
+    trades = [
+        {"fold": fold, "bar_index": index, "result_r": (1.0 if index % 3 else -0.5)}
+        for fold in range(4) for index in range(12)
+    ]
+    ci = h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    p = h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert ci is not None
+    assert ci["method"] == "fold_stratified_circular_block_bootstrap"
+    assert ci["n"] == len(trades)
+    assert ci["block_trades"] >= 1
+    assert ci == h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    assert p == h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert h.bootstrap_trade_mean_ci(trades[:9]) is None
+
+def test_oos_expectancy_uses_fold_stratified_circular_block_bootstrap():
+    trades = [
+        {"fold": fold, "bar_index": index, "result_r": (1.0 if index % 3 else -0.5)}
+        for fold in range(4) for index in range(12)
+    ]
+    ci = h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    p = h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert ci is not None
+    assert ci["method"] == "fold_stratified_circular_block_bootstrap"
+    assert ci["n"] == len(trades)
+    assert ci["block_trades"] >= 1
+    assert ci == h.bootstrap_trade_mean_ci(trades, n=500, seed=7)
+    assert p == h.bootstrap_trade_mean_p(trades, n=500, seed=7)
+    assert h.bootstrap_trade_mean_ci(trades[:9]) is None
