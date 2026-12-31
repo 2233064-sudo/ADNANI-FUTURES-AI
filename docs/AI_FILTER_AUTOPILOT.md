@@ -274,3 +274,24 @@ The feature is not complete until tests prove:
 - all protected Telegram commands, keyboards, filters, subscriptions, admin controls and signal history remain backward-compatible;
 - no code path can place an exchange order or change leverage/withdrawal permissions;
 - integration tests cover the full flow from scheduled scan to council review, deterministic risk gate, Telegram report, audit log and rollback.
+
+
+### 11.10 Verified integration points in the current repository
+
+The current main-branch Telegram implementation has been inspected. The first implementation should extend, not replace, these existing paths:
+- cloudflare/src/keyboards.js: adminKeyboard() for the exact persistent reply-keyboard button and BUTTONS for button routing. Existing keyboard entries must remain intact.
+- cloudflare/src/telegram.js: ADMIN_CMDS, doAdmin(), and handleUpdate() for admin authorization, master-switch handling, status rendering, and callbacks. The current admin menu already contains “🧠 موتورها و AI”; the new master switch must be an additional control, not a replacement.
+- cloudflare/src/store.js: kvGet()/kvSet() and existing audit helpers for durable controller state. Add a dedicated migration/table only if queue concurrency, audit retention, or transactional guarantees cannot be met safely with the current schema.
+- cloudflare/src/index.js: scheduled() for bounded orchestration after the existing signal lifecycle tick. AI jobs must not delay or prevent signal tracking, alerts, daily reports, webhook maintenance, or cleanup.
+- cloudflare/src/mtf_service.js and cloudflare/src/service.js: existing scanner and lifecycle boundaries. The AI Council must consume candidate/evidence events without creating a parallel scanner or bypassing the deterministic issuance gate.
+
+Implementation order:
+1. Add isolated, unit-tested controller state and permission checks.
+2. Add the owner-only master switch and a truthful status screen; initially OFF by default.
+3. Add a durable, bounded task queue and operational audit events.
+4. Add local-only specialist review using verified existing engine outputs; clearly identify it as local/rule-based until an actual model provider is configured.
+5. Add external provider adapters only after secret configuration and owner-approved spending limits.
+6. Connect candidate review to the deterministic signal pipeline in shadow mode first.
+7. Only after end-to-end tests, enable delegated operation. Never auto-resume the currently owner-paused signal publisher.
+
+Do not expose a live-looking ON state when the controller has no runnable specialist seats. The UI must report “آماده‌سازی / provider not configured” or keep the feature unavailable until a tested local or external seat is operational.
