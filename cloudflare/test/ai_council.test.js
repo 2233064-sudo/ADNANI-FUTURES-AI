@@ -31,7 +31,7 @@ test("owner pause remains a hard veto and is reported", () => {
 
 test("market freshness requires every active MTF universe symbol to have a recent completed evaluation", () => {
   const summary = summarizeMarketDataFreshness({ symbols: ["BTC", "ETH", "SOL", "XRP"],
-    lastBars: { BTC: 900000, ETH: 900000, SOL: 600000 }, expectedBar: 900000, staleAfterMs: 300000, asOf: 1000000 });
+    lastBars: { BTC: 900000, ETH: 900000, SOL: 599999 }, expectedBar: 900000, staleAfterMs: 300000, asOf: 1000000 });
   assert.equal(summary.universe_symbols, 4);
   assert.equal(summary.fresh_symbols, 2);
   assert.equal(summary.missing_symbols, 1);
