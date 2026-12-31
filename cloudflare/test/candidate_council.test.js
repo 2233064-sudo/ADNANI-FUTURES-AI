@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adjudicateCandidate, councilEngineQualification } from "../src/candidate_council.js";
-import { ownerPauseActive } from "../src/service.js";
+import { ownerPauseActive, scannerRunPlan } from "../src/service.js";
 
 const candidate = { id: "BTCUSDTM|1h|1000|LONG", direction: "LONG" };
 const votes = (items) => items.map((vote, i) => ({
@@ -62,4 +62,11 @@ test("owner pause is read live and fails closed on database errors", async () =>
   assert.equal(await ownerPauseActive(db(false), true), true);
   assert.equal(await ownerPauseActive(db(null), false), false);
   assert.equal(await ownerPauseActive(db(false, true), false), true);
+});
+
+test("MTF keeps its existing mode while the council can run a separate qualified baseline lane", () => {
+  assert.deepEqual(scannerRunPlan(false, false, true, false), { runPattern: false, runLegacy: false });
+  assert.deepEqual(scannerRunPlan(false, false, true, true), { runPattern: false, runLegacy: true });
+  assert.deepEqual(scannerRunPlan(false, true, true, true), { runPattern: false, runLegacy: false });
+  assert.deepEqual(scannerRunPlan(true, false, false, false), { runPattern: true, runLegacy: true });
 });

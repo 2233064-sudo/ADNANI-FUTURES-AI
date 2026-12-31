@@ -77,10 +77,10 @@ export async function effectiveScanSettings(db, kc, settings) {
 }
 
 // Pattern analysis is an additional engine, not a replacement for the primary 1h/4h scanner.
-export function scannerRunPlan(patternActive, paused, mtfActive = false) {
-  // MTF owns the signal scanner exclusively; keep the legacy engine and pattern engine
-  // from issuing competing decisions while the reversible MTF mode is selected.
-  return { runPattern: Boolean(patternActive) && !mtfActive, runLegacy: !paused && !mtfActive };
+export function scannerRunPlan(patternActive, paused, mtfActive = false, autonomousBaseline = false) {
+  // MTF remains the selected research engine. Only the explicit autonomous council
+  // gate may keep the separately-qualified baseline engine scanning alongside it.
+  return { runPattern: Boolean(patternActive) && !mtfActive, runLegacy: !paused && (!mtfActive || Boolean(autonomousBaseline)) };
 }
 
 /** Loads everything the filters may need for a set of pairs, sharing requests between pairs. */
@@ -408,7 +408,15 @@ export async function tick(env, { kc = new KuCoin(), now = Date.now(), maxPairs 
     }
     const mtfModeModule = await import("./mtf_mode.js");
     const mtfActive = (await mtfModeModule.mtfMode(db)).active;
-    const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive);
+    // Keep MTF research running while allowing the statistically-qualified baseline
+    // to find autonomous candidates. The candidate council vetoes every unqualified engine.
+    let autonomousBaseline = false;
+    if (!s.paused && String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
+      const councilRow = await db.prepare("SELECT value FROM af_kv WHERE key='ai:council:state'").first();
+      try { autonomousBaseline = JSON.parse(councilRow?.value || "null")?.enabled === true; } catch {}
+    }
+    const runPlan = scannerRunPlan(patternActive, s.paused, mtfActive, autonomousBaseline);
+    out.autonomous_baseline_lane = Boolean(autonomousBaseline && mtfActive);
     if (mtfActive) {
       try { const mtfService = await import("./mtf_service.js"); out.mtf = await mtfService.tickMtf(env, { kc, now, notify, maxSymbols: 10 }); }
       catch (e) { out.mtf = { active: true, error: e.message }; await log(db, "ERROR", "mtf-cron", e.message); }
