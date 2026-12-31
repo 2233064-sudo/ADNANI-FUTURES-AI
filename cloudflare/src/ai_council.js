@@ -78,20 +78,21 @@ export function evaluateCouncilEvidence(input) {
   const quant = engineMetric("C_quant"), smc = engineMetric("B_smc"), mtf = engineMetric("E_mtf"), baseline = engineMetric("baseline");
   const quantReady = Number(quant.trades) >= 30;
   const quantPositive = quantReady && Number(quant.profit_factor) > 1 && Number(quant.expectancy_r) > 0;
-  const validatedEngineIds = Object.entries(engines).filter(([id, m]) => id !== "baseline" && Number(m.trades) >= 30 && Number(m.profit_factor) > 1 && Number(m.expectancy_r) > 0).map(([id]) => id).sort();
+  const preliminaryLiveShadowIds = Object.entries(engines).filter(([id, m]) => id !== "baseline" && Number(m.trades) >= 30 &&
+    Number(m.profit_factor) > 1 && Number(m.expectancy_r) > 0 && Number(m.delta_expectancy_vs_baseline) > 0).map(([id]) => id).sort();
   const liveWindow = input.engine_stats ? { days: Number(input.engine_stats.days) || null, window_start: input.engine_stats.window_start || null, as_of: input.engine_stats.as_of || null, cohort: input.engine_stats.cohort || "unspecified", rows: Number(input.engine_stats.rows) || 0, resolved_statuses: Array.isArray(input.engine_stats.resolved_statuses) ? input.engine_stats.resolved_statuses : [] } : null;
   return {
     verdict: "MONITORING_ONLY", publish_allowed: false, settings_change_allowed: false,
     metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss, signals_issued_90d: Math.max(0, Number(input.signals_issued_90d) || 0), signals_active_now: active, issued_window_days: 90, closed_window_days: 90 },
-    engine_evidence_scope: liveWindow, validated_live_shadow_engines: validatedEngineIds,
+    engine_evidence_scope: liveWindow, preliminary_live_shadow_screen_passes: preliminaryLiveShadowIds,
     seats: [
       { id: "coordinator", name: "مدیر ارشد", status: "COMPLETE", finding: "گزارش هفت نقش از داده‌های تأییدشده جمع‌بندی شد؛ اختیار عبور از محدودیت‌ها ندارد." },
       { id: "market", name: "تحلیل‌گر ساختار بازار", status: "OBSERVATION", finding: `آخرین ارزیابی‌ها: LONG=${long}، SHORT=${short}؛ Shadow اسمارت‌مانی ${smc.trades} معامله و MTF ${mtf.trades} معامله حل‌شده دارد. این‌ها رأی موتورهای پژوهشی‌اند، نه سیگنال زنده.` },
       { id: "quant", name: "پژوهشگر کمی", status: quantReady ? (quantPositive ? "POSITIVE_NOT_PROMOTED" : "REJECT") : "INSUFFICIENT_SAMPLE", finding: `موتور C_Quant: ${quant.trades} معامله حل‌شده، PF=${quant.profit_factor == null ? "ناموجود" : Number(quant.profit_factor).toFixed(2)}، امیدریاضی=${quant.expectancy_r == null ? "ناموجود" : Number(quant.expectancy_r).toFixed(3) + "R"}؛ پایه: ${baseline.trades} معامله، PF=${baseline.profit_factor == null ? "ناموجود" : Number(baseline.profit_factor).toFixed(2)}. این نتایج Shadow هستند و مجوز فعال‌سازی نیستند.` },
       { id: "risk", name: "مسئول ریسک", status: riskSafe ? (paused ? "VETO_PAUSED" : "GUARDED") : "VETO_RISK_CONFIG", finding: `مکث صدور سیگنال: ${paused ? "روشن" : "خاموش"}؛ ریسک تنظیم‌شده: ${Number.isFinite(riskPct) ? riskPct + "%" : "نامشخص"}؛ سیگنال فعال: ${active}.` },
-      { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: validatedEngineIds.length
-        ? `غربال زنده ۹۰روزه فقط این موتورهای Shadow را با حداقل ۳۰ نتیجه حل‌شده، PF>1 و امیدریاضی مثبت یافته است: ${validatedEngineIds.join(", ")}؛ این غربال جای OOS چندگانه و بوت‌استرپ را نمی‌گیرد.`
-        : "در پنجره زنده ۹۰روزه هیچ موتور Shadow (به‌جز Baseline) هم‌زمان شرط حداقل ۳۰ نتیجه حل‌شده، PF>1 و امیدریاضی مثبت را ندارد؛ ارتقا ممنوع است." },
+      { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: preliminaryLiveShadowIds.length
+        ? `غربال مقدماتی زنده ۹۰روزه این موتورهای Shadow را با حداقل ۳۰ نتیجه حل‌شده، PF>1، امیدریاضی مثبت و برتری امیدریاضی نسبت به Baseline یافته است: ${preliminaryLiveShadowIds.join(", ")}؛ این هنوز تأیید OOS نیست.`
+        : "در پنجره زنده ۹۰روزه هیچ موتور Shadow (به‌جز Baseline) هم‌زمان شرط حداقل ۳۰ نتیجه حل‌شده، PF>1، امیدریاضی مثبت و برتری نسبت به Baseline را ندارد؛ ارتقا ممنوع است." },
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
@@ -297,8 +298,8 @@ export function formatCouncilReport(state, report = state.last_report) {
       const scope = report.engine_evidence_scope || {};
       lines.push(`🧩 <b>آمار Shadow در ${scope.days || 90} روز اخیر (بر اساس زمان ثبت ارزیابی، نه زمان بسته‌شدن):</b>`);
       if (scope.as_of) lines.push(`مبنای زمانی: ${scope.as_of} | شروع پنجره: ${scope.window_start || "نامشخص"}`);
-      const positive = report.validated_live_shadow_engines || [];
-      lines.push(`موتورهای Shadow واجد غربال ساده زنده (غیر از Baseline): ${positive.length ? positive.join(", ") : "هیچ‌کدام"}`);
+      const positive = report.preliminary_live_shadow_screen_passes || [];
+      lines.push(`موتورهای Shadow عبورکرده از غربال مقدماتی زنده (غیر از Baseline): ${positive.length ? positive.join(", ") : "هیچ‌کدام"}`);
       for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
       lines.push("🔎 <b>علت‌یابی C_Quant / D_Orderflow / E_MTF:</b>");
       for (const id of ["C_quant", "D_orderflow", "E_mtf"]) {
@@ -460,7 +461,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const oosChanged = latestId > savedMaxId;
       const legacyReview = !Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean");
-      const scopeMissing = !state.last_report.engine_evidence_scope || !Array.isArray(state.last_report.validated_live_shadow_engines);
+      const scopeMissing = !state.last_report.engine_evidence_scope || !Array.isArray(state.last_report.preliminary_live_shadow_screen_passes);
       const metricsMissing = !Number.isFinite(Number(state.last_report.metrics?.signals_issued_90d));
       const diagnosticsMissing = Object.values(state.last_report.engine_evidence || {}).some((m) =>
         !m || !m.by_trade_reason_family || !m.by_rejection_reason_family);
