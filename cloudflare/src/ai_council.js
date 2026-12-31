@@ -90,7 +90,12 @@ export function evaluateCouncilEvidence(input) {
       { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
       { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
     ],
-    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, { evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r, delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {} }])),
+    engine_evidence: Object.fromEntries(Object.entries(engines).map(([id, m]) => [id, {
+      evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
+      delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
+      by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
+      by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
+    }])),
     gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused, owner_pause_active: paused },
     generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
   };
@@ -156,6 +161,7 @@ export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], review
         paired_vs_baseline: row.verdict?.paired_vs_baseline || null, oos_pass: oosPass,
         live_pair_pass: livePass, live_trades: Number(livePair?.trades) || 0,
         live_pf: livePair?.profit_factor ?? null, live_expectancy_r: livePair?.expectancy_r ?? null,
+        oos_diagnostics: o.diagnostics || null,
         decision: oosPass && livePass ? "ELIGIBLE_FOR_OWNER_REVIEW" : "KEEP_SHADOW_AND_RESEARCH" };
     });
     const liveTrades = Number(live.trades) || 0;
@@ -240,6 +246,18 @@ export function formatCouncilReport(state, report = state.last_report) {
       }).join(" | ");
       const more = pairItems.length > 2 ? `؛ ${pairItems.length - 2} جفت دیگر در گزارش کامل` : "";
       lines.push(`• ${id}: ${item.decision} | زنده تجمیعی ${item.live_trades} معامله | ${pairs || "فاقد گزارش OOS هم‌نماد/تایم‌فریم"}${more}`);
+      if (["C_quant", "D_orderflow", "E_mtf"].includes(id)) {
+        const diagnostics = pairItems.slice(0, 2).map((p) => {
+          const d = p.oos_diagnostics || {};
+          const families = Object.entries(d.by_reason_family || {}).sort((a, b) => (b[1].trades || 0) - (a[1].trades || 0))
+            .slice(0, 2).map(([name, m]) => `${name}: ${m.trades ?? 0} معامله، E=${m.expectancy_r ?? "-"}R`);
+          const regimes = Object.entries(d.by_regime || {}).sort((a, b) => (b[1].trades || 0) - (a[1].trades || 0))
+            .slice(0, 2).map(([name, m]) => `${name} ${m.expectancy_r ?? "-"}R`);
+          if (!p.oos_trades && id === "D_orderflow") return `${p.symbol}: داده تاریخی Order Flow موجود نیست`;
+          return `${p.symbol}: ${families.join("؛ ") || "علت معامله‌ای ثبت نشده"}؛ رژیم‌ها: ${regimes.join(", ") || "نمونه ناکافی"}`;
+        }).filter(Boolean);
+        if (diagnostics.length) lines.push(`  علت OOS: ${diagnostics.join(" | ")}`);
+      }
     }
   }
   if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
@@ -253,9 +271,15 @@ export function formatCouncilReport(state, report = state.last_report) {
       for (const [id, m] of Object.entries(report.engine_evidence)) lines.push(`• ${id}: ${m.trades} معامله | PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)} | امیدریاضی ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
       lines.push("🔎 <b>علت‌یابی C_Quant / D_Orderflow / E_MTF:</b>");
       for (const id of ["C_quant", "D_orderflow", "E_mtf"]) {
-        const reasons = Object.entries(report.engine_evidence[id]?.by_reason || {}).slice(0, 3)
-          .map(([reason, m]) => `${htmlSafe(reason)} (${m.evaluations} ارزیابی، ${m.trades} معامله حل‌شده)`);
-        lines.push(`• ${id}: ${reasons.length ? reasons.join("؛ ") : "داده علت‌یابی ثبت‌شده کافی نیست"}`);
+        const evidence = report.engine_evidence[id] || {};
+        const tradeReasons = Object.entries(evidence.by_trade_reason_family || {}).slice(0, 2)
+          .map(([reason, m]) => `${htmlSafe(reason)}: ${m.trades} معامله، PF ${m.profit_factor == null ? "-" : Number(m.profit_factor).toFixed(2)}، E ${m.expectancy_r == null ? "-" : Number(m.expectancy_r).toFixed(3) + "R"}`);
+        const rejections = Object.entries(evidence.by_rejection_reason_family || {}).slice(0, 2)
+          .map(([reason, m]) => `${htmlSafe(reason)}: ${m.evaluations} ارزیابی`);
+        const parts = [];
+        if (tradeReasons.length) parts.push(`معاملات: ${tradeReasons.join("؛ ")}`);
+        if (rejections.length) parts.push(`عدم ورود: ${rejections.join("؛ ")}`);
+        lines.push(`• ${id}: ${parts.length ? parts.join(" | ") : "علت‌یابی زنده هنوز در داده‌های ذخیره‌شده موجود نیست"}`);
       }
     }
     const ownerPause = report.gates.owner_pause_active ?? report.gates.owner_pause_preserved;
@@ -343,15 +367,32 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
       const oosChanged = latestId > savedMaxId;
       const legacyReview = !Number.isInteger(state.last_report.ai_panel.adjudication?.valid_structured_reviews) ||
         (state.last_report.ai_panel.models || []).some((m) => m.status === "OK" && typeof m.review?.structured !== "boolean");
-      if (oosChanged || legacyReview) {
+      const diagnosticsMissing = Object.values(state.last_report.engine_evidence || {}).some((m) =>
+        !m || !m.by_trade_reason_family || !m.by_rejection_reason_family);
+      if (oosChanged || legacyReview || diagnosticsMissing) {
         const freshOos = await loadOosEvidence(db);
-        const report = backfillDeliberation(state.last_report, freshOos, oosChanged);
+        let sourceReport = state.last_report;
+        if (diagnosticsMissing) {
+          const refreshed = await liveStats(db, 90).catch(() => null);
+          if (refreshed?.engines) {
+            const engine_evidence = Object.fromEntries(Object.entries(refreshed.engines).map(([id, m]) => [id, {
+              evaluations: m.evaluations, trades: m.trades, profit_factor: m.profit_factor, expectancy_r: m.expectancy_r,
+              delta_expectancy_vs_baseline: m.delta_expectancy_vs_baseline, by_pair: m.by_pair || {}, by_reason: m.by_reason || {},
+              by_regime: m.by_regime || {}, by_direction: { LONG: m.long || {}, SHORT: m.short || {} },
+              by_trade_reason_family: m.by_trade_reason_family || {}, by_rejection_reason_family: m.by_rejection_reason_family || {},
+            }]));
+            sourceReport = { ...sourceReport, engine_evidence };
+          }
+        }
+        const report = backfillDeliberation(sourceReport, freshOos, oosChanged);
         const next = { ...state, last_report: report, last_deliberation_backfill_at: new Date(now).toISOString() };
         await store.kvSet(db, KEY, next);
-        await store.log(db, "INFO", "ai_council", oosChanged
-          ? "new OOS evidence adjudicated against matching live symbol/timeframe; no new model inference"
-          : "legacy model reviews reclassified; unstructured prose is not counted as votes");
-        return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged };
+        const reason = oosChanged ? "new OOS evidence adjudicated against matching live symbol/timeframe" :
+          legacyReview ? "legacy model reviews reclassified; unstructured prose is not counted as votes" :
+          "live engine reason-family diagnostics refreshed";
+        await store.log(db, "INFO", "ai_council", reason + "; no new model inference");
+        return { report, state: next, deliberation_backfill: legacyReview, oos_evidence_refresh: oosChanged,
+          live_diagnostics_refresh: diagnosticsMissing };
       }
     }
     // One-time activation bridge: if the local report predates external inference,
