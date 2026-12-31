@@ -353,33 +353,33 @@ async function doAdmin(env, cmd, args, actor) {
     case "mtf": {
       if (args[0] === "filters") {
         const f = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
-        return "🎚 <b>تنظیمات فیلترهای MTF</b>\n" + Object.entries(f).map(([k, v]) => "• <code>" + k + "</code> = <b>" + v + "</b>").join("\n") +
-          "\n\nبرای تغییر: <code>/mtf set نام_پارامتر مقدار</code>\nهر تغییر ابتدا نسخه پشتیبان می‌سازد.";
+        return { html: "🎚 <b>تنظیمات فیلترهای MTF</b>\n" + Object.entries(f).map(([k, v]) => "• <code>" + k + "</code> = <b>" + v + "</b>").join("\n") +
+          "\n\nبرای تغییر: <code>/mtf set نام_پارامتر مقدار</code>\nهر تغییر ابتدا نسخه پشتیبان می‌سازد." };
       }
       if (args[0] === "set") {
-        if (args.length !== 3) return "استفاده: <code>/mtf set ema_fast 21</code>";
+        if (args.length !== 3) return { html: "استفاده: <code>/mtf set ema_fast 21</code>" };
         const current = normalizeMtfFilters(await store.kvGet(db, "mtf:filters", DEFAULT_MTF_FILTERS));
         const candidate = validateMtfFilters({ ...current, [args[1]]: Number(args[2]) });
         const backup = await versions.save(db, { label: "before MTF filter update", source: "auto-before-mtf-update", actor, note: "Telegram MTF filter change" });
         await store.kvSet(db, "mtf:filters", candidate);
         await db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('mtf_filter',?,?,?,?,?)")
           .bind(args[1], JSON.stringify(current[args[1]]), JSON.stringify(candidate[args[1]]), String(actor), "Telegram change; rollback version " + backup).run();
-        return "✅ فیلتر MTF به‌روزرسانی شد.\n<code>" + args[1] + "</code>: " + candidate[args[1]] + "\nنسخه بازگشت خودکار: #" + backup + "\nاین تغییر فقط موتور پژوهشی MTF را تنظیم می‌کند.";
+        return { html: "✅ فیلتر MTF به‌روزرسانی شد.\n<code>" + args[1] + "</code>: " + candidate[args[1]] + "\nنسخه بازگشت خودکار: #" + backup + "\nاین تغییر فقط موتور پژوهشی MTF را تنظیم می‌کند." };
       }
       if (args[0] === "shadow") {
         if (args[1] === "set") {
           const versionId = Number(args[2]);
-          if (!Number.isInteger(versionId) || versionId < 1) return "استفاده: <code>/mtf shadow set 12</code>";
+          if (!Number.isInteger(versionId) || versionId < 1) return { html: "استفاده: <code>/mtf shadow set 12</code>" };
           const candidate = await versions.get(db, versionId);
-          if (!candidate.snapshot || !Object.hasOwn(candidate.snapshot, "mtf_filters")) return "این نسخه تنظیمات MTF ندارد؛ ابتدا یک نسخه جدید از تنظیمات ذخیره کنید.";
+          if (!candidate.snapshot || !Object.hasOwn(candidate.snapshot, "mtf_filters")) return { html: "این نسخه تنظیمات MTF ندارد؛ ابتدا یک نسخه جدید از تنظیمات ذخیره کنید." };
           await versions.setShadow(db, versionId, actor);
           return "✅ نسخه #" + versionId + " به‌عنوان Shadow مستقل MTF انتخاب شد. هیچ تنظیم زنده‌ای تغییر نکرد و هیچ سیگنالی از Shadow ارسال نمی‌شود.";
         }
         if (args[1] === "off") { await versions.setShadow(db, null, actor); return "⏹ ارزیابی Shadow متوقف شد؛ موتور زنده و تنظیمات آن تغییر نکردند."; }
         const shadow = await versions.shadowVersion(db);
-        if (!shadow || !Object.hasOwn(shadow.snap, "mtf_filters")) return "هنوز نسخه Shadow دارای تنظیمات MTF انتخاب نشده است. برای انتخاب: <code>/mtf shadow set شناسه_نسخه</code>";
+        if (!shadow || !Object.hasOwn(shadow.snap, "mtf_filters")) return { html: "هنوز نسخه Shadow دارای تنظیمات MTF انتخاب نشده است. برای انتخاب: <code>/mtf shadow set شناسه_نسخه</code>" };
         const r = await versions.mtfShadowReport(db, shadow.id);
-        return "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nارزیابی: " + r.evaluations + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی.";
+        return { html: "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nارزیابی: " + r.evaluations + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی." };
       }
       const mode = await mtfMode(db);
       const buttons = mode.active
