@@ -51,10 +51,14 @@ test("research council gates and baseline evidence are required", () => {
   assert.equal(councilEngineQualification(state, "baseline", undefined, context).allowed, false, "positive Shadow metrics must not substitute for OOS proof");
   const qualified = { ...state, last_report: { ...state.last_report, oos_evidence: [{
     id: 1, engine: "baseline", symbol: "BTCUSDTM", timeframe: "1h", status: "ELIGIBLE_FOR_SHADOW_PROMOTION",
-    oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17] },
+    oos: { trades: 36, pf: 1.4, expectancy_r: 0.12, folds: [0.08, 0.11, 0.17],
+      expectancy_ci95: { lower: 0.02, upper: 0.21, n: 36, method: "iid_trade_percentile_bootstrap" } },
     verdict: { bootstrap_p: 0.03 },
   }] } };
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, context).allowed, true);
+  const noCi = { ...qualified, last_report: { ...qualified.last_report, oos_evidence: [{ ...qualified.last_report.oos_evidence[0], oos: { ...qualified.last_report.oos_evidence[0].oos, expectancy_ci95: null } }] } };
+  assert.equal(councilEngineQualification(noCi, "baseline", undefined, context).allowed, false,
+    "a positive point estimate without a positive bootstrap confidence bound must fail closed");
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "ETHUSDTM", timeframe: "1h" }).allowed, false,
     "BTC OOS proof must never qualify an ETH candidate");
   assert.equal(councilEngineQualification(qualified, "baseline", undefined, { symbol: "BTCUSDTM", timeframe: "15m" }).allowed, false,
