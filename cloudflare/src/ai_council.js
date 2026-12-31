@@ -1,0 +1,74 @@
+// Local-only AI Council controller. It coordinates verified project telemetry and
+// existing deterministic engines; it does not pretend external LLMs are connected.
+import * as store from "./store.js";
+const KEY = "ai:council:state";
+const INTERVAL_MS = 15 * 60 * 1000;
+const DEFAULT_STATE = Object.freeze({ enabled: false, mode: "local-only", provider_status: "external providers not configured", last_cycle_at: null, last_report: null, last_actor: null });
+export async function councilState(db) {
+  const saved = await store.kvGet(db, KEY, null);
+  return { ...DEFAULT_STATE, ...(saved && typeof saved === "object" ? saved : {}) };
+}
+export async function setCouncilEnabled(db, enabled, actor) {
+  const before = await councilState(db);
+  const next = { ...before, enabled: Boolean(enabled), mode: "local-only", provider_status: "external providers not configured", last_actor: String(actor), changed_at: new Date().toISOString() };
+  await db.batch([
+    db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(KEY, JSON.stringify(next)),
+    db.prepare("INSERT INTO af_settings_audit(kind,target,old_value,new_value,actor,reason) VALUES ('ai_council','enabled',?,?,?,?)").bind(JSON.stringify(before.enabled), JSON.stringify(next.enabled), String(actor), "Telegram AI Council master switch; local-only; signal pause unchanged"),
+  ]);
+  return next;
+}
+export function evaluateCouncilEvidence(input) {
+  const trades = Math.max(0, Number(input.trades) || 0), wins = Math.max(0, Number(input.wins) || 0);
+  const grossWin = Math.max(0, Number(input.gross_win_r) || 0), grossLoss = Math.max(0, Number(input.gross_loss_r) || 0);
+  const expectancy = trades ? Number(input.expectancy_r) : null;
+  const pf = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : null;
+  const heartbeatAge = input.heartbeat_age_ms == null ? null : Math.max(0, Number(input.heartbeat_age_ms));
+  const dataHealthy = heartbeatAge !== null && heartbeatAge < 180000 && Number(input.data_errors || 0) === 0;
+  const sampleSufficient = trades >= 30, evidencePositive = sampleSufficient && expectancy > 0 && pf > 1;
+  const paused = Boolean(input.paused), riskPct = Number(input.risk_pct), riskSafe = Number.isFinite(riskPct) && riskPct > 0 && riskPct <= 1;
+  const long = Math.max(0, Number(input.long_candidates) || 0), short = Math.max(0, Number(input.short_candidates) || 0), active = Math.max(0, Number(input.active_signals) || 0);
+  return {
+    verdict: "MONITORING_ONLY", publish_allowed: false, settings_change_allowed: false,
+    metrics: { trades, wins, win_rate: trades ? wins / trades : null, profit_factor: Number.isFinite(pf) ? pf : null, expectancy_r: expectancy, gross_win_r: grossWin, gross_loss_r: grossLoss },
+    seats: [
+      { id: "coordinator", name: "مدیر ارشد", status: "COMPLETE", finding: "گزارش هفت نقش از داده‌های تأییدشده جمع‌بندی شد؛ اختیار عبور از محدودیت‌ها ندارد." },
+      { id: "market", name: "تحلیل‌گر ساختار بازار", status: "OBSERVATION", finding: `آخرین ارزیابی‌های ذخیره‌شده: LONG=${long}، SHORT=${short}؛ این آمار جایگزین تحلیل کندل زنده نیست.` },
+      { id: "quant", name: "پژوهشگر کمی", status: sampleSufficient ? (evidencePositive ? "POSITIVE_NOT_PROMOTED" : "REJECT") : "INSUFFICIENT_SAMPLE", finding: sampleSufficient ? `نمونه ${trades} معامله؛ PF=${pf === null ? "ناموجود" : Number.isFinite(pf) ? pf.toFixed(2) : "∞"}؛ امیدریاضی=${expectancy == null ? "ناموجود" : expectancy.toFixed(3) + "R"}.` : `فقط ${trades} معامله بسته‌شده؛ حداقل ۳۰ معامله برای غربال اولیه لازم است.` },
+      { id: "risk", name: "مسئول ریسک", status: riskSafe ? (paused ? "VETO_PAUSED" : "GUARDED") : "VETO_RISK_CONFIG", finding: `مکث صدور سیگنال: ${paused ? "روشن" : "خاموش"}؛ ریسک تنظیم‌شده: ${Number.isFinite(riskPct) ? riskPct + "%" : "نامشخص"}؛ سیگنال فعال: ${active}.` },
+      { id: "skeptic", name: "منتقد مستقل", status: "NO_PROMOTION", finding: "هیچ تنظیم جدیدی صرفاً با رأی AI فعال نمی‌شود؛ شواهد OOS، آزمون چندنمادی و Shadow لازم است." },
+      { id: "data", name: "ناظر داده و عملیات", status: dataHealthy ? "HEALTHY" : "WARNING", finding: heartbeatAge === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAge / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(input.data_errors || 0)}.` },
+      { id: "operations", name: "مدیر عملیات تلگرام", status: "LOCAL_ONLY", finding: "وضعیت ربات و گزارش‌ها از پایگاه داده خوانده شد؛ هیچ فرمان مخرب یا پیام همگانی اجرا نشد." },
+    ],
+    gates: { data_healthy: dataHealthy, risk_safe: riskSafe, sample_sufficient: sampleSufficient, evidence_positive: evidencePositive, owner_pause_preserved: paused },
+    generated_at: new Date(Number(input.now_ms) || Date.now()).toISOString(),
+  };
+}
+export function formatCouncilReport(state, report = state.last_report) {
+  const lines = ["🤖 <b>شورای هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, "حالت: تحلیل محلی و موتورهای موجود پروژه", "اتصال OpenAI / Claude / Gemini: <b>انجام نشده</b>", `آخرین چرخه: ${state.last_cycle_at || "هنوز اجرا نشده"}`, "━━━━━━━━━━━━━━"];
+  if (!report) lines.push("هنوز گزارشی تولید نشده است. با روشن بودن شورا، چرخه پایش زمان‌بندی‌شده اجرا می‌شود.");
+  else {
+    lines.push(`نتیجه: <b>${report.verdict}</b>`, `معاملات بسته‌شده: ${report.metrics.trades}`);
+    const pf = report.metrics.profit_factor;
+    lines.push(`PF: ${pf == null ? "ناموجود" : Number(pf).toFixed(2)} | امیدریاضی: ${report.metrics.expectancy_r == null ? "ناموجود" : Number(report.metrics.expectancy_r).toFixed(3) + "R"}`);
+    for (const seat of report.seats) lines.push(`${["HEALTHY","COMPLETE","GUARDED"].includes(seat.status) ? "✅" : seat.status.startsWith("VETO") || seat.status === "REJECT" ? "⛔" : "ℹ️"} <b>${seat.name}:</b> ${seat.finding}`);
+    lines.push("━━━━━━━━━━━━━━", "صدور سیگنال توسط شورا: <b>غیرفعال</b>", `مکث ایمنی صدور سیگنال: <b>${report.gates.owner_pause_preserved ? "روشن و حفظ‌شده" : "خاموش"}</b>`);
+  }
+  lines.push("", "⚠️ این نسخه شورای محلی است، نه اتصال چند LLM مستقل. هیچ سفارش واقعی ثبت نمی‌شود.");
+  return lines.join("\n");
+}
+export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
+  const db = env.DB, state = await councilState(db);
+  if (!state.enabled) return { skipped: "disabled" };
+  if (!force && state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) return { skipped: "interval" };
+  const settings = await store.allSettings(db), heartbeat = await store.kvGet(db, "heartbeat:cron", null);
+  const heartbeatAge = heartbeat?.at ? Math.max(0, now - Number(heartbeat.at)) : null, cutoff = new Date(now - 90 * 86400000).toISOString();
+  const stats = await db.prepare("SELECT COUNT(*) AS trades, SUM(CASE WHEN result_r>0 THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN result_r>0 THEN result_r ELSE 0 END) AS gross_win_r, SUM(CASE WHEN result_r<0 THEN -result_r ELSE 0 END) AS gross_loss_r, AVG(result_r) AS expectancy_r FROM af_signals WHERE result_r IS NOT NULL AND closed_at>=?").bind(cutoff).first();
+  const active = await db.prepare("SELECT COUNT(*) AS n FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL").first();
+  const pairs = await db.prepare("SELECT SUM(CASE WHEN last_decision='LONG' AND last_error IS NULL THEN 1 ELSE 0 END) AS longs, SUM(CASE WHEN last_decision='SHORT' AND last_error IS NULL THEN 1 ELSE 0 END) AS shorts FROM af_pair_state").first();
+  const errors = await db.prepare("SELECT COUNT(*) AS n FROM af_logs WHERE level='ERROR' AND created_at>=?").bind(new Date(now - 3600000).toISOString()).first();
+  const report = evaluateCouncilEvidence({ trades: stats?.trades, wins: stats?.wins, gross_win_r: stats?.gross_win_r, gross_loss_r: stats?.gross_loss_r, expectancy_r: stats?.expectancy_r, heartbeat_age_ms: heartbeatAge, data_errors: errors?.n || 0, paused: Boolean(settings.paused), risk_pct: settings.risk_pct, active_signals: active?.n || 0, long_candidates: pairs?.longs || 0, short_candidates: pairs?.shorts || 0, now_ms: now });
+  const next = { ...state, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  await store.kvSet(db, KEY, next);
+  await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
+  return { report, state: next };
+}
