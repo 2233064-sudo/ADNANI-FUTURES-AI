@@ -5,7 +5,44 @@ import { snapshot, kvGet, kvSet, log } from "./store.js";
 import { lastClosedBar, selectUniverse, issue } from "./service.js";
 import { MTF_PRESETS, DEFAULT_MTF_FILTERS, normalizeMtfFilters, evaluateMtf } from "./mtf_strategy.js";
 import { mtfMode } from "./mtf_mode.js";
+import { shadowVersion } from "./versions.js";
+import { simulate } from "./sim.js";
 
+/** Record and resolve the isolated MTF strategy candidate for a selected config version. */
+export async function recordMtfShadow(db, { versionId, profile, symbol, timeframe, barTime, candles, decision,
+  fee = 0.0006, slippageBps = 3, expiryBars = 48, dataValid = true }) {
+  const step = tfMs(timeframe);
+  const open = (await db.prepare("SELECT id,decision,bar_time,entry,stop_loss,tp1,tp2,expiry_bars FROM af_mtf_shadow WHERE version_id=? AND profile=? AND symbol=? AND timeframe=? AND status IN ('OPEN','TP1_OPEN') AND bar_time<? ORDER BY bar_time LIMIT 20")
+    .bind(Number(versionId), profile, symbol, timeframe, Number(barTime)).all()).results;
+  for (const row of open) {
+    const future = (candles || []).filter((c) => c.ts > row.bar_time);
+    const expected = row.bar_time + step;
+    const contiguous = future.length > 0 && future[0].ts === expected && future.every((c, i) => i === 0 || c.ts === future[i - 1].ts + step);
+    if (!contiguous) {
+      if (future.length) await db.prepare("UPDATE af_mtf_shadow SET status='UNRESOLVED',resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status IN ('OPEN','TP1_OPEN')").bind(row.id).run();
+      continue;
+    }
+    const limit = Number(row.expiry_bars) || expiryBars;
+    const result = simulate(row.decision, row.entry, row.stop_loss, row.tp1, row.tp2, expected, future, limit,
+      { fee, slipBps: slippageBps, finalize: future.length >= limit });
+    const stillOpen = result.status === "OPEN" || result.status === "TP1_OPEN";
+    await db.prepare("UPDATE af_mtf_shadow SET status=?,result_r=?,resolved_at=? WHERE id=? AND status IN ('OPEN','TP1_OPEN')")
+      .bind(result.status, result.result_r ?? null, stillOpen ? null : new Date().toISOString(), row.id).run();
+  }
+  const d = dataValid ? decision : { decision: "WAIT", reason: "داده ناقص، کهنه یا دارای شکاف است." };
+  let dir = ["LONG", "SHORT"].includes(d?.decision) ? d.decision : "NO_TRADE";
+  let reason = String(d?.reason || (dir === "NO_TRADE" ? "بدون تریگر" : "تریگر MTF")).slice(0, 300);
+  if (dir !== "NO_TRADE") {
+    const busy = await db.prepare("SELECT 1 AS yes FROM af_mtf_shadow WHERE version_id=? AND profile=? AND symbol=? AND timeframe=? AND status IN ('OPEN','TP1_OPEN') LIMIT 1")
+      .bind(Number(versionId), profile, symbol, timeframe).first();
+    if (busy) { dir = "NO_TRADE"; reason = "busy: معامله Shadow قبلی هنوز باز است."; }
+  }
+  const lv = dir === "NO_TRADE" ? null : d;
+  await db.prepare("INSERT OR IGNORE INTO af_mtf_shadow(version_id,profile,symbol,timeframe,bar_time,decision,score,reason,entry,stop_loss,tp1,tp2,expiry_bars,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(Number(versionId), profile, symbol, timeframe, Number(barTime), dir, Number.isFinite(Number(d?.setup_score)) ? Number(d.setup_score) : null, reason,
+      lv?.entry ?? null, lv?.stop_loss ?? null, lv?.tp1 ?? null, lv?.tp2 ?? null, Math.max(1, Number(expiryBars) || 48), lv ? "OPEN" : "NONE").run();
+  return { decision: dir, reason };
+}
 export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSymbols = 10, notify = async () => {} } = {}) {
   const db = env.DB, mode = await mtfMode(db);
   if (!mode.active) return { active: false, scanned: 0, symbols: 0 };
@@ -23,7 +60,9 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
   await kvSet(db, "universe:active", { symbols, updated_at: now, source: "kucoin-active-contracts-mtf" });
   const cursor = Number(await kvGet(db, "mtf:cursor", 0)) || 0;
   const batch = Array.from({ length: Math.min(maxSymbols, symbols.length) }, (_, i) => symbols[(cursor + i) % symbols.length]);
-  const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
+  const shadow = await shadowVersion(db).catch(() => null);
+  const shadowFilters = shadow?.snap && Object.hasOwn(shadow.snap, "mtf_filters") ? shadow.snap.mtf_filters : null;
+  const out = { active: true, profile, symbols: symbols.length, scanned: 0, waiting: 0, issued: [], errors: [], shadow_version_id: shadowFilters ? shadow.id : null, shadow_evaluated: 0, estimated_cycle_minutes: Math.ceil(symbols.length / Math.max(1, maxSymbols)) };
   for (const symbol of batch) {
     try {
       const [trendCandles, entryCandles] = await Promise.all([
@@ -41,6 +80,17 @@ export async function tickMtf(env, { kc = new KuCoin(), now = Date.now(), maxSym
         evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: filterConfig });
       const stale = !entryCandles.length || entryCandles.at(-1)?.ts !== entryEnd || !trendCandles.length || trendCandles.at(-1)?.ts !== trendEnd;
       if (stale) { d.decision = "WAIT"; d.reason = "کندل بسته‌شده مورد انتظار دریافت نشد؛ داده قدیمی است."; }
+      if (shadowFilters && entryCandles.length && entryCandles.at(-1)?.ts === entryEnd) {
+        try {
+          const shadowDecision = gaps || stale || lateMin > staleLimit
+            ? { decision: "WAIT", reason: gaps ? "شکاف در داده کندل." : "کندل ورود کهنه یا ناقص است." }
+            : evaluateMtf({ symbol, profile, trendCandles, entryCandles, now, fee: s.taker_fee, slippageBps: s.slippage_bps, filters: shadowFilters });
+          await recordMtfShadow(db, { versionId: shadow.id, profile, symbol, timeframe: preset.entryTf, barTime: entryEnd,
+            candles: entryCandles, decision: shadowDecision, fee: s.taker_fee, slippageBps: s.slippage_bps,
+            expiryBars: s.signal_expiry_bars, dataValid: !gaps && !stale && lateMin <= staleLimit });
+          out.shadow_evaluated++;
+        } catch (e) { out.errors.push({ symbol, shadow_error: String(e.message || e).slice(0, 180) }); await log(db, "WARN", "mtf-shadow", symbol + ": " + e.message); }
+      }
       let signal = null, issueReason = d.reason || "بدون تریگر";
       let completeEvaluation = !stale && !gaps;
       if (d.decision === "LONG" || d.decision === "SHORT") {
