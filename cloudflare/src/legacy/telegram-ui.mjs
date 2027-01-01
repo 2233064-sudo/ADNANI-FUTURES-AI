@@ -188,7 +188,7 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
       SUM(CASE WHEN result_r < 0 THEN -result_r ELSE 0 END) AS gross_loss,
       SUM(CASE WHEN result_r IS NOT NULL THEN result_r ELSE 0 END) AS net_r,
       SUM(CASE WHEN result_r IS NOT NULL THEN 1 ELSE 0 END) AS closed_count,
-      MAX(created_at) AS latest_issued
+      MAX(created_at) AS latest_recorded
     FROM af_signals
   `).first();
   const pf = Number(row?.gross_loss || 0) > 0
@@ -197,7 +197,7 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   const fmt = n => new Intl.NumberFormat("fa-IR").format(Number(n || 0));
   const textBody =
     "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n" +
-    "🕒 آخرین صدور ثبت‌شده: " + signalTimeFa(row?.latest_issued) + "\n" +
+    "🕒 آخرین زمان ثبت سیگنال: " + signalTimeFa(row?.latest_recorded) + "\n" +
     "🔭 در حال رصد: ۰ (در موتور جدید استفاده نمی‌شود)\n" +
     "🟡 منتظر شروع: ۰ (ورود در بسته‌شدن کندل سیگنال تعریف می‌شود)\n" +
     "🟢 شروع‌شده: " + fmt(row?.started) + "\n" +
@@ -233,7 +233,7 @@ async function signalList(env,chat,filter,page=0) {
     INVALIDATED:"s.admin_state IS NOT NULL", ALL:"1=1"
   };
   if(!Object.hasOwn(clauses,filter)) filter="ALL";
-  const where=clauses[filter];
+  const where="("+clauses[filter]+") AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)";
   const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE "+where).first();
   const total=Number(count?.n||0),pageSize=8,maxPage=Math.max(0,Math.ceil(total/pageSize)-1);
   const current=Math.min(Math.max(0,Number(page)||0),maxPage);
@@ -252,7 +252,7 @@ async function signalList(env,chat,filter,page=0) {
       "\nEntry: "+x.entry+"\nStop: "+x.stop_loss+"\nTP1: "+x.tp1+(x.tp2===null?"":"\nTP2: "+x.tp2)+
       exit+result+
       (x.admin_reason?"\nعلت اداری: "+x.admin_reason:"")+
-      "\nزمان کشف/صدور: "+signalTimeFa(x.created_at)+
+      "\nزمان ثبت سیگنال: "+signalTimeFa(x.created_at)+
       "\nآخرین تغییر وضعیت: "+signalTimeFa(updated);
   });
   const nav=[];
