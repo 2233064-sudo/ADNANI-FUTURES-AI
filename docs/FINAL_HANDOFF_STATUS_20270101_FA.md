@@ -28,6 +28,7 @@ Cloudflare API آخرین Deploymentهای فعال را چنین گزارش ک�
 - در دو اجرای آخر `deploy-active-telegram`، آزمون‌ها و ساخت Worker موفق شدند و مرحلهٔ Deploy Worker نیز موفق بود؛ اما مرحلهٔ health check شکست خورد.
 - لاگ اجرای 2027-01-01 12:46:15 UTC وضعیت `database: error`، `cron healthy: false` و `cron age: null` را نشان داد. این با مانع سهمیهٔ D1 سازگار است و نباید به‌عنوان سلامت عملیاتی گزارش شود.
 - اجرای مستقل `verify-telegram-health` در 14:42:18 UTC موفق شد: `ok=true`، ربات `CryptoSignalPersianBot`، webhook فعال، `pendingUpdates=0` و `lastWebhookError=false`. این بررسی فقط Telegram Bot API و webhook را تأیید می‌کند و سلامت D1 یا Cron را ثابت نمی‌کند.
+- گردش‌کار `.github/workflows/verify-live-health.yml` اضافه شد: هر روز ساعت 00:10 UTC و با اجرای دستی، فقط `/health` و `/telegram-health` را می‌خواند؛ هیچ migration یا write در D1 انجام نمی‌دهد. نخستین اجرای زمان‌بندی‌شده پس از بازنشانی سهمیه، سلامت واقعی D1 و Cron را دوباره می‌سنجد.
 
 ## وضعیت تغییرات کاهش مصرف D1
 - PR شمارهٔ 136 بدون ادغام بسته شد و با PR شمارهٔ 137 جایگزین شد؛ PR شمارهٔ 137 همان اصلاحات کاهش مصرف D1 را روی main به‌روزتر بازاعمال می‌کند و آرشیو تحویل را حفظ می‌کند.
