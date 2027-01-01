@@ -4,6 +4,12 @@ import { welcomeHtml } from "../welcome.js";
 const MAIN = MAIN_KB;
 const ADMIN = adminKeyboard();
 const now = () => new Date().toISOString();
+export function legacySignalFreshness(updatedAt, nowMs = Date.now()) {
+  const timestamp = updatedAt == null ? NaN : Date.parse(updatedAt);
+  if (!Number.isFinite(timestamp)) return { stale: true, ageMinutes: null };
+  const ageMinutes = Math.max(0, Math.floor((nowMs - timestamp) / 60000));
+  return { stale: ageMinutes > 60, ageMinutes };
+}
 function formatPrice(value,currency) {
   const amount=currency==="IRR"?Number(value):Number(value)/100;
   return new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(amount)+" "+currency;
