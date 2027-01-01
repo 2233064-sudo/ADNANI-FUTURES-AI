@@ -41,6 +41,7 @@ jobs:
           NODE
 
       - name: Check isolated research Worker, D1 and Cron
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
