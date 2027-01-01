@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -40,7 +42,19 @@ jobs:
       - run: node build.mjs
       - run: for f in dist/*.js dist/legacy/*.mjs web/*.js; do node --check "$f"; done
       - run: node --test test/*.test.js
+      - name: Detect whether D1 migrations changed in this push
+        id: migrations
+        working-directory: .
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ github.event.before }}" == "0000000000000000000000000000000000000000" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" -- cloudflare/migrations/ | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Apply additive D1 migrations to active bot database
+        if: steps.migrations.outputs.changed == 'true'
         run: npx --yes wrangler@4 d1 migrations apply adnani-kucoin-staging --remote --config wrangler.toml
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
