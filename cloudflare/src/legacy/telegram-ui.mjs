@@ -170,7 +170,7 @@ const signalTimeFa = (v) => {
 };
 async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   // af_signals is the canonical ledger. Retired signal_events must not drive live stats.
-  const row = await env.DB.prepare(\`
+  const row = await env.DB.prepare(`
     SELECT COUNT(*) AS total,
       SUM(CASE WHEN status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL THEN 1 ELSE 0 END) AS started,
       SUM(CASE WHEN status NOT IN ('ACTIVE','TP1_OPEN') THEN 1 ELSE 0 END) AS finished,
@@ -184,7 +184,7 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
       SUM(CASE WHEN result_r IS NOT NULL THEN 1 ELSE 0 END) AS closed_count,
       MAX(created_at) AS latest_issued
     FROM af_signals
-  \`).first();
+  `).first();
   const pf = Number(row?.gross_loss || 0) > 0
     ? (Number(row.gross_profit || 0) / Number(row.gross_loss)).toFixed(2)
     : Number(row?.gross_profit || 0) > 0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
