@@ -1,0 +1,105 @@
+name: publish-project-archive
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-project-archive.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-project-archive-main
+  cancel-in-progress: false
+
+jobs:
+  package-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Build complete source archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, subprocess, zipfile
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          root = Path.cwd()
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          excluded_dirs = {".git", ".wrangler", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv", "delivery"}
+          excluded_names = {".env", ".dev.vars", "credentials.json", "service-account.json", "id_rsa", "id_ed25519"}
+          excluded_suffixes = {".pem", ".key", ".p12", ".pfx", ".jks", ".sqlite", ".sqlite3", ".db", ".dump", ".bak"}
+          files = []
+          for raw in tracked:
+              if not raw:
+                  continue
+              p = Path(raw)
+              name = p.name.lower()
+              if set(p.parts) & excluded_dirs or name in excluded_names:
+                  continue
+              if name.startswith(".env.") and name != ".env.example":
+                  continue
+              if name.startswith(".dev.vars") or p.suffix.lower() in excluded_suffixes:
+                  continue
+              if p.is_symlink() or not p.is_file():
+                  continue
+              files.append(p)
+
+          out_dir = Path("delivery")
+          out_dir.mkdir(exist_ok=True)
+          out = out_dir / "ADNANI-FUTURES-AI-complete-project.zip"
+          manifest = []
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=8) as z:
+              for p in sorted(files):
+                  data = p.read_bytes()
+                  arc = f"ADNANI-FUTURES-AI/{p.as_posix()}"
+                  z.writestr(arc, data)
+                  manifest.append((arc, hashlib.sha256(data).hexdigest()))
+              info = (
+                  "ADNANI FUTURES AI - COMPLETE SOURCE ARCHIVE\n"
+                  f"Source commit: {commit}\n"
+                  f"Created UTC: {datetime.now(timezone.utc).isoformat()}\n"
+                  f"Tracked source files included: {len(files)}\n\n"
+                  "Research signals only. No real orders or automatic trading.\n"
+                  "Secrets, private keys, local databases, runtime data and build caches are excluded.\n"
+                  "Cloudflare production D1 data and secret bindings are not exported.\n"
+                  "This archive reflects the main branch source at the source commit above.\n"
+              )
+              z.writestr("ADNANI-FUTURES-AI/PACKAGE-INFO.txt", info)
+              z.writestr("ADNANI-FUTURES-AI/SHA256SUMS.txt",
+                         "".join(f"{digest}  {path}\n" for path, digest in manifest))
+          with zipfile.ZipFile(out) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"Archive integrity failed: {bad}")
+          print(f"Archive OK: {out} ({out.stat().st_size} bytes), {len(files)} tracked files, source {commit}")
+          PY
+
+      - name: Upload a convenient Actions copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: ADNANI-FUTURES-AI-complete-project
+          path: delivery/ADNANI-FUTURES-AI-complete-project.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Commit permanent archive into main
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add delivery/ADNANI-FUTURES-AI-complete-project.zip
+          if git diff --cached --quiet; then
+            echo "Archive is already current."
+          else
+            git commit -m "chore(delivery): publish complete project archive"
+            git push origin HEAD:main
+          fi
