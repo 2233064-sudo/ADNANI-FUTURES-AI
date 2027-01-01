@@ -1,0 +1,41 @@
+name: verify-telegram-health
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/verify-telegram-health.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  telegram-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Telegram Bot API and webhook independently of D1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 --retry-delay 3 --retry-all-errors -fsS \
+            "https://adnani-kucoin-staging.tir140412.workers.dev/telegram-health" \
+            -o telegram-health.json
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const health = JSON.parse(fs.readFileSync("telegram-health.json", "utf8"));
+          console.log(JSON.stringify({
+            ok: health.ok,
+            botUsername: health.botUsername,
+            webhookConfigured: health.webhookConfigured,
+            pendingUpdates: health.pendingUpdates,
+            lastWebhookError: health.lastWebhookError
+          }, null, 2));
+          if (!health.ok ||
+              health.botUsername !== "CryptoSignalPersianBot" ||
+              health.webhookConfigured !== true ||
+              health.lastWebhookError === true) {
+            process.exit(1);
+          }
+          console.log("Telegram Bot API and webhook: OK");
+          NODE
