@@ -10,12 +10,17 @@ test("admin home keyboard stays compact while preserving the main operational co
     "📡 وضعیت رصد", "🔎 اسکن اکنون", "📊 بررسی سیگنال‌ها", "📌 سیگنال‌های فعال",
     "🧹 پاک‌سازی سیگنال‌ها", "🎛 فیلترها", "⚙️ تنظیمات",
     "🎯 استراتژی الگو", "🧭 موتور چندتایم‌فریمی",
-    "🧠 شورای پژوهشی هوش مصنوعی", "🖥 داشبورد",
+    "🤖 تمام ربات تلگرام در اختیار AI", "🖥 داشبورد",
     "👥 کاربران", "🛂 درخواست‌ها", "💎 تعرفه‌ها", "📣 ارسال پیام",
   ]) assert.ok(labels.includes(label), label);
   assert.equal(keyboard.is_persistent, true);
   assert.equal(keyboard.resize_keyboard, true);
   assert.equal(keyboard.input_field_placeholder, "یک گزینه از منوی ADNANI انتخاب کنید");
+});
+
+test("full bot AI takeover button is visible and legacy council label remains routable", () => {
+  assert.deepEqual(BUTTONS["🤖 تمام ربات تلگرام در اختیار AI"], ["ai"]);
+  assert.deepEqual(BUTTONS["🧠 شورای پژوهشی هوش مصنوعی"], ["ai"]);
 });
 
 test("advanced research controls remain routable even though they are not on the home keyboard", () => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot, summarizeMarketDataFreshness, refreshCouncilDataSnapshot } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot, summarizeMarketDataFreshness, refreshCouncilDataSnapshot, councilPanelNeedsRetry } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -434,7 +434,7 @@ test("baseline OOS qualification is visible per symbol and timeframe", () => {
   assert.equal(r.baseline_oos_pairs[0].symbol, "BNBUSDTM");
 });
 
-test("external council receives all compact OOS rows up to the explicit cap", async () => {
+test("external council receives a bounded recent OOS sample and records omitted rows", async () => {
   const prompts = [];
   const evidence = Array.from({ length: 22 }, (_, i) => ({
     id: i + 1, engine: i % 2 ? "A_math" : "baseline", symbol: `COIN${String(i).padStart(2, "0")}USDTM`,
@@ -452,7 +452,10 @@ test("external council receives all compact OOS rows up to the explicit cap", as
   } }, report);
   assert.equal(panel.valid_review_count, 3);
   assert.match(prompts[0], /COIN21USDTM/);
-  assert.equal(prompts[0].includes("COIN00USDTM"), true);
+  assert.match(prompts[0], /"oos_reports_included":\d+/);
+  assert.match(prompts[0], /"oos_reports_omitted":\d+/);
+  assert.ok(prompts[0].length < 12000);
+  assert.match(prompts[0], /bounded_recent_sample/);
 });
 
 
@@ -524,4 +527,39 @@ test("council does not warn when the model review is at least as recent as the a
   } };
   const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_report: report });
   assert.doesNotMatch(html, /گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است/);
+});
+
+test("Workers AI panel samples bounded recent OOS evidence instead of exceeding the model payload limit", async () => {
+  const calls = [];
+  const rows = Array.from({ length: 60 }, (_, i) => ({
+    id: 60 - i, engine: i % 3 === 0 ? "baseline" : "C_quant", symbol: "SYMBOL" + i + "USDTM",
+    timeframe: "1h", status: "REJECTED",
+    oos: { trades: 40, pf: 0.9, expectancy_r: -0.1, folds: [-0.1, 0.02, -0.2],
+      expectancy_ci95: { lower: -0.3, upper: 0.1, n: 40 } },
+    verdict: { bootstrap_p: 0.8, bootstrap_p_adjusted: 1 },
+  }));
+  const report = { ...evaluateCouncilEvidence(base), oos_evidence: rows };
+  const panel = await runExternalPanel({
+    AI_COUNCIL_EXTERNAL_ENABLED: "true",
+    AI: { async run(model, options) {
+      calls.push(options.messages[1].content);
+      return { response: JSON.stringify({ stance: "CONCERN", strongest_evidence: "نمونه محدود", main_concern: "شواهد کامل نیست", validation_step: "گزارش کامل محلی بررسی شود" }) };
+    } },
+  }, report);
+  assert.equal(calls.length, 3);
+  assert.equal(panel.status, "healthy");
+  assert.ok(calls.every((prompt) => prompt.length < 12000));
+  assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_included":')));
+  assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_omitted":')));
+  assert.ok(calls.every((prompt) => !prompt.includes('"oos_reports_omitted":0')));
+  assert.ok(calls.every((prompt) => prompt.includes("bounded_recent_sample")));
+});
+
+test("payload-blocked council panel retries promptly but no more than every ten minutes", () => {
+  const state = { last_report: { ai_panel: { status: "blocked_payload_too_large", models: [] } } };
+  assert.equal(councilPanelNeedsRetry(state, 1000000), true);
+  const retried = { ...state, last_payload_retry_at: new Date(1000000).toISOString() };
+  assert.equal(councilPanelNeedsRetry(retried, 1000000 + 9 * 60 * 1000), false);
+  assert.equal(councilPanelNeedsRetry(retried, 1000000 + 10 * 60 * 1000), true);
+  assert.equal(councilPanelNeedsRetry({ last_report: { ai_panel: { status: "healthy" } } }, 2000000), false);
 });

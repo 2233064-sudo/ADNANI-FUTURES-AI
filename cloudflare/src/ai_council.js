@@ -452,6 +452,12 @@ export async function runExternalPanel(env, report) {
     delta_expectancy_vs_baseline: engine?.delta_expectancy_vs_baseline ?? null,
   }]));
   const allOosRows = Array.isArray(report.oos_evidence) ? report.oos_evidence : [];
+  const malformedOosIdentity = allOosRows.some((row) =>
+    [row?.engine, row?.symbol, row?.timeframe, row?.status].some((value) => value != null && String(value).length > 128));
+  if (malformedOosIdentity) {
+    return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
+  }
   const oosEvidence = allOosRows.slice(0, 64).map((row) => ({
     id: row?.id ?? null,
     engine: row?.engine ?? null,
@@ -486,16 +492,20 @@ export async function runExternalPanel(env, report) {
     engines,
     oos_report_count: allOosRows.length, oos_reports_included: oosEvidence.length,
     oos_reports_omitted: Math.max(0, allOosRows.length - oosEvidence.length),
+    oos_evidence_scope: "bounded_recent_sample; full OOS adjudication is performed deterministically from the complete local evidence set",
     oos_evidence: oosEvidence,
     policy: "Research only. Never propose entries, orders, setting changes, or engine activation.",
   };
-  const evidenceText = JSON.stringify(evidence);
-  if (allOosRows.length > oosEvidence.length) {
-    return { status: "blocked_oos_evidence_truncated", success_count: 0, valid_review_count: 0,
-      oos_report_count: allOosRows.length, oos_reports_included: oosEvidence.length,
-      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_OOS_EVIDENCE_TRUNCATED" })) };
+  let evidenceText = JSON.stringify(evidence);
+  // Keep as many recent compact OOS rows as fit; trim only the model prompt sample.
+  // Full OOS evidence remains in D1 and is adjudicated locally without truncation.
+  while (evidenceText.length > 10500 && oosEvidence.length > 1) {
+    oosEvidence.pop();
+    evidence.oos_reports_included = oosEvidence.length;
+    evidence.oos_reports_omitted = Math.max(0, allOosRows.length - oosEvidence.length);
+    evidenceText = JSON.stringify(evidence);
   }
-  // Hard input-size ceiling bounds inference work; oversized evidence fails closed without calls.
+  // Hard input-size ceiling bounds inference work; malformed oversized evidence still fails closed.
   if (evidenceText.length > 12000) {
     return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
       models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
@@ -535,6 +545,15 @@ export async function runExternalPanel(env, report) {
     success_count, valid_review_count, models, adjudication,
     evidence_snapshot_at: report.evidence_snapshot_at, checked_at: new Date().toISOString() };
 }
+export function councilPanelNeedsRetry(state, now = Date.now()) {
+  const panel = state?.last_report?.ai_panel;
+  const blocked = panel?.status === "blocked_payload_too_large" ||
+    (Array.isArray(panel?.models) && panel.models.length > 0 &&
+      panel.models.every((model) => model.status === "BLOCKED_PAYLOAD_LIMIT"));
+  const lastRetry = Date.parse(state?.last_payload_retry_at || "");
+  return Boolean(blocked && (!Number.isFinite(lastRetry) || now - lastRetry >= 10 * 60 * 1000));
+}
+
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
   let state = await councilState(db);
@@ -555,7 +574,8 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     state = refreshed;
     await store.kvSet(db, KEY, state);
   }
-  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+  const retryBlockedPanel = councilPanelNeedsRetry(state, now);
+  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS && !force && !retryBlockedPanel) {
     // Re-check live market freshness every cron tick without spending model inference.
     const liveHeartbeat = await store.kvGet(db, "heartbeat:cron", null);
     const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
@@ -672,7 +692,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, external_inference_enabled: externalEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, external_inference_enabled: externalEnabled, last_payload_retry_at: retryBlockedPanel ? new Date(now).toISOString() : (state.last_payload_retry_at || null), safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
