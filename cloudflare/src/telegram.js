@@ -78,10 +78,25 @@ export async function tg(env, method, payload) {
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
   return j.result;
 }
+export function telegramPlainText(value) {
+  return String(value ?? "")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+}
 export async function send(env, chat, text, markup, opts = {}) {
   const chunks = [];
   for (let t = String(text); t.length; ) { let cut = t.length > 4000 ? t.lastIndexOf("\n", 4000) : t.length; if (cut <= 0) cut = 4000; chunks.push(t.slice(0, cut)); t = t.slice(cut).replace(/^\n/, ""); }
-  for (let i = 0; i < chunks.length; i++) await tg(env, "sendMessage", { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...opts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+  for (let i = 0; i < chunks.length; i++) {
+    const payload = { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...opts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) };
+    try {
+      await tg(env, "sendMessage", payload);
+    } catch (error) {
+      if (opts.parse_mode !== "HTML" || !/can't parse entities|unsupported start tag|can't find end of the entity/i.test(String(error?.message || error))) throw error;
+      const { parse_mode, ...plainOpts } = opts;
+      await tg(env, "sendMessage", { ...payload, text: telegramPlainText(chunks[i]), ...plainOpts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+    }
+  }
 }
 
 export const adminEnv = (env) => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
