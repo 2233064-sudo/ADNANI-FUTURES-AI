@@ -232,7 +232,7 @@ async function signalList(env,chat,filter,page=0) {
       (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
       (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
       (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
-      "\nثبت: "+x.created_at+"\nآخرین بررسی قیمت: "+x.updated_at;
+      "\nزمان کشف/صدور: "+x.created_at+"\nآخرین به‌روزرسانی رکورد: "+x.updated_at;
   });
   const nav=[];
   if(current>0)nav.push({text:"⬅️ قبلی",callback_data:"sigpage:"+filter+":"+(current-1)});

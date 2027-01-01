@@ -30,7 +30,7 @@ export function signalMessage(s) {
     `Position (${fixed(risk.risk_pct || 1, 2).replace(/\.?0+$/, "")}% risk on ${group(fixed(risk.equity || 0, 0))} USDT): ${risk.lots ?? "-"} contracts`,
     "", "Reason:", ...reasons.slice(0, 4).map((r) => `• ${r}`),
     "", "Active Filters:", confirming.join(", ") || "-", "",
-    `Signal ID: ${s.id}`, `Time: ${tsUtc(s.bar_time)} bar close`,
+    `Signal ID: ${s.id}`, `Discovered/issued: ${s.created_at ? tsUtc(Date.parse(s.created_at)) : "not recorded"}`, `Time: ${tsUtc(s.bar_time)} bar close`,
     "⚠️ سیگنال پژوهشی - توصیه مالی نیست؛ هیچ سفارشی ثبت نمی‌شود.",
     "⚠️ Research signal only - not financial advice. No orders are placed.");
   return lines.join("\n");
@@ -53,6 +53,7 @@ export function tsTehran(ms) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
+const discoveryTime = (value) => { const ms = Date.parse(value || ""); return Number.isFinite(ms) ? `${tsTehran(ms)} تهران (${tsUtc(ms)})` : "در داده ثبت نشده"; };
 const pctDist = (a, b) => (a ? fixed((Math.abs(b - a) / a) * 100, 2) : "-");
 const QUALITY_FA = { "A+": "عالی", A: "خیلی خوب", B: "خوب", C: "متوسط", D: "ضعیف" };
 const confFa = (c) => (c && c.validated ? `${esc(c.label)}` : `تأیید نشده – ${faNum(c?.n ?? 0)} از ۳۰ نمونه لازم (Not validated)`);
@@ -86,6 +87,7 @@ export function signalCard(s) {
   if (oppose.length) L.push(`⚠️ مخالف: ${oppose.slice(0, 3).map((f) => esc(f.name_fa || f.name)).join("، ")}`);
   L.push("━━━━━━━━━━━━━━");
   L.push(`🆔 <code>${esc(s.id)}</code>`);
+  L.push(`🕒 زمان کشف/صدور: ${discoveryTime(s.created_at)}`);
   L.push(`🕐 بسته‌شدن کندل: ${tsTehran(s.bar_time)} تهران (${tsUtc(s.bar_time)})`);
   L.push("<i>⚠️ سیگنال پژوهشی است، توصیه مالی نیست و هیچ سفارشی ثبت نمی‌شود. Research only – no orders.</i>");
   return L.join("\n");
@@ -107,7 +109,8 @@ export function signalBrief(s) {
     `${long ? "🟢" : "🔴"} <b>${esc(s.direction)} ${SYM(s.symbol)} · ${esc(String(s.timeframe).toUpperCase())}</b> — ${esc(STATUS_FA[s.status] || s.status)}${res}`,
     `📍 ورود <code>${esc(fmtPrice(s.entry))}</code>  🛑 حد ضرر <code>${esc(fmtPrice(s.stop_loss))}</code>`,
     `🎯 هدف ۱ <code>${esc(fmtPrice(s.tp1))}</code>${s.tp2 ? `  🎯 هدف ۲ <code>${esc(fmtPrice(s.tp2))}</code>` : ""}`,
-    `⚖️ R:R 1:${fixed(s.rr, 2)} | امتیاز ${fixed(s.setup_score, 1)} (${esc(s.quality)}) | 🕐 ${shortT(s.bar_time)} تهران`,
+    `⚖️ R:R 1:${fixed(s.rr, 2)} | امتیاز ${fixed(s.setup_score, 1)} (${esc(s.quality)})`,
+    `🕒 کشف: ${discoveryTime(s.created_at)} | 🕐 بسته‌شدن کندل: ${shortT(s.bar_time)} تهران`,
   ].join("\n");
 }
 export const detailButton = (s) => ({ text: `🔎 جزئیات ${s.direction === "LONG" ? "🟢" : "🔴"} ${displaySymbol(s.symbol)} ${String(s.timeframe).toUpperCase()}`, callback_data: `af:s:${s.id}` });
