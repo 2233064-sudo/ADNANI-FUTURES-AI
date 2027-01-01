@@ -6,12 +6,20 @@
 > Research signals only – no orders, no withdrawals, no exchange keys. Backtests are not live performance. No profit is guaranteed.
 
 
-## دریافت کل پروژه در یک فایل / Complete project archive
+## محل اصلی و واحد پروژه / Canonical project
 
-- **دانلود ZIP کامل پروژه از همین مخزن GitHub:** [ADNANI-FUTURES-AI-complete-project.zip](delivery/ADNANI-FUTURES-AI-complete-project.zip)
-- این فایل از شاخهٔ `main` ساخته و در خود مخزن نگهداری می‌شود؛ با تغییر سورس، بسته به‌روزرسانی می‌شود.
-- فایل شامل کد و پیکربندی‌های ردیابی‌شده است؛ Secretها، کلیدهای خصوصی، دادهٔ زندهٔ D1 و فایل‌های محلیِ حساس عمداً داخل آن نیستند.
-- این بسته نسخهٔ سورس است، نه ادعای تأیید سلامت زنده یا سودآوری.
+**خودِ این مخزن GitHub محل اصلی پروژه است؛ خروجی ZIP یا بستهٔ جداگانه، تحویل نهایی محسوب نمی‌شود.**
+
+- شاخهٔ پایدار و مرجع کد: `main`
+- ورودی Cloudflare Worker: `cloudflare/src/index.js`
+- منطق و سرویس‌های Worker: `cloudflare/src/`
+- مهاجرت‌های پایگاه داده: `cloudflare/migrations/`
+- آزمون‌های Worker: `cloudflare/test/`
+- پیاده‌سازی مرجع و آزمون‌های Python: `adnani/` و فایل‌های آزمون ریشه
+- گردش‌کارهای CI و انتشار: `.github/workflows/`
+- معماری، امنیت، راه‌اندازی و ممیزی: `docs/`
+
+تمام تغییرات نهایی باید در همین درخت پروژه، با حفظ اجزای موجود و از مسیر کنترل‌شدهٔ GitHub ثبت شوند. فایل ZIP صرفاً یک خروجی جانبی است و معیار تکمیل، سلامت یا انتشار پروژه نیست.
 
 
 ## وضعیت ممیزی و تحویل / Delivery audit
