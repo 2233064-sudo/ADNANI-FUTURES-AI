@@ -8,7 +8,7 @@ test("legacy Telegram signal dashboard uses the canonical af_signals ledger", as
   assert.match(dashboard, /FROM af_signals/);
   assert.match(dashboard, /SUM\(CASE WHEN result_r > 0/);
   assert.match(dashboard, /SUM\(CASE WHEN result_r < 0/);
-  assert.match(dashboard, /MAX\(created_at\) AS latest_issued/);
+  assert.match(dashboard, /MAX\(created_at\) AS latest_recorded/);
   assert.doesNotMatch(dashboard, /FROM signal_events/);
 });
 
