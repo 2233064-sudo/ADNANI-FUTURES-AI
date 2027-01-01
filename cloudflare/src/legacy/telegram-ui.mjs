@@ -4,6 +4,12 @@ import { welcomeHtml } from "../welcome.js";
 const MAIN = MAIN_KB;
 const ADMIN = adminKeyboard();
 const now = () => new Date().toISOString();
+export function legacySignalFreshness(updatedAt, nowMs = Date.now()) {
+  const timestamp = updatedAt == null ? NaN : Date.parse(updatedAt);
+  if (!Number.isFinite(timestamp)) return { stale: true, ageMinutes: null };
+  const ageMinutes = Math.max(0, Math.floor((nowMs - timestamp) / 60000));
+  return { stale: ageMinutes > 60, ageMinutes };
+}
 function formatPrice(value,currency) {
   const amount=currency==="IRR"?Number(value):Number(value)/100;
   return new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(amount)+" "+currency;
@@ -156,93 +162,98 @@ async function decide(env,reqId,admin,chat,approve) {
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
-export function legacySignalFreshness(latestUpdatedAt, nowMs=Date.now()) {
-  const timestamp=Date.parse(latestUpdatedAt || "");
-  if(!Number.isFinite(timestamp)) return { stale:true, ageMinutes:null };
-  const ageMinutes=Math.max(0,Math.floor((nowMs-timestamp)/60000));
-  return { stale:ageMinutes>60, ageMinutes };
-}
+const signalOutcome = (r) => r === null || r === undefined ? null : Number(r) > 0 ? "SUCCESS" : Number(r) < 0 ? "FAILED" : "NEUTRAL";
+const signalStatusFa = (s) => ({
+  ACTIVE:"فعال / شروع‌شده", TP1_OPEN:"TP1 فعال / معامله باز",
+  SL:"پایان‌یافته / حد ضرر", TP1_BE:"پایان‌یافته / سربه‌سر",
+  TP1_TP2:"پایان‌یافته / حد سود دوم", EXPIRED:"پایان‌یافته / منقضی",
+  TP1_EXPIRED:"پایان‌یافته / پس از TP1 منقضی",
+}[s] || s || "نامشخص");
+const signalTimeFa = (v) => {
+  const ms = Date.parse(v || "");
+  if (!Number.isFinite(ms)) return "در داده ثبت نشده";
+  return new Intl.DateTimeFormat("fa-IR", { timeZone:"Asia/Tehran", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).format(new Date(ms)) + " تهران";
+};
 async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
-  const freshnessRow=await env.DB.prepare("SELECT MAX(updated_at) AS latest_update FROM signal_events").first();
-  const freshness=legacySignalFreshness(freshnessRow?.latest_update);
-  const rows=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_events GROUP BY status").all();
-  const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
-  const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
-  const byOutcome=Object.fromEntries((outcomes.results||[]).map(x=>[x.outcome,Number(x.n)]));
-  const perf=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN realized_r>0 THEN realized_r ELSE 0 END),0) AS gross_profit,COALESCE(SUM(CASE WHEN realized_r<0 THEN -realized_r ELSE 0 END),0) AS gross_loss,COALESCE(SUM(realized_r),0) AS net_r,COUNT(*) AS closed_count FROM signal_events WHERE status='FINISHED' AND realized_r IS NOT NULL").first();
-  const total=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events WHERE status<>'MONITORING'").first();
-  const pf=Number(perf?.gross_loss||0)>0
-    ? (Number(perf.gross_profit||0)/Number(perf.gross_loss)).toFixed(2)
-    : Number(perf?.gross_profit||0)>0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
-  const fmt=n=>new Intl.NumberFormat("fa-IR").format(Number(n||0));
-  const textBody=
-    "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n"+
-    "🕒 آخرین به‌روزرسانی این دفتر: "+(freshnessRow?.latest_update||"نامشخص")+"\n"+
-    (freshness.stale ? "⚠️ این آمار از دفتر قدیمی signal_events است و بیش از "+(freshness.ageMinutes===null?"مدت نامشخص":freshness.ageMinutes+" دقیقه")+" به‌روزرسانی نشده؛ وضعیت موتور جدید af_signals را نشان نمی‌دهد.\n\n" : "")+
-    "🔭 در حال رصد: "+fmt(byStatus.MONITORING)+"\n"+
-    "🟡 منتظر شروع: "+fmt(byStatus.PENDING)+"\n"+
-    "🟢 شروع‌شده: "+fmt(byStatus.STARTED)+"\n"+
-    "🏁 پایان‌یافته: "+fmt(byStatus.FINISHED)+"\n"+
-    "✅ موفق: "+fmt(byOutcome.SUCCESS)+"\n"+
-    "❌ ناموفق: "+fmt(byOutcome.FAILED)+"\n"+"⚠️ بی‌اعتبار/خنثی: "+fmt(byOutcome.NEUTRAL)+"\n"+
-    "📨 کل سیگنال‌های صادرشده: "+fmt(total?.n)+"\n\n"+
-    "📈 نسبت سود به ضرر (Profit Factor): "+pf+"\n"+
-    "خالص عملکرد: "+Number(perf?.net_r||0).toFixed(2)+"R"+
-    " | سیگنال‌های بسته‌شده: "+fmt(perf?.closed_count)+"\n\n"+
-    "محاسبه فقط بر اساس سیگنال‌های پایان‌یافته و نتیجه ثبت‌شده است؛ WATCH به‌تنهایی سیگنال معاملاتی محسوب نمی‌شود. عملکرد R فعلاً پیش از کارمزد، فاندینگ و لغزش قیمت است.";
+  // af_signals is the canonical ledger. Retired signal_events must not drive live stats.
+  const row = await env.DB.prepare(`
+    SELECT COUNT(*) AS total,
+      SUM(CASE WHEN status IN ('ACTIVE','TP1_OPEN') AND admin_state IS NULL THEN 1 ELSE 0 END) AS started,
+      SUM(CASE WHEN status NOT IN ('ACTIVE','TP1_OPEN') THEN 1 ELSE 0 END) AS finished,
+      SUM(CASE WHEN result_r > 0 THEN 1 ELSE 0 END) AS wins,
+      SUM(CASE WHEN result_r < 0 THEN 1 ELSE 0 END) AS losses,
+      SUM(CASE WHEN result_r = 0 THEN 1 ELSE 0 END) AS neutral,
+      SUM(CASE WHEN admin_state IS NOT NULL THEN 1 ELSE 0 END) AS invalidated,
+      SUM(CASE WHEN result_r > 0 THEN result_r ELSE 0 END) AS gross_profit,
+      SUM(CASE WHEN result_r < 0 THEN -result_r ELSE 0 END) AS gross_loss,
+      SUM(CASE WHEN result_r IS NOT NULL THEN result_r ELSE 0 END) AS net_r,
+      SUM(CASE WHEN result_r IS NOT NULL THEN 1 ELSE 0 END) AS closed_count,
+      MAX(created_at) AS latest_recorded
+    FROM af_signals
+  `).first();
+  const pf = Number(row?.gross_loss || 0) > 0
+    ? (Number(row.gross_profit || 0) / Number(row.gross_loss)).toFixed(2)
+    : Number(row?.gross_profit || 0) > 0 ? "بدون زیان ثبت‌شده" : "داده کافی نیست";
+  const fmt = n => new Intl.NumberFormat("fa-IR").format(Number(n || 0));
+  const textBody =
+    "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n" +
+    "🕒 آخرین زمان ثبت سیگنال: " + signalTimeFa(row?.latest_recorded) + "\n" +
+    "🔭 در حال رصد: ۰ (در موتور جدید استفاده نمی‌شود)\n" +
+    "🟡 منتظر شروع: ۰ (ورود در بسته‌شدن کندل سیگنال تعریف می‌شود)\n" +
+    "🟢 شروع‌شده: " + fmt(row?.started) + "\n" +
+    "🏁 پایان‌یافته: " + fmt(row?.finished) + "\n" +
+    "✅ موفق: " + fmt(row?.wins) + "\n" +
+    "❌ ناموفق: " + fmt(row?.losses) + "\n" +
+    "⚠️ خنثی با نتیجه صفر: " + fmt(row?.neutral) + "\n" +
+    "🚫 لغو/بی‌اعتبار اداری: " + fmt(row?.invalidated) + "\n" +
+    "📨 کل سیگنال‌های صادرشده: " + fmt(row?.total) + "\n\n" +
+    "📈 نسبت سود به ضرر (Profit Factor): " + pf + "\n" +
+    "خالص عملکرد: " + Number(row?.net_r || 0).toFixed(2) + "R" +
+    " | سیگنال‌های دارای نتیجه: " + fmt(row?.closed_count) + "\n\n" +
+    "منبع آمار: دفتر اصلی af_signals؛ سیگنال‌های آرشیوشده نیز در عملکرد باقی می‌مانند. " +
+    "WATCH سیگنال صادرشده نیست. R بر اساس نتیجه ثبت‌شده و پیش از کارمزد، فاندینگ و لغزش قیمت است.";
   return send(env,chat,textBody,{
     inline_keyboard:[
-      [{text:"🔭 در حال رصد",callback_data:"sig:MONITORING"},{text:"🟡 منتظر شروع",callback_data:"sig:PENDING"}],
       [{text:"🟢 شروع‌شده",callback_data:"sig:STARTED"},{text:"🏁 پایان‌یافته",callback_data:"sig:FINISHED"}],
-      [{text:"📨 همه سیگنال‌های صادرشده",callback_data:"sig:ALL"}],
+      [{text:"📨 همه سیگنال‌ها",callback_data:"sig:ALL"}],
       [{text:"✅ موفق‌ها",callback_data:"sig:SUCCESS"},{text:"❌ ناموفق‌ها",callback_data:"sig:FAILED"}],
-      ...(isAdminUser ? [[{text:"♻️ ریست همه اطلاعات سیگنال",callback_data:"sigreset:ask"}]] : []),
+      [{text:"⚠️ خنثی‌ها",callback_data:"sig:NEUTRAL"},{text:"🚫 لغو/بی‌اعتبار",callback_data:"sig:INVALIDATED"}],
+      ...(isAdminUser ? [[{text:"🗃 آرشیو سیگنال‌های بسته‌شده",callback_data:"sigarchive:ask"}]] : []),
       [{text:"↩️ بازگشت",callback_data:"sig:BACK"}]
     ]
   });
 }
 async function signalList(env,chat,filter,page=0) {
-  const labels={MONITORING:"در حال رصد",PENDING:"منتظر شروع",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",ALL:"همه سیگنال‌های صادرشده"};
-  const where=filter==="ALL"?" WHERE status<>'MONITORING'":
-    ["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)?" WHERE status=?":
-    ["SUCCESS","FAILED"].includes(filter)?" WHERE status='FINISHED' AND outcome=?":" WHERE 1=0";
-  let sql="SELECT id,symbol,direction,status,outcome,entry_price,stop_loss,take_profit_1,leverage,exit_price,realized_r,reason,created_at,updated_at FROM signal_events"+where;
-  const binds=[];
-  if(["MONITORING","PENDING","STARTED","FINISHED"].includes(filter)) binds.push(filter);
-  else if(filter==="SUCCESS"||filter==="FAILED") binds.push(filter);
-  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events"+where).bind(...binds).first();
+  const labels={MONITORING:"در حال رصد (دفتر قدیمی)",PENDING:"منتظر شروع (دفتر قدیمی)",STARTED:"شروع‌شده",FINISHED:"پایان‌یافته",SUCCESS:"موفق",FAILED:"ناموفق",NEUTRAL:"خنثی",INVALIDATED:"لغو/بی‌اعتبار اداری",ALL:"همه سیگنال‌ها"};
+  const clauses = {
+    MONITORING:"1=0", PENDING:"1=0",
+    STARTED:"s.status IN ('ACTIVE','TP1_OPEN') AND s.admin_state IS NULL",
+    FINISHED:"s.status NOT IN ('ACTIVE','TP1_OPEN')",
+    SUCCESS:"s.result_r > 0", FAILED:"s.result_r < 0", NEUTRAL:"s.result_r = 0",
+    INVALIDATED:"s.admin_state IS NOT NULL", ALL:"1=1"
+  };
+  if(!Object.hasOwn(clauses,filter)) filter="ALL";
+  const where="("+clauses[filter]+") AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)";
+  const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE "+where).first();
   const total=Number(count?.n||0),pageSize=8,maxPage=Math.max(0,Math.ceil(total/pageSize)-1);
   const current=Math.min(Math.max(0,Number(page)||0),maxPage);
-  sql+=" ORDER BY created_at DESC LIMIT ? OFFSET ?";
-  const r=await env.DB.prepare(sql).bind(...binds,pageSize,current*pageSize).all();
+  const r=await env.DB.prepare("SELECT s.id,s.symbol,s.direction,s.timeframe,s.status,s.admin_state,s.admin_reason,s.entry,s.stop_loss,s.tp1,s.tp2,s.exit_price,s.result_r,s.created_at,s.status_updated_at,s.closed_at FROM af_signals s WHERE "+where+" ORDER BY s.created_at DESC LIMIT ? OFFSET ?")
+    .bind(pageSize,current*pageSize).all();
   const items=r.results||[];
-  const reasonLabels={
-    invalidated_before_entry:"شرایط ورود پیش از فعال‌شدن از بین رفت",
-    market_reversal_after_entry:"بازگشت تأییدشده ساختار بازار پس از ورود",
-    market_structure_invalidated_after_entry:"ساختار بازار پس از ورود بی‌اعتبار شد",
-    stop_loss_hit:"حد ضرر فعال شد",
-    take_profit_1_hit:"حد سود فعال شد",
-    stop_and_target_same_candle_stop_assumed:"حد سود و ضرر در یک کندل لمس شدند؛ حد ضرر مبنا قرار گرفت",
-    entry_stop_and_target_same_candle_stop_assumed:"ورود، حد سود و حد ضرر در یک کندل؛ حد ضرر مبنا قرار گرفت",
-    entry_and_stop_same_candle:"ورود و حد ضرر در یک کندل لمس شدند",
-    entry_and_target_same_candle:"ورود و حد سود در یک کندل لمس شدند",
-    entry_trigger_crossed_before_signal_issue:"قیمت پیش از صدور سیگنال از نقطه ورود عبور کرده بود",
-    confluence_lost_before_issue:"هم‌جهتی تایم‌فریم‌ها پیش از صدور از بین رفت"
-  };
   const lines=items.map(x=>{
-    const direction=x.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT";
+    const outcome=signalOutcome(x.result_r);
+    const outcomeFa=outcome==="SUCCESS"?"موفق":outcome==="FAILED"?"ناموفق":outcome==="NEUTRAL"?"خنثی":"";
+    const state=x.admin_state ? " | "+(x.admin_state==="INVALIDATED"?"بی‌اعتبار اداری":"لغوشده اداری") : "";
+    const result=x.result_r===null||x.result_r===undefined?"":" | نتیجه: "+Number(x.result_r).toFixed(2)+"R";
+    const exit=x.exit_price===null||x.exit_price===undefined?"":"\nقیمت خروج: "+x.exit_price;
+    const updated=x.status_updated_at||x.closed_at||x.created_at;
     return "#"+x.id+" | "+x.symbol+
-      "\n"+direction+" | "+(labels[x.status]||x.status)+
-      (x.outcome?" | "+(x.outcome==="SUCCESS"?"موفق":x.outcome==="FAILED"?"ناموفق":"بی‌اعتبار/خنثی"):"")+
-      "\nEnter: "+(x.entry_price??"—")+
-      "\nStop: "+(x.stop_loss??"—")+
-      "\nTake profit: "+(x.take_profit_1??"—")+
-      "\nLeverage: "+(x.leverage??3)+"x"+
-      (x.status!=="FINISHED" && String(x.reason||"").includes("امتیاز همگرایی فنی") ? "\nتأیید فنی: "+x.reason : "")+
-      (x.exit_price!=null?"\nقیمت خروج/ابطال: "+x.exit_price:"")+
-      (x.realized_r!=null?" | نتیجه: "+Number(x.realized_r).toFixed(2)+"R":"")+
-      (x.status==="FINISHED"?"\nعلت پایان: "+(reasonLabels[x.reason]||x.reason||"ثبت نشده"):"")+
-      "\nزمان کشف/صدور: "+x.created_at+"\nآخرین به‌روزرسانی رکورد: "+x.updated_at;
+      "\n"+(x.direction==="LONG"?"🟢 ▲ LONG":"🔴 ▼ SHORT")+" | "+signalStatusFa(x.status)+state+(outcomeFa?" | "+outcomeFa:"")+
+      "\nEntry: "+x.entry+"\nStop: "+x.stop_loss+"\nTP1: "+x.tp1+(x.tp2===null?"":"\nTP2: "+x.tp2)+
+      exit+result+
+      (x.admin_reason?"\nعلت اداری: "+x.admin_reason:"")+
+      "\nزمان ثبت سیگنال: "+signalTimeFa(x.created_at)+
+      "\nآخرین تغییر وضعیت: "+signalTimeFa(updated);
   });
   const nav=[];
   if(current>0)nav.push({text:"⬅️ قبلی",callback_data:"sigpage:"+filter+":"+(current-1)});
@@ -270,25 +281,26 @@ async function callback(env,q) {
     const features=admin?new Set(["signals"]):await userFeatures(env,id);
     if(!features.has("signals")) return send(env,chat,"این بخش در طرح فعلی شما فعال نیست.");
     if(action==="sig"&&value==="BACK") return send(env,chat,"منوی اصلی ADNANI FUTURES",admin?ADMIN:userKeyboard(features));
-    if(action==="sig"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
-    if(action==="sigpage"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(a[1])) return signalList(env,chat,a[1],Number(a[2]||0));
+    if(action==="sig"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","NEUTRAL","INVALIDATED","ALL"].includes(value)) return signalList(env,chat,value);
+    if(action==="sigpage"&&["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","NEUTRAL","INVALIDATED","ALL"].includes(a[1])) return signalList(env,chat,a[1],Number(a[2]||0));
   }
   if(!(await isAdmin(env,id))) return send(env,chat,"این عملیات فقط در دسترس مدیر است.");
   if(action==="sig"){
     if(value==="BACK") return send(env,chat,"منوی مدیریت ADNANI FUTURES",ADMIN);
-    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","ALL"].includes(value)) return signalList(env,chat,value);
+    if(["MONITORING","PENDING","STARTED","FINISHED","SUCCESS","FAILED","NEUTRAL","INVALIDATED","ALL"].includes(value)) return signalList(env,chat,value);
   }
-  if(action==="sigreset"&&value==="ask"){
-    return send(env,chat,"⚠️ تأیید نهایی ریست اطلاعات سیگنال‌ها\n\nتمام سیگنال‌های ثبت‌شده، وضعیت‌ها و آمار سود و ضرر حذف می‌شوند. تاریخچه اسکن بازار، فهرست ارزها، کاربران و اشتراک‌ها حذف نخواهند شد.",{
-      inline_keyboard:[[{text:"🗑 بله، همه سیگنال‌ها پاک شوند",callback_data:"sigreset:confirm"},{text:"لغو",callback_data:"sigreset:cancel"}]]
+  if(action==="sigreset"&&value==="ask" || action==="sigarchive"&&value==="ask"){
+    return send(env,chat,"🗃 آرشیو امن سیگنال‌ها\n\nفقط سیگنال‌های پایان‌یافته از فهرست عادی پنهان می‌شوند. هیچ رکورد، نتیجه، سابقه عملکرد یا سیگنال فعالی حذف نمی‌شود؛ آمار سود و زیان همچنان همه نتایج را در بر می‌گیرد.",{
+      inline_keyboard:[[{text:"🗃 تأیید آرشیو بسته‌شده‌ها",callback_data:"sigarchive:confirm"},{text:"لغو",callback_data:"sigarchive:cancel"}]]
     });
   }
-  if(action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN,true);
-  if(action==="sigreset"&&value==="confirm"){
-    const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM signal_events").first();
-    await env.DB.prepare("DELETE FROM signal_events").run();
-    await audit(env,id,"SIGNALS_RESET",null,{deleted_count:Number(before?.n||0)});
-    return send(env,chat,"♻️ اطلاعات سیگنال‌ها پاک شد. تاریخچه اسکن بازار و اطلاعات اعضا دست‌نخورده باقی ماند.",ADMIN);
+  if(action==="sigarchive"&&value==="cancel" || action==="sigreset"&&value==="cancel") return signalDashboard(env,chat,ADMIN,true);
+  if(action==="sigarchive"&&value==="confirm" || action==="sigreset"&&value==="confirm"){
+    const before=await env.DB.prepare("SELECT COUNT(*) AS n FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN') AND NOT EXISTS (SELECT 1 FROM af_signal_archive a WHERE a.signal_id=s.id)").first();
+    await env.DB.prepare("INSERT OR IGNORE INTO af_signal_archive(signal_id,archived_by) SELECT s.id,? FROM af_signals s WHERE s.status NOT IN ('ACTIVE','TP1_OPEN')").bind(String(id)).run();
+    const archived=Number(before?.n||0);
+    await audit(env,id,"SIGNALS_ARCHIVED",null,{archived_count:archived,method:"soft archive; performance and immutable records retained"});
+    return send(env,chat,"🗃 "+archived+" سیگنال پایان‌یافته آرشیو شد. هیچ رکورد یا نتیجه‌ای حذف نشد و آمار عملکرد دست‌نخورده ماند.",ADMIN);
   }
   if(action==="approve"||action==="reject") return decide(env,value,id,chat,action==="approve");
   if(action==="toggle"){
