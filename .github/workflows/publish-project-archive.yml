@@ -88,7 +88,7 @@ jobs:
               if bad:
                   raise SystemExit(f"Archive integrity failed: {bad}")
           print(f"Archive OK: {out} ({out.stat().st_size} bytes), {len(files)} tracked files, source {commit}")
-            
+          PY
             git add delivery/ADNANI-FUTURES-AI-complete-project.zip
             if git diff --cached --quiet; then
               echo "Archive is already current."
