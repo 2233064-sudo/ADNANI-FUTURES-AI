@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/publish-project-archive.yml"
+      - "README.md"
   workflow_dispatch:
 
 permissions:
