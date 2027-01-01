@@ -167,17 +167,34 @@ export async function ownerPauseActive(db, snapshotPaused = false) {
 }
 
 /** Persist a signal only if every lifecycle gate passes. Returns [signal|null, message]. */
+/** AI takeover is opt-in at both layers. When the owner switches AI off, the legacy engine resumes unchanged. */
+export function councilTakeoverActive(env, state) {
+  return String(env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true" && state?.enabled === true;
+}
+
 export async function issue(db, d, s, contract, fundingRate, options = {}) {
   if (d.decision === "NO_TRADE" || !d.levels) return [null, "not a signal"];
   if (s.paused || await ownerPauseActive(db, s.paused)) return [null, "scanner paused: owner safety stop has priority"];
   if (String(options.env?.AI_COUNCIL_AUTONOMOUS_ISSUANCE || "false").toLowerCase() === "true") {
-    const council = await runCandidateCouncil(options.env, db, { ...d, engine_id: options.engine || "baseline" }, options.evidence, options.now || Date.now());
-    if (!council.allowed) {
-      await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
-      return [null, `AI council veto: ${council.reason}`];
+    // A disabled/missing takeover state means the pre-existing engine is in control.
+    // A database read failure is different: fail closed rather than silently bypassing an enabled AI gate.
+    let takeoverState;
+    try {
+      const row = await db.prepare("SELECT value FROM af_kv WHERE key='ai:council:state'").first();
+      takeoverState = row?.value ? JSON.parse(row.value) : null;
+    } catch (error) {
+      await log(db, "WARN", "ai-candidate-council", `control state unavailable: ${error.message}`);
+      return [null, "AI control state unavailable; candidate issuance safely paused"];
     }
-    if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];
-    d.council_adjudication = council.adjudication;
+    if (councilTakeoverActive(options.env, takeoverState)) {
+      const council = await runCandidateCouncil(options.env, db, { ...d, engine_id: options.engine || "baseline" }, options.evidence, options.now || Date.now());
+      if (!council.allowed) {
+        await log(db, "INFO", "ai-candidate-council", `${d.symbol} ${d.timeframe} ${d.decision}: ${council.reason}`);
+        return [null, `AI council veto: ${council.reason}`];
+      }
+      if (await ownerPauseActive(db, false)) return [null, "scanner paused during AI review: owner safety stop has priority"];
+      d.council_adjudication = council.adjudication;
+    }
   }
   const act = await activeSignals(db, d.symbol, d.timeframe);
   if (act.length) {
