@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/package-project-source.yml"
+      - ".github/workflows/verify-telegram-health.yml"
   workflow_dispatch:
 
 permissions:
