@@ -31,7 +31,9 @@ test("owner pause remains a hard veto and is reported", () => {
 
 test("market freshness requires every active MTF universe symbol to have a recent completed evaluation", () => {
   const summary = summarizeMarketDataFreshness({ symbols: ["BTC", "ETH", "SOL", "XRP"],
-    lastBars: { BTC: 900000, ETH: 900000, SOL: 599999 }, expectedBar: 900000, staleAfterMs: 300000, asOf: 1000000 });
+    lastBars: { BTC: 900000, ETH: 900000, SOL: 599999 },
+    lastScans: { SOL: { at: "2027-01-01T00:00:00.000Z", reason: "candle gap", gaps: 2, entry_recent_gaps: 2, trend_recent_gaps: 0 } },
+    expectedBar: 900000, staleAfterMs: 300000, asOf: 1000000 });
   assert.equal(summary.universe_symbols, 4);
   assert.equal(summary.fresh_symbols, 2);
   assert.equal(summary.missing_symbols, 1);
@@ -39,6 +41,8 @@ test("market freshness requires every active MTF universe symbol to have a recen
   assert.equal(summary.healthy, false);
   assert.deepEqual(summary.stale_details.map((x) => x.reason).sort(), ["missing_evaluation", "older_than_threshold"]);
   assert.equal(summary.stale_details.find((x) => x.symbol === "SOL").age_ms, 300001);
+  assert.equal(summary.stale_details.find((x) => x.symbol === "SOL").last_scan_reason, "candle gap");
+  assert.equal(summary.stale_details.find((x) => x.symbol === "SOL").last_scan_entry_gaps, 2);
 });
 
 test("invalid expected market bar fails closed and identifies the missing reference", () => {
