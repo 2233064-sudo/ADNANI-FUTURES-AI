@@ -10,9 +10,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: verify-telegram-health
+  cancel-in-progress: false
+
 jobs:
   telegram-health:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Verify Telegram Bot API and webhook independently of D1
         shell: bash
@@ -25,6 +30,7 @@ jobs:
           const fs = require("node:fs");
           const health = JSON.parse(fs.readFileSync("telegram-health.json", "utf8"));
           console.log(JSON.stringify({
+            checkedAt: new Date().toISOString(),
             ok: health.ok,
             botUsername: health.botUsername,
             webhookConfigured: health.webhookConfigured,
