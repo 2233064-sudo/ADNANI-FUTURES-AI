@@ -93,8 +93,8 @@ export async function send(env, chat, text, markup, opts = {}) {
       await tg(env, "sendMessage", payload);
     } catch (error) {
       if (opts.parse_mode !== "HTML" || !/can't parse entities|unsupported start tag|can't find end of the entity/i.test(String(error?.message || error))) throw error;
-      const { parse_mode, ...plainOpts } = opts;
-      await tg(env, "sendMessage", { ...payload, text: telegramPlainText(chunks[i]), ...plainOpts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+      const { parse_mode: _ignoredParseMode, ...plainPayload } = payload;
+      await tg(env, "sendMessage", { ...plainPayload, text: telegramPlainText(chunks[i]) });
     }
   }
 }
