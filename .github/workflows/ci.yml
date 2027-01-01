@@ -10,6 +10,8 @@ on:
       - "requirements*.txt"
       - ".github/workflows/ci.yml"
       - ".github/workflows/fresh-oos-research.yml"
+      - ".github/workflows/deploy-active-telegram.yml"
+      - ".github/workflows/deploy-cloudflare.yml"
       - "scripts/**"
 permissions:
   contents: read
