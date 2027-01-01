@@ -531,6 +531,15 @@ export async function runExternalPanel(env, report) {
     success_count, valid_review_count, models, adjudication,
     evidence_snapshot_at: report.evidence_snapshot_at, checked_at: new Date().toISOString() };
 }
+export function councilPanelNeedsRetry(state, now = Date.now()) {
+  const panel = state?.last_report?.ai_panel;
+  const blocked = panel?.status === "blocked_payload_too_large" ||
+    (Array.isArray(panel?.models) && panel.models.length > 0 &&
+      panel.models.every((model) => model.status === "BLOCKED_PAYLOAD_LIMIT"));
+  const lastRetry = Date.parse(state?.last_payload_retry_at || "");
+  return Boolean(blocked && (!Number.isFinite(lastRetry) || now - lastRetry >= 10 * 60 * 1000));
+}
+
 export async function runCouncilCycle(env, now = Date.now(), { force = false } = {}) {
   const db = env.DB;
   let state = await councilState(db);
@@ -551,7 +560,8 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
     state = refreshed;
     await store.kvSet(db, KEY, state);
   }
-  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS) {
+  const retryBlockedPanel = councilPanelNeedsRetry(state, now);
+  if (state.last_cycle_at && now - Date.parse(state.last_cycle_at) < INTERVAL_MS && !force && !retryBlockedPanel) {
     // Re-check live market freshness every cron tick without spending model inference.
     const liveHeartbeat = await store.kvGet(db, "heartbeat:cron", null);
     const liveHeartbeatAge = liveHeartbeat?.at ? Math.max(0, now - Number(liveHeartbeat.at)) : null;
@@ -668,7 +678,7 @@ export async function runCouncilCycle(env, now = Date.now(), { force = false } =
   report.oos_evidence = await loadOosEvidence(db);
   const aiPanel = await runExternalPanel(env, report).catch((e) => ({ status: "failed", success_count: 0, models: AI_MODELS.map((m) => ({ ...m, status: "ERROR", error: String(e.message || e).slice(0, 180) })) }));
   report.ai_panel = aiPanel;
-  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, external_inference_enabled: externalEnabled, safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
+  const next = { ...state, autonomous_issuance_enabled: autonomousEnabled, external_inference_enabled: externalEnabled, last_payload_retry_at: retryBlockedPanel ? new Date(now).toISOString() : (state.last_payload_retry_at || null), safety_status_refreshed_at: new Date(now).toISOString(), mode: aiPanel.success_count > 0 ? "cloudflare-workers-ai" : "local-only", provider_status: aiPanel.status === "paused_free_tier_verification" ? "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" : `${aiPanel.success_count}/${AI_MODELS.length} پاسخ؛ ${aiPanel.valid_review_count || 0}/${AI_MODELS.length} رأی ساختاریافته معتبر`, last_cycle_at: new Date(now).toISOString(), last_report: report, last_cycle_status: "complete" };
   await store.kvSet(db, KEY, next);
   await store.log(db, "INFO", "ai_council", `local council cycle complete; trades=${report.metrics.trades}; verdict=${report.verdict}; publish=false`);
   return { report, state: next };
