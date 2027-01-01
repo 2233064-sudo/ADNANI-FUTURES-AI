@@ -80,11 +80,14 @@ jobs:
           set -euo pipefail
           test -n "$CF_API_TOKEN"
           test -n "$CF_ACCOUNT_ID"
-          curl --retry 2 --retry-delay 3 --retry-all-errors -fsS \
-            -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/9dfd90d1-2872-483d-97dd-f841d9362c6a/query" \
+          cat > d1-query.json <<'JSON'
+          {"sql":"SELECT 'migration' AS kind, name AS object_name FROM d1_migrations WHERE name LIKE '0009%' OR name LIKE '0010%' UNION ALL SELECT 'index' AS kind, name AS object_name FROM sqlite_master WHERE type='index' AND name IN ('idx_af_logs_level_created_at','idx_af_scan_log_timeframe_symbol_id')"}
+          JSON
+          curl -fsS -X POST \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/9dfd90d1-2872-483d-97dd-f841d9362c6a/query" \
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json" \
-            --data '{"sql":"SELECT \'migration\' AS kind, name AS object_name FROM d1_migrations WHERE name LIKE \'0009%\' OR name LIKE \'0010%\' UNION ALL SELECT \'index\' AS kind, name AS object_name FROM sqlite_master WHERE type=\'index\' AND name IN (\'idx_af_logs_level_created_at\',\'idx_af_scan_log_timeframe_symbol_id\')"}' \
+            --data-binary @d1-query.json \
             -o d1-migration-state.json
           node - <<'NODE'
           const fs = require("node:fs");
