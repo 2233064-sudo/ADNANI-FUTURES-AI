@@ -321,7 +321,10 @@ export function formatCouncilReport(state, report = state.last_report) {
   const deliberation = report?.ai_panel?.adjudication;
   const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`,
     `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || "نامشخص؛ زمان snapshot مدل‌ها ثبت نشده است"}`,
+    `شروع تحلیل مدل‌ها: ${panel?.analysis_started_at || "در نسخه قدیمی ثبت نشده"}`,
+    `پایان تحلیل مدل‌ها: ${panel?.analysis_completed_at || panel?.checked_at || "هنوز اجرا نشده"}`,
     `آخرین به‌روزرسانی گزارش تجمیعی: ${report?.generated_at || "نامشخص"}`,
+    `آخرین تازه‌سازی سلامت داده: ${report?.data_status_refreshed_at || report?.market_data?.as_of || "هنوز ثبت نشده"}`,
     "━━━━━━━━━━━━━━"];
   const reportUpdatedAt = Date.parse(report?.generated_at || "");
   const modelCheckedAt = Date.parse(panel?.checked_at || "");
