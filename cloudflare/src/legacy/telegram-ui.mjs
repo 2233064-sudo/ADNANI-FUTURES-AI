@@ -156,7 +156,15 @@ async function decide(env,reqId,admin,chat,approve) {
   if(u?.chat_id) await send(env,u.chat_id,"🎉 عضویت شما فعال شد\nطرح: "+p.title+"\nاعتبار تا: "+exp,userKeyboard(await userFeatures(env,r.telegram_user_id)));
   return send(env,chat,"درخواست #"+reqId+" تأیید شد.",ADMIN);
 }
+export function legacySignalFreshness(latestUpdatedAt, nowMs=Date.now()) {
+  const timestamp=Date.parse(latestUpdatedAt || "");
+  if(!Number.isFinite(timestamp)) return { stale:true, ageMinutes:null };
+  const ageMinutes=Math.max(0,Math.floor((nowMs-timestamp)/60000));
+  return { stale:ageMinutes>60, ageMinutes };
+}
 async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
+  const freshnessRow=await env.DB.prepare("SELECT MAX(updated_at) AS latest_update FROM signal_events").first();
+  const freshness=legacySignalFreshness(freshnessRow?.latest_update);
   const rows=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM signal_events GROUP BY status").all();
   const byStatus=Object.fromEntries((rows.results||[]).map(x=>[x.status,Number(x.n)]));
   const outcomes=await env.DB.prepare("SELECT outcome,COUNT(*) AS n FROM signal_events WHERE status='FINISHED' AND outcome IS NOT NULL GROUP BY outcome").all();
@@ -169,6 +177,8 @@ async function signalDashboard(env,chat,keyboard,isAdminUser=false) {
   const fmt=n=>new Intl.NumberFormat("fa-IR").format(Number(n||0));
   const textBody=
     "📊 بررسی سیگنال‌های ADNANI FUTURES\n\n"+
+    "🕒 آخرین به‌روزرسانی این دفتر: "+(freshnessRow?.latest_update||"نامشخص")+"\n"+
+    (freshness.stale ? "⚠️ این آمار از دفتر قدیمی signal_events است و بیش از "+(freshness.ageMinutes===null?"مدت نامشخص":freshness.ageMinutes+" دقیقه")+" به‌روزرسانی نشده؛ وضعیت موتور جدید af_signals را نشان نمی‌دهد.\n\n" : "")+
     "🔭 در حال رصد: "+fmt(byStatus.MONITORING)+"\n"+
     "🟡 منتظر شروع: "+fmt(byStatus.PENDING)+"\n"+
     "🟢 شروع‌شده: "+fmt(byStatus.STARTED)+"\n"+
