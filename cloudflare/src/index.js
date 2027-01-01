@@ -73,17 +73,40 @@ async function telegramHealth(env) {
 }
 
 async function health(env) {
-  const [hbRow, progressRow, lockRow, counts] = await Promise.all([
-    env.DB.prepare("SELECT value,updated_at,(CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 AS age_ms FROM af_kv WHERE key='heartbeat:cron'").first().catch(() => null),
-    env.DB.prepare("SELECT value,updated_at,(CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 AS age_ms FROM af_kv WHERE key='heartbeat:cron:progress'").first().catch(() => null),
-    env.DB.prepare("SELECT value,CAST(json_extract(value,'$.until') AS INTEGER) AS until,CASE WHEN CAST(json_extract(value,'$.until') AS INTEGER)>CAST(strftime('%s','now') AS INTEGER)*1000 THEN 1 ELSE 0 END AS active FROM af_kv WHERE key='lock:tick'").first().catch(() => null),
-    env.DB.prepare("SELECT (SELECT COUNT(*) FROM af_signals) AS signals, (SELECT COUNT(*) FROM af_signals WHERE status IN ('ACTIVE','TP1_OPEN')) AS active, (SELECT COUNT(*) FROM af_scan_log) AS evaluations").first().catch(() => null),
-  ]);
-  const parse = (row) => { try { return row?.value ? JSON.parse(row.value) : null; } catch { return null; } };
-  const progress = parse(progressRow);
-  const age = hbRow?.age_ms === undefined ? null : Number(hbRow.age_ms);
-  const progressAge = progressRow?.age_ms === undefined ? null : Number(progressRow.age_ms);
-  return json({ ok: true, service: env.SERVICE_NAME || "adnani-kucoin-staging", engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)", exchange: "kucoin-futures-usdtm", mode: "research-signals-only", trading: "disabled", database: counts ? "connected" : "error", cron: { last_at: hbRow?.updated_at || null, age_s: age === null ? null : Math.round(age / 1000), healthy: age !== null && age >= 0 && age < 180000, progress: progress ? { phase: progress.phase, at: progressRow?.updated_at || null, age_s: progressAge === null ? null : Math.round(progressAge / 1000) } : null, lock_active: Number(lockRow?.active || 0) === 1, lock_until: Number(lockRow?.until || 0) || null }, signals: counts });
+  // Keep the public health probe cheap: never COUNT(*) across growing signal/scan ledgers.
+  // A single indexed lookup reads only the three operational KV keys needed here.
+  const row = await env.DB.prepare(`SELECT
+    (SELECT value FROM af_kv WHERE key='heartbeat:cron') AS heartbeat_value,
+    (SELECT updated_at FROM af_kv WHERE key='heartbeat:cron') AS heartbeat_at,
+    (SELECT (CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 FROM af_kv WHERE key='heartbeat:cron') AS heartbeat_age_ms,
+    (SELECT value FROM af_kv WHERE key='heartbeat:cron:progress') AS progress_value,
+    (SELECT updated_at FROM af_kv WHERE key='heartbeat:cron:progress') AS progress_at,
+    (SELECT (CAST(strftime('%s','now') AS INTEGER)-CAST(strftime('%s',updated_at) AS INTEGER))*1000 FROM af_kv WHERE key='heartbeat:cron:progress') AS progress_age_ms,
+    (SELECT value FROM af_kv WHERE key='lock:tick') AS lock_value
+  FROM (SELECT 1) AS probe`).first().catch(() => null);
+  const parse = (value) => { try { return value ? JSON.parse(value) : null; } catch { return null; } };
+  const progress = parse(row?.progress_value);
+  const lock = parse(row?.lock_value);
+  const age = row?.heartbeat_age_ms === undefined || row?.heartbeat_age_ms === null ? null : Number(row.heartbeat_age_ms);
+  const progressAge = row?.progress_age_ms === undefined || row?.progress_age_ms === null ? null : Number(row.progress_age_ms);
+  return json({
+    ok: true,
+    service: env.SERVICE_NAME || "adnani-kucoin-staging",
+    engine: "ADNANI FUTURES AI 2.0 (JS, parity-tested with Python reference)",
+    exchange: "kucoin-futures-usdtm",
+    mode: "research-signals-only",
+    trading: "disabled",
+    database: row ? "connected" : "error",
+    cron: {
+      last_at: row?.heartbeat_at || null,
+      age_s: age === null ? null : Math.round(age / 1000),
+      healthy: age !== null && age >= 0 && age < 180000,
+      progress: progress ? { phase: progress.phase, at: row?.progress_at || null, age_s: progressAge === null ? null : Math.round(progressAge / 1000) } : null,
+      lock_active: Number(lock?.until || 0) > Date.now(),
+      lock_until: Number(lock?.until || 0) || null,
+    },
+    signals: { counts_available: false, note: "Full ledger counts are intentionally excluded from the low-cost health probe." },
+  });
 }
 
 async function login(request, env, url) {
