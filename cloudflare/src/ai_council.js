@@ -100,7 +100,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
 
 export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
   const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
-  const expected = Number(expectedBar);
+  const expected = expectedBar == null ? Number.NaN : Number(expectedBar);
   const stale = unique.filter((symbol) => {
     const raw = lastBars[symbol], bar = Number(raw);
     return !Number.isFinite(expected) || raw == null || !Number.isFinite(bar) || bar > expected || expected - bar > staleAfterMs;
