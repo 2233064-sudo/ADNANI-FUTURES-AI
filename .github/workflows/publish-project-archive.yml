@@ -3,10 +3,10 @@ name: publish-project-archive
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/publish-project-archive.yml"
-      - "README.md"
-      - "docs/FINAL_HANDOFF_STATUS_20270101_FA.md"
+    # Rebuild after every source/docs/config change; ignore only the generated ZIP
+    # so the archive commit cannot trigger an endless packaging loop.
+    paths-ignore:
+      - "delivery/**"
   workflow_dispatch:
 
 permissions:
