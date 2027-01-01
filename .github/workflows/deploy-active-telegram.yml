@@ -68,7 +68,27 @@ jobs:
         run: |
           set -e
           base="https://adnani-kucoin-staging.tir140412.workers.dev"
-          health="$(curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$base/health")"
-          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected"||!x.cron?.healthy){console.error("Worker health check failed; database:",x.database,"; cron healthy:",x.cron?.healthy,"; cron age (s):",x.cron?.age_s);process.exit(1);}console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron.healthy);});'
+          health=""
+          healthy=0
+          for attempt in $(seq 1 24); do
+            health=""
+            if health="$(curl --connect-timeout 2 --max-time 2 --retry 0 -fsS "$base/health" 2>/dev/null)"; then
+              if printf '%s' "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const x=JSON.parse(s);process.exit(x.ok&&x.database==="connected"&&x.cron?.healthy?0:1);}catch{process.exit(1);}});'; then
+                printf '%s' "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron.healthy,"; cron age (s):",x.cron.age_s);});'
+                healthy=1
+                break
+              fi
+            else
+              echo "Worker health endpoint unavailable (attempt $attempt/24); retrying."
+            fi
+            if [ "$attempt" -lt 24 ]; then sleep 3; fi
+          done
+          if [ "$healthy" -ne 1 ]; then
+            echo "Worker health check failed after bounded retries (maximum 120s)."
+            if [ -n "$health" ]; then
+              printf '%s' "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const x=JSON.parse(s);console.error("database:",x.database,"; cron healthy:",x.cron?.healthy,"; cron age (s):",x.cron?.age_s);}catch{console.error("Worker returned a non-JSON health response.");}});' || true
+            fi
+            exit 1
+          fi
           telegram="$(curl --retry 3 --retry-delay 3 --retry-all-errors -fsS "$base/telegram-health")"
           echo "$telegram" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.botUsername!=="CryptoSignalPersianBot"||!x.webhookConfigured){console.error("Telegram health check failed; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured);process.exit(1);}console.log("Telegram Bot API: OK; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured,"; pending updates:",x.pendingUpdates);});'
