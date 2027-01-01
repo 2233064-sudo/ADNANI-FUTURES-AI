@@ -144,8 +144,8 @@ async function loadMarketDataFreshness(db, now = Date.now()) {
   const lastBars = Object.fromEntries((rows.results || []).map((r) => [String(r.key).slice(prefix.length), Number(r.value)]));
   // Attach the last MTF evaluation outcome so stale coverage can be diagnosed as
   // candle gaps, missing latest bars, or an overdue retry instead of a bare age.
-  const scanRows = await db.prepare("SELECT symbol,details,created_at FROM af_scan_log WHERE timeframe=? AND id IN (SELECT MAX(id) FROM af_scan_log WHERE timeframe=? AND json_extract(details,'$.source')='mtf' GROUP BY symbol)")
-    .bind(preset.entryTf, preset.entryTf).all();
+  const scanRows = await db.prepare("SELECT symbol,details,created_at FROM af_scan_log WHERE timeframe=? AND id IN (SELECT MAX(id) FROM af_scan_log WHERE timeframe=? AND json_valid(details) AND json_extract(details,'$.source')='mtf' AND json_extract(details,'$.profile')=? GROUP BY symbol)")
+    .bind(preset.entryTf, preset.entryTf, profile).all();
   const lastScans = {};
   for (const row of scanRows.results || []) {
     let details = {};
