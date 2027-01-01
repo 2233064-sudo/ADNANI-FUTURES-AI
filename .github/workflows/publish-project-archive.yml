@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/publish-project-archive.yml"
       - "README.md"
+      - "docs/FINAL_HANDOFF_STATUS_20270101_FA.md"
   workflow_dispatch:
 
 permissions:
