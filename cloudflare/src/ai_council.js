@@ -362,6 +362,10 @@ export function formatCouncilReport(state, report = state.last_report) {
   if (Number.isFinite(reportUpdatedAt) && Number.isFinite(modelCheckedAt) && reportUpdatedAt > modelCheckedAt) {
     lines.push("⚠️ گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است؛ پاسخ مدل‌ها لزوماً این نسخهٔ جدید را پوشش نمی‌دهند.");
   }
+  const dataRefreshAt = Date.parse(report?.data_status_refreshed_at || report?.market_data?.as_of || "");
+  if (Number.isFinite(dataRefreshAt) && Number.isFinite(modelCheckedAt) && dataRefreshAt > modelCheckedAt) {
+    lines.push("⚠️ وضعیت سلامت داده پس از آخرین تحلیل مدل‌ها به‌روزرسانی شده است؛ پاسخ مدل‌ها لزوماً این وضعیت جدید را پوشش نمی‌دهند.");
+  }
   if (panel?.models?.length) {
     lines.push("🧠 <b>تحلیل مستقل سه مدل (بدون مشاهده نظر یکدیگر):</b>");
     for (const model of panel.models) {
