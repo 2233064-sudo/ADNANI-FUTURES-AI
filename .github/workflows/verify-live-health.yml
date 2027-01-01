@@ -111,26 +111,42 @@ jobs:
           cat > d1-query.json <<'JSON'
           {"sql":"SELECT 'migration' AS kind, name AS object_name FROM d1_migrations WHERE name LIKE '0009%' OR name LIKE '0010%' UNION ALL SELECT 'index' AS kind, name AS object_name FROM sqlite_master WHERE type='index' AND name IN ('idx_af_logs_level_created_at','idx_af_scan_log_timeframe_symbol_id')"}
           JSON
+          query_failed=0
           for database in active research; do
             if [ "$database" = "active" ]; then
               database_id="9dfd90d1-2872-483d-97dd-f841d9362c6a"
             else
               database_id="86944a48-b6e0-47c8-a671-e84a32c35251"
             fi
-            curl -fsS -X POST \
+            if ! curl --retry 2 --retry-delay 2 --retry-all-errors -fsS -X POST \
               "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$database_id/query" \
               -H "Authorization: Bearer $CF_API_TOKEN" \
               -H "Content-Type: application/json" \
               --data-binary @d1-query.json \
-              -o "d1-$database.json"
+              -o "d1-$database.json"; then
+              echo "D1 read-only query failed for $database; continuing to collect the other database result."
+              query_failed=1
+            fi
           done
-          node - <<'NODE'
+          QUERY_FAILED="$query_failed" node - <<'NODE'
           const fs = require("node:fs");
           const requiredMigrations = ["0009_af_logs_level_created_at_index", "0010_af_scan_log_freshness_index"];
           const requiredIndexes = ["idx_af_logs_level_created_at", "idx_af_scan_log_timeframe_symbol_id"];
-          let failed = false;
+          let failed = process.env.QUERY_FAILED === "1";
           for (const database of ["active", "research"]) {
-            const response = JSON.parse(fs.readFileSync(`d1-${database}.json`, "utf8"));
+            if (!fs.existsSync(`d1-${database}.json`)) {
+              console.error(database, "D1 result file missing; query did not complete.");
+              failed = true;
+              continue;
+            }
+            let response;
+            try {
+              response = JSON.parse(fs.readFileSync(`d1-${database}.json`, "utf8"));
+            } catch (error) {
+              console.error(database, "D1 response was not valid JSON:", String(error));
+              failed = true;
+              continue;
+            }
             if (!response.success) {
               console.error(database, "D1 read-only migration query failed", response.errors || response);
               failed = true;
@@ -146,7 +162,7 @@ jobs:
             if (missingMigrations.length || missingIndexes.length) failed = true;
           }
           if (failed) {
-            console.error("One or both D1 schemas are not ready. Keep PR #137 unmerged and do not deploy.");
+            console.error("D1 schema verification is incomplete or failed. Keep PR #137 unmerged and do not deploy.");
             process.exit(1);
           }
           console.log("Active and research D1 migrations and required indexes: OK");
