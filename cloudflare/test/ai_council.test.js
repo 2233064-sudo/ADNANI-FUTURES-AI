@@ -37,6 +37,16 @@ test("market freshness requires every active MTF universe symbol to have a recen
   assert.equal(summary.missing_symbols, 1);
   assert.equal(summary.stale_symbols, 2);
   assert.equal(summary.healthy, false);
+  assert.deepEqual(summary.stale_details.map((x) => x.reason).sort(), ["missing_evaluation", "older_than_threshold"]);
+  assert.equal(summary.stale_details.find((x) => x.symbol === "SOL").age_ms, 300001);
+});
+
+test("invalid expected market bar fails closed and identifies the missing reference", () => {
+  const summary = summarizeMarketDataFreshness({ symbols: ["BTC", "ETH"], lastBars: { BTC: 1000, ETH: 1000 }, expectedBar: null, asOf: 2000 });
+  assert.equal(summary.healthy, false);
+  assert.equal(summary.fresh_symbols, 0);
+  assert.equal(summary.stale_symbols, 2);
+  assert.ok(summary.stale_details.every((x) => x.reason === "expected_bar_unavailable"));
 });
 
 test("stale market data makes council data gate unhealthy even with a fresh heartbeat", () => {
