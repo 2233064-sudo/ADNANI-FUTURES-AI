@@ -83,7 +83,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
     ...seat,
     status: healthy ? "HEALTHY" : "WARNING",
-    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.${checkedMarketData.stale_details?.length ? ` نمونه: ${checkedMarketData.stale_details.slice(0, 5).map((x) => `${x.symbol}(${x.reason})`).join(", ")}.` : ""}` : ""}`,
   }));
   const nextReport = {
     ...report,
@@ -100,17 +100,26 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
 
 export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
   const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
+  const expected = Number(expectedBar);
   const stale = unique.filter((symbol) => {
-    const bar = Number(lastBars[symbol]);
-    return !Number.isFinite(bar) || bar > Number(expectedBar) || Number(expectedBar) - bar > staleAfterMs;
+    const raw = lastBars[symbol], bar = Number(raw);
+    return !Number.isFinite(expected) || raw == null || !Number.isFinite(bar) || bar > expected || expected - bar > staleAfterMs;
   });
-  const missing = stale.filter((symbol) => !Number.isFinite(Number(lastBars[symbol])));
+  const missing = stale.filter((symbol) => lastBars[symbol] == null || !Number.isFinite(Number(lastBars[symbol])));
+  const stale_details = stale.slice(0, 12).map((symbol) => {
+    const raw = lastBars[symbol], bar = Number(raw);
+    const validBar = raw != null && Number.isFinite(bar);
+    const reason = !Number.isFinite(expected) ? "expected_bar_unavailable" :
+      !validBar ? "missing_evaluation" : bar > expected ? "future_bar" : "older_than_threshold";
+    return { symbol, last_bar: validBar ? bar : null,
+      age_ms: validBar && Number.isFinite(expected) ? Math.max(0, expected - bar) : null, reason };
+  });
   return {
     enabled: true, healthy: unique.length > 0 && stale.length === 0,
     universe_symbols: unique.length, fresh_symbols: unique.length - stale.length,
     stale_symbols: stale.length, missing_symbols: missing.length,
-    stale_after_ms: staleAfterMs, expected_bar: Number(expectedBar),
-    as_of: new Date(asOf).toISOString(), stale_sample: stale.slice(0, 12),
+    stale_after_ms: staleAfterMs, expected_bar: Number.isFinite(expected) ? expected : null,
+    as_of: new Date(asOf).toISOString(), stale_sample: stale.slice(0, 12), stale_details,
   };
 }
 
@@ -325,6 +334,7 @@ export function formatCouncilReport(state, report = state.last_report) {
     `پایان تحلیل مدل‌ها: ${panel?.analysis_completed_at || panel?.checked_at || "هنوز اجرا نشده"}`,
     `آخرین به‌روزرسانی گزارش تجمیعی: ${report?.generated_at || "نامشخص"}`,
     `آخرین تازه‌سازی سلامت داده: ${report?.data_status_refreshed_at || report?.market_data?.as_of || "هنوز ثبت نشده"}`,
+    ...(report?.market_data?.stale_details?.length ? [`نمونه علت نمادهای کهنه: ${report.market_data.stale_details.slice(0, 8).map((x) => `${htmlSafe(x.symbol)}: ${x.reason}`).join(" | ")}`] : []),
     "━━━━━━━━━━━━━━"];
   const reportUpdatedAt = Date.parse(report?.generated_at || "");
   const modelCheckedAt = Date.parse(panel?.checked_at || "");
