@@ -434,7 +434,7 @@ test("baseline OOS qualification is visible per symbol and timeframe", () => {
   assert.equal(r.baseline_oos_pairs[0].symbol, "BNBUSDTM");
 });
 
-test("external council receives all compact OOS rows up to the explicit cap", async () => {
+test("external council receives a bounded recent OOS sample and records omitted rows", async () => {
   const prompts = [];
   const evidence = Array.from({ length: 22 }, (_, i) => ({
     id: i + 1, engine: i % 2 ? "A_math" : "baseline", symbol: `COIN${String(i).padStart(2, "0")}USDTM`,
@@ -451,8 +451,12 @@ test("external council receives all compact OOS rows up to the explicit cap", as
     }
   } }, report);
   assert.equal(panel.valid_review_count, 3);
-  assert.match(prompts[0], /COIN21USDTM/);
+  assert.match(prompts[0], /COIN11USDTM/);
   assert.equal(prompts[0].includes("COIN00USDTM"), true);
+  assert.equal(prompts[0].includes("COIN12USDTM"), false);
+  assert.match(prompts[0], /"oos_reports_included":12/);
+  assert.match(prompts[0], /"oos_reports_omitted":10/);
+  assert.match(prompts[0], /bounded_recent_sample/);
 });
 
 
