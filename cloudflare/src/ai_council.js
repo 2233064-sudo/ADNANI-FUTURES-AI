@@ -83,7 +83,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
     ...seat,
     status: healthy ? "HEALTHY" : "WARNING",
-    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.${checkedMarketData.stale_details?.length ? ` نمونه: ${checkedMarketData.stale_details.slice(0, 5).map((x) => `${x.symbol}(${x.reason})`).join(", ")}.` : ""}` : ""}`,
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.${checkedMarketData.stale_details?.length ? ` نمونه: ${checkedMarketData.stale_details.slice(0, 5).map((x) => `${x.symbol}(${x.reason}${x.last_scan_gaps ? `, gap=${x.last_scan_gaps} [trend ${x.last_scan_trend_gaps}/entry ${x.last_scan_entry_gaps}]` : ""}${x.last_scan_stale ? ", missing latest bar" : ""})`).join(", ")}.` : ""}` : ""}`,
   }));
   const nextReport = {
     ...report,
@@ -98,7 +98,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   return { ...state, last_report: nextReport, data_status_refreshed_at: checkedAt };
 }
 
-export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
+export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, lastScans = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
   const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
   const expected = expectedBar == null ? Number.NaN : Number(expectedBar);
   const stale = unique.filter((symbol) => {
@@ -111,8 +111,14 @@ export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expe
     const validBar = raw != null && Number.isFinite(bar);
     const reason = !Number.isFinite(expected) ? "expected_bar_unavailable" :
       !validBar ? "missing_evaluation" : bar > expected ? "future_bar" : "older_than_threshold";
+    const scan = lastScans?.[symbol] || null;
     return { symbol, last_bar: validBar ? bar : null,
-      age_ms: validBar && Number.isFinite(expected) ? Math.max(0, expected - bar) : null, reason };
+      age_ms: validBar && Number.isFinite(expected) ? Math.max(0, expected - bar) : null, reason,
+      last_scan_at: scan?.at || null, last_scan_reason: scan?.reason || null,
+      last_scan_gaps: Number(scan?.gaps) || 0,
+      last_scan_trend_gaps: Number(scan?.trend_recent_gaps) || 0,
+      last_scan_entry_gaps: Number(scan?.entry_recent_gaps) || 0,
+      last_scan_stale: scan?.stale === true, last_scan_late_minutes: Number.isFinite(Number(scan?.late_minutes)) ? Number(scan.late_minutes) : null };
   });
   return {
     enabled: true, healthy: unique.length > 0 && stale.length === 0,
@@ -136,7 +142,22 @@ async function loadMarketDataFreshness(db, now = Date.now()) {
   const rows = await db.prepare("SELECT key,value FROM af_kv WHERE key LIKE ?").bind(`mtf:lastbar:${profile}:%`).all();
   const prefix = `mtf:lastbar:${profile}:`;
   const lastBars = Object.fromEntries((rows.results || []).map((r) => [String(r.key).slice(prefix.length), Number(r.value)]));
-  return summarizeMarketDataFreshness({ symbols, lastBars, expectedBar, asOf: now });
+  // Attach the last MTF evaluation outcome so stale coverage can be diagnosed as
+  // candle gaps, missing latest bars, or an overdue retry instead of a bare age.
+  const scanRows = await db.prepare("SELECT symbol,details,created_at FROM af_scan_log WHERE timeframe=? AND id IN (SELECT MAX(id) FROM af_scan_log WHERE timeframe=? AND json_extract(details,'$.source')='mtf' GROUP BY symbol)")
+    .bind(preset.entryTf, preset.entryTf).all();
+  const lastScans = {};
+  for (const row of scanRows.results || []) {
+    let details = {};
+    try { details = JSON.parse(row.details || "{}"); } catch {}
+    lastScans[row.symbol] = {
+      at: row.created_at, reason: details.reason || details.issue || null,
+      gaps: details.gaps, trend_recent_gaps: details.trend_recent_gaps,
+      entry_recent_gaps: details.entry_recent_gaps, stale: details.stale,
+      late_minutes: details.late_minutes,
+    };
+  }
+  return summarizeMarketDataFreshness({ symbols, lastBars, lastScans, expectedBar, asOf: now });
 }
 
 export function evaluateCouncilEvidence(input) {
