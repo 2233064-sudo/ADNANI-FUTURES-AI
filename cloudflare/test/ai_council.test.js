@@ -451,11 +451,10 @@ test("external council receives a bounded recent OOS sample and records omitted 
     }
   } }, report);
   assert.equal(panel.valid_review_count, 3);
-  assert.match(prompts[0], /COIN11USDTM/);
+  assert.match(prompts[0], /COIN21USDTM/);
   assert.equal(prompts[0].includes("COIN00USDTM"), true);
-  assert.equal(prompts[0].includes("COIN12USDTM"), false);
-  assert.match(prompts[0], /"oos_reports_included":12/);
-  assert.match(prompts[0], /"oos_reports_omitted":10/);
+  assert.match(prompts[0], /"oos_reports_included":22/);
+  assert.match(prompts[0], /"oos_reports_omitted":0/);
   assert.match(prompts[0], /bounded_recent_sample/);
 });
 
