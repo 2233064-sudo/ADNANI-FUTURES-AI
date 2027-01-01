@@ -91,7 +91,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
     metrics: { ...(report.metrics || {}), market_data: checkedMarketData },
     seats,
     gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: checkedMarketData?.healthy !== false },
-    generated_at: checkedAt,
+    // Preserve original report/evidence generation time: a health poll is not a new evidence build.
     data_status_refreshed_at: checkedAt,
   };
   // This is a data-health check timestamp, not a new evidence snapshot or model review.
@@ -178,26 +178,26 @@ export function evaluateCouncilEvidence(input) {
 
 function parseReview(raw) {
   const text = String(raw || "").trim();
-  const candidate = text.match(/\{[\s\S]*\}/)?.[0];
-  if (candidate) {
-    try {
-      const x = JSON.parse(candidate);
-      const validStance = ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance);
-      const complete = ["strongest_evidence", "main_concern", "validation_step"].every((key) =>
-        typeof x[key] === "string" && x[key].trim().length > 0);
-      if (validStance && complete) return {
-        stance: x.stance, structured: true,
-        strongest_evidence: x.strongest_evidence.slice(0, 500),
-        main_concern: x.main_concern.slice(0, 500),
-        validation_step: x.validation_step.slice(0, 300),
-      };
-    } catch {}
-  }
+  let x = null;
+  try { x = JSON.parse(text); } catch {}
+  const keys = x && typeof x === "object" && !Array.isArray(x) ? Object.keys(x).sort() : [];
+  const expectedKeys = ["main_concern", "stance", "strongest_evidence", "validation_step"];
+  const exactSchema = keys.length === expectedKeys.length && keys.every((key, index) => key === expectedKeys[index]);
+  const validStance = exactSchema && ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance);
+  const boundedStrings = exactSchema && [
+    ["strongest_evidence", 300], ["main_concern", 300], ["validation_step", 240],
+  ].every(([key, max]) => typeof x[key] === "string" && x[key].trim().length > 0 && x[key].length <= max);
+  if (validStance && boundedStrings) return {
+    stance: x.stance, structured: true,
+    strongest_evidence: x.strongest_evidence,
+    main_concern: x.main_concern,
+    validation_step: x.validation_step,
+  };
   const lower = text.toLowerCase();
   const inferred = /weak|negative|concern|risk|insufficient|ضعف|منفی|نگران|ناکافی|رد/.test(lower) ? "CONCERN" :
     /positive|strong|supports|مثبت|قوی|تأیید/.test(lower) ? "SUPPORT" : "NEUTRAL";
   return { stance: inferred, structured: false, strongest_evidence: "",
-    main_concern: text.slice(0, 500), validation_step: "خروجی ساختاریافته و کامل نبود؛ این برداشت رأی معتبر محسوب نمی‌شود." };
+    main_concern: text.slice(0, 500), validation_step: "خروجی JSON دقیق، کامل و مطابق schema نبود؛ این برداشت رأی معتبر محسوب نمی‌شود." };
 }
 export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], reviews = []) {
   const rowsByEngine = {};
@@ -510,6 +510,7 @@ export async function runExternalPanel(env, report) {
     return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
       models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
   }
+  const analysis_started_at = new Date().toISOString();
   const lenses = [
     "تمرکز تو: اعتبار آماری، اندازه نمونه، PF، امیدریاضی و خطر بیش‌برازش.",
     "تمرکز تو: کیفیت داده، ساختار بازار، رژیم‌ها و سازگاری شواهد موتورهای Shadow.",
@@ -523,13 +524,13 @@ export async function runExternalPanel(env, report) {
       "هیچ پیشنهاد LONG/SHORT، سفارش، تغییر تنظیمات یا فعال‌سازی موتور نده.",
       lenses[index],
       'فقط یک شیء JSON معتبر با دقیقاً این کلیدها برگردان: stance (SUPPORT یا CONCERN یا NEUTRAL)، strongest_evidence، main_concern، validation_step.',
-      "تمام مقدارها فارسی و بسیار کوتاه باشند؛ هر مقدار حداکثر ۸۰ نویسه. Markdown، کدبلاک یا توضیح بیرون JSON ممنوع است.",
+      "تمام مقدارها فارسی و کوتاه باشند؛ هر مقدار حداکثر ۱۲۰ نویسه. فقط JSON خام مطابق schema؛ Markdown، کدبلاک، کلید اضافه یا توضیح بیرون JSON ممنوع است.",
       evidenceText
     ].join("\n\n");
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "فقط فارسی پاسخ بده. خروجی فقط یک JSON معتبر، کوتاه و بدون Markdown باشد." },
       { role: "user", content: prompt }
-    ], max_tokens: 120, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 320, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
     const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
     const finding = typeof rawFinding === "string" ? rawFinding :
       rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
@@ -541,9 +542,11 @@ export async function runExternalPanel(env, report) {
   const success_count = models.filter((m) => m.status === "OK").length;
   const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
   const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
+  const analysis_completed_at = new Date().toISOString();
   return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
     success_count, valid_review_count, models, adjudication,
-    evidence_snapshot_at: report.evidence_snapshot_at, checked_at: new Date().toISOString() };
+    evidence_snapshot_at: report.evidence_snapshot_at,
+    analysis_started_at, analysis_completed_at, checked_at: analysis_completed_at };
 }
 export function councilPanelNeedsRetry(state, now = Date.now()) {
   const panel = state?.last_report?.ai_panel;
