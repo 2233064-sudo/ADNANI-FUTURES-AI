@@ -112,7 +112,7 @@ jobs:
             else
               database_id="86944a48-b6e0-47c8-a671-e84a32c35251"
             fi
-            curl --retry 2 --retry-delay 3 --retry-all-errors -fsS -X POST \
+            curl -fsS -X POST \
               "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$database_id/query" \
               -H "Authorization: Bearer $CF_API_TOKEN" \
               -H "Content-Type: application/json" \
