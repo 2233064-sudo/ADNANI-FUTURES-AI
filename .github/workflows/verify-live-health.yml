@@ -1,0 +1,67 @@
+name: verify-live-health
+
+on:
+  # D1's free daily read quota resets at 00:00 UTC. Check shortly afterwards.
+  schedule:
+    - cron: "10 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-live-health
+  cancel-in-progress: false
+
+jobs:
+  live-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check active Worker, D1 and Cron without changing state
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://adnani-kucoin-staging.tir140412.workers.dev"
+          curl --retry 2 --retry-delay 3 --retry-all-errors -fsS "$base/health" -o health.json
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const health = JSON.parse(fs.readFileSync("health.json", "utf8"));
+          console.log(JSON.stringify({
+            checkedAt: new Date().toISOString(),
+            ok: health.ok,
+            database: health.database,
+            cronHealthy: health.cron?.healthy,
+            cronAgeSeconds: health.cron?.age_s
+          }, null, 2));
+          if (!health.ok || health.database !== "connected" || health.cron?.healthy !== true) {
+            process.exit(1);
+          }
+          console.log("Active Worker, D1 and Cron: OK");
+          NODE
+
+      - name: Check Telegram Bot API and webhook
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://adnani-kucoin-staging.tir140412.workers.dev"
+          curl --retry 2 --retry-delay 3 --retry-all-errors -fsS "$base/telegram-health" -o telegram-health.json
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const health = JSON.parse(fs.readFileSync("telegram-health.json", "utf8"));
+          console.log(JSON.stringify({
+            checkedAt: new Date().toISOString(),
+            ok: health.ok,
+            botUsername: health.botUsername,
+            webhookConfigured: health.webhookConfigured,
+            pendingUpdates: health.pendingUpdates,
+            lastWebhookError: health.lastWebhookError
+          }, null, 2));
+          if (!health.ok ||
+              health.botUsername !== "CryptoSignalPersianBot" ||
+              health.webhookConfigured !== true ||
+              health.lastWebhookError === true) {
+            process.exit(1);
+          }
+          console.log("Telegram Bot API and webhook: OK");
+          NODE
