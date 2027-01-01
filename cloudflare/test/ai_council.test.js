@@ -60,13 +60,17 @@ test("live council data snapshot refreshes stale market coverage without changin
   assert.equal(next.last_report.seats.find((s) => s.id === "data").status, "WARNING");
   assert.equal(next.last_report.ai_panel.models[0].review.stance, "NEUTRAL");
   assert.equal(next.last_report.ai_panel.evidence_snapshot_at, "2026-12-31T00:59:00.000Z");
-  assert.notEqual(next.last_report.generated_at, report.generated_at);
+  assert.equal(next.last_report.generated_at, report.generated_at,
+    "data-health refresh must preserve the original aggregate evidence timestamp");
+  assert.equal(next.last_report.data_status_refreshed_at, new Date(1790000001000).toISOString());
   assert.equal(next.last_report.market_data.as_of, new Date(1790000001000).toISOString());
   assert.equal(next.last_report.evidence_snapshot_at, report.evidence_snapshot_at,
     "a data-only refresh must not pretend that the AI evidence was rebuilt");
   const repeated = refreshCouncilDataSnapshot(next, market, 1000, 0, 1790000002000);
   assert.notEqual(repeated, next);
   assert.equal(repeated.last_report.market_data.as_of, new Date(1790000002000).toISOString());
+  assert.equal(repeated.last_report.generated_at, report.generated_at);
+  assert.equal(repeated.last_report.data_status_refreshed_at, new Date(1790000002000).toISOString());
   assert.equal(repeated.last_report.evidence_snapshot_at, report.evidence_snapshot_at);
 });
 
@@ -158,7 +162,8 @@ test("Workers AI panel requests JSON in the prompt and accepts only complete str
   } } }, evaluateCouncilEvidence(base));
   assert.equal(calls.length, 3);
   assert.ok(calls.every((call) => call.options.response_format === undefined));
-  assert.ok(calls.every((call) => call.options.max_tokens === 120));
+  assert.ok(calls.every((call) => call.options.max_tokens === 320));
+  assert.ok(calls.every((call) => call.options.messages[1].content.includes("فقط JSON خام مطابق schema")));
   assert.deepEqual(calls.map((call) => call.model).sort(), [
     "@cf/google/gemma-4-26b-a4b-it", "@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-4.7-flash"
   ].sort());
@@ -166,6 +171,20 @@ test("Workers AI panel requests JSON in the prompt and accepts only complete str
   assert.equal(panel.adjudication.valid_structured_reviews, 3);
   assert.equal(panel.valid_review_count, 3);
   assert.equal(panel.status, "healthy");
+});
+
+test("model JSON with extra keys or markdown wrappers is not counted as a structured vote", async () => {
+  const invalid = [
+    ' ```json\n{"stance":"SUPPORT","strongest_evidence":"شواهد","main_concern":"نگرانی","validation_step":"تکرار آزمون"}\n``` ',
+    JSON.stringify({ stance: "SUPPORT", strongest_evidence: "شواهد", main_concern: "نگرانی", validation_step: "تکرار آزمون", extra: true }),
+  ];
+  const panel = await runExternalPanel({ AI_COUNCIL_EXTERNAL_ENABLED: "true", AI: { async run(model) {
+    return { response: model.includes("qwen") ? invalid[0] : invalid[1] };
+  } } }, evaluateCouncilEvidence(base));
+  assert.equal(panel.success_count, 3);
+  assert.equal(panel.valid_review_count, 0);
+  assert.ok(panel.models.every((model) => model.review?.structured === false));
+  assert.equal(panel.status, "degraded");
 });
 
 test("two structured model replies never count as unanimous council approval", async () => {
