@@ -83,7 +83,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
   const seats = (report.seats || []).map((seat) => seat.id !== "data" ? seat : ({
     ...seat,
     status: healthy ? "HEALTHY" : "WARNING",
-    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.` : ""}`,
+    finding: `${heartbeatAgeMs === null ? "ضربان زمان‌بندی موجود نیست." : `سن ضربان ${Math.round(heartbeatAgeMs / 1000)} ثانیه؛ خطاهای سیستم اخیر: ${Number(dataErrors || 0)}.`} ${checkedMarketData?.enabled ? `پوشش MTF: ${checkedMarketData.fresh_symbols}/${checkedMarketData.universe_symbols} نماد تازه؛ ${checkedMarketData.stale_symbols} نماد کهنه یا فاقد ارزیابی.${checkedMarketData.stale_details?.length ? ` نمونه: ${checkedMarketData.stale_details.slice(0, 5).map((x) => `${x.symbol}(${x.reason})`).join(", ")}.` : ""}` : ""}`,
   }));
   const nextReport = {
     ...report,
@@ -91,7 +91,7 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
     metrics: { ...(report.metrics || {}), market_data: checkedMarketData },
     seats,
     gates: { ...(report.gates || {}), data_healthy: healthy, market_data_fresh: checkedMarketData?.healthy !== false },
-    generated_at: checkedAt,
+    // Preserve original report/evidence generation time: a health poll is not a new evidence build.
     data_status_refreshed_at: checkedAt,
   };
   // This is a data-health check timestamp, not a new evidence snapshot or model review.
@@ -100,17 +100,26 @@ export function refreshCouncilDataSnapshot(state, marketData, heartbeatAgeMs, da
 
 export function summarizeMarketDataFreshness({ symbols = [], lastBars = {}, expectedBar, staleAfterMs = 30 * 60 * 1000, asOf = Date.now() } = {}) {
   const unique = [...new Set(Array.isArray(symbols) ? symbols.filter((s) => typeof s === "string" && s) : [])];
+  const expected = expectedBar == null ? Number.NaN : Number(expectedBar);
   const stale = unique.filter((symbol) => {
-    const bar = Number(lastBars[symbol]);
-    return !Number.isFinite(bar) || bar > Number(expectedBar) || Number(expectedBar) - bar > staleAfterMs;
+    const raw = lastBars[symbol], bar = Number(raw);
+    return !Number.isFinite(expected) || raw == null || !Number.isFinite(bar) || bar > expected || expected - bar > staleAfterMs;
   });
-  const missing = stale.filter((symbol) => !Number.isFinite(Number(lastBars[symbol])));
+  const missing = stale.filter((symbol) => lastBars[symbol] == null || !Number.isFinite(Number(lastBars[symbol])));
+  const stale_details = stale.slice(0, 12).map((symbol) => {
+    const raw = lastBars[symbol], bar = Number(raw);
+    const validBar = raw != null && Number.isFinite(bar);
+    const reason = !Number.isFinite(expected) ? "expected_bar_unavailable" :
+      !validBar ? "missing_evaluation" : bar > expected ? "future_bar" : "older_than_threshold";
+    return { symbol, last_bar: validBar ? bar : null,
+      age_ms: validBar && Number.isFinite(expected) ? Math.max(0, expected - bar) : null, reason };
+  });
   return {
     enabled: true, healthy: unique.length > 0 && stale.length === 0,
     universe_symbols: unique.length, fresh_symbols: unique.length - stale.length,
     stale_symbols: stale.length, missing_symbols: missing.length,
-    stale_after_ms: staleAfterMs, expected_bar: Number(expectedBar),
-    as_of: new Date(asOf).toISOString(), stale_sample: stale.slice(0, 12),
+    stale_after_ms: staleAfterMs, expected_bar: Number.isFinite(expected) ? expected : null,
+    as_of: new Date(asOf).toISOString(), stale_sample: stale.slice(0, 12), stale_details,
   };
 }
 
@@ -178,26 +187,26 @@ export function evaluateCouncilEvidence(input) {
 
 function parseReview(raw) {
   const text = String(raw || "").trim();
-  const candidate = text.match(/\{[\s\S]*\}/)?.[0];
-  if (candidate) {
-    try {
-      const x = JSON.parse(candidate);
-      const validStance = ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance);
-      const complete = ["strongest_evidence", "main_concern", "validation_step"].every((key) =>
-        typeof x[key] === "string" && x[key].trim().length > 0);
-      if (validStance && complete) return {
-        stance: x.stance, structured: true,
-        strongest_evidence: x.strongest_evidence.slice(0, 500),
-        main_concern: x.main_concern.slice(0, 500),
-        validation_step: x.validation_step.slice(0, 300),
-      };
-    } catch {}
-  }
+  let x = null;
+  try { x = JSON.parse(text); } catch {}
+  const keys = x && typeof x === "object" && !Array.isArray(x) ? Object.keys(x).sort() : [];
+  const expectedKeys = ["main_concern", "stance", "strongest_evidence", "validation_step"];
+  const exactSchema = keys.length === expectedKeys.length && keys.every((key, index) => key === expectedKeys[index]);
+  const validStance = exactSchema && ["SUPPORT", "CONCERN", "NEUTRAL"].includes(x.stance);
+  const boundedStrings = exactSchema && [
+    ["strongest_evidence", 300], ["main_concern", 300], ["validation_step", 240],
+  ].every(([key, max]) => typeof x[key] === "string" && x[key].trim().length > 0 && x[key].length <= max);
+  if (validStance && boundedStrings) return {
+    stance: x.stance, structured: true,
+    strongest_evidence: x.strongest_evidence,
+    main_concern: x.main_concern,
+    validation_step: x.validation_step,
+  };
   const lower = text.toLowerCase();
   const inferred = /weak|negative|concern|risk|insufficient|ضعف|منفی|نگران|ناکافی|رد/.test(lower) ? "CONCERN" :
     /positive|strong|supports|مثبت|قوی|تأیید/.test(lower) ? "SUPPORT" : "NEUTRAL";
   return { stance: inferred, structured: false, strongest_evidence: "",
-    main_concern: text.slice(0, 500), validation_step: "خروجی ساختاریافته و کامل نبود؛ این برداشت رأی معتبر محسوب نمی‌شود." };
+    main_concern: text.slice(0, 500), validation_step: "خروجی JSON دقیق، کامل و مطابق schema نبود؛ این برداشت رأی معتبر محسوب نمی‌شود." };
 }
 export function adjudicateResearch(engineEvidence = {}, oosEvidence = [], reviews = []) {
   const rowsByEngine = {};
@@ -321,7 +330,11 @@ export function formatCouncilReport(state, report = state.last_report) {
   const deliberation = report?.ai_panel?.adjudication;
   const lines = ["🤖 <b>شورای پژوهشی هوش مصنوعی ADNANI</b>", `وضعیت مدیریت: <b>${state.enabled ? "🟢 روشن" : "⚪ خاموش"}</b>`, `حالت: ${state.mode === "cloudflare-workers-ai" ? "شورای چندمدلی Cloudflare Workers AI" : state.provider_status === "اتصال آماده؛ اجرای مدل‌ها تا تأیید سهمیه رایگان متوقف است" ? "اتصال آماده؛ اجرای مدل‌ها موقتاً متوقف است" : "تحلیل محلی؛ اتصال مدل‌ها در دسترس نیست"}`, `وضعیت مدل‌ها: <b>${htmlSafe(state.provider_status || "نامشخص")}</b>`, `آخرین چرخه شواهد: ${state.last_cycle_at || "هنوز اجرا نشده"}`, `آخرین تحلیل مستقل مدل‌ها: ${panel?.checked_at || "هنوز اجرا نشده"}`,
     `زمان مبنای شواهد مدل‌ها: ${panel?.evidence_snapshot_at || "نامشخص؛ زمان snapshot مدل‌ها ثبت نشده است"}`,
+    `شروع تحلیل مدل‌ها: ${panel?.analysis_started_at || "در نسخه قدیمی ثبت نشده"}`,
+    `پایان تحلیل مدل‌ها: ${panel?.analysis_completed_at || panel?.checked_at || "هنوز اجرا نشده"}`,
     `آخرین به‌روزرسانی گزارش تجمیعی: ${report?.generated_at || "نامشخص"}`,
+    `آخرین تازه‌سازی سلامت داده: ${report?.data_status_refreshed_at || report?.market_data?.as_of || "هنوز ثبت نشده"}`,
+    ...(report?.market_data?.stale_details?.length ? [`نمونه علت نمادهای کهنه: ${report.market_data.stale_details.slice(0, 8).map((x) => `${htmlSafe(x.symbol)}: ${x.reason}`).join(" | ")}`] : []),
     "━━━━━━━━━━━━━━"];
   const reportUpdatedAt = Date.parse(report?.generated_at || "");
   const modelCheckedAt = Date.parse(panel?.checked_at || "");
@@ -510,6 +523,7 @@ export async function runExternalPanel(env, report) {
     return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
       models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
   }
+  const analysis_started_at = new Date().toISOString();
   const lenses = [
     "تمرکز تو: اعتبار آماری، اندازه نمونه، PF، امیدریاضی و خطر بیش‌برازش.",
     "تمرکز تو: کیفیت داده، ساختار بازار، رژیم‌ها و سازگاری شواهد موتورهای Shadow.",
@@ -523,13 +537,13 @@ export async function runExternalPanel(env, report) {
       "هیچ پیشنهاد LONG/SHORT، سفارش، تغییر تنظیمات یا فعال‌سازی موتور نده.",
       lenses[index],
       'فقط یک شیء JSON معتبر با دقیقاً این کلیدها برگردان: stance (SUPPORT یا CONCERN یا NEUTRAL)، strongest_evidence، main_concern، validation_step.',
-      "تمام مقدارها فارسی و بسیار کوتاه باشند؛ هر مقدار حداکثر ۸۰ نویسه. Markdown، کدبلاک یا توضیح بیرون JSON ممنوع است.",
+      "تمام مقدارها فارسی و کوتاه باشند؛ هر مقدار حداکثر ۱۲۰ نویسه. فقط JSON خام مطابق schema؛ Markdown، کدبلاک، کلید اضافه یا توضیح بیرون JSON ممنوع است.",
       evidenceText
     ].join("\n\n");
     const response = await env.AI.run(model.id, { messages: [
       { role: "system", content: "فقط فارسی پاسخ بده. خروجی فقط یک JSON معتبر، کوتاه و بدون Markdown باشد." },
       { role: "user", content: prompt }
-    ], max_tokens: 120, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
+    ], max_tokens: 320, temperature: 0.1, chat_template_kwargs: { enable_thinking: false } });
     const rawFinding = response?.response ?? response?.choices?.[0]?.message?.content ?? response?.result?.response ?? "";
     const finding = typeof rawFinding === "string" ? rawFinding :
       rawFinding && typeof rawFinding === "object" ? JSON.stringify(rawFinding) : "";
@@ -541,9 +555,11 @@ export async function runExternalPanel(env, report) {
   const success_count = models.filter((m) => m.status === "OK").length;
   const adjudication = adjudicateResearch(report.engine_evidence || {}, report.oos_evidence || [], models.filter((m) => m.status === "OK"));
   const valid_review_count = Number(adjudication.valid_structured_reviews) || 0;
+  const analysis_completed_at = new Date().toISOString();
   return { status: valid_review_count === AI_MODELS.length ? "healthy" : success_count > 0 ? "degraded" : "failed",
     success_count, valid_review_count, models, adjudication,
-    evidence_snapshot_at: report.evidence_snapshot_at, checked_at: new Date().toISOString() };
+    evidence_snapshot_at: report.evidence_snapshot_at,
+    analysis_started_at, analysis_completed_at, checked_at: analysis_completed_at };
 }
 export function councilPanelNeedsRetry(state, now = Date.now()) {
   const panel = state?.last_report?.ai_panel;
