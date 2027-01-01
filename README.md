@@ -5,6 +5,14 @@
 > ⚠️ فقط سیگنال پژوهشی. هیچ سفارش واقعی، برداشت یا اجرای خودکار معامله وجود ندارد و هیچ API Key صرافی لازم نیست. نتایج بک‌تست عملکرد واقعی بازار نیست و هیچ سودی تضمین نمی‌شود.
 > Research signals only – no orders, no withdrawals, no exchange keys. Backtests are not live performance. No profit is guaranteed.
 
+
+## دریافت کل پروژه در یک فایل / Complete project archive
+
+- **دانلود ZIP کامل پروژه از همین مخزن GitHub:** [ADNANI-FUTURES-AI-complete-project.zip](delivery/ADNANI-FUTURES-AI-complete-project.zip)
+- این فایل از شاخهٔ `main` ساخته و در خود مخزن نگهداری می‌شود؛ با تغییر سورس، بسته به‌روزرسانی می‌شود.
+- فایل شامل کد و پیکربندی‌های ردیابی‌شده است؛ Secretها، کلیدهای خصوصی، دادهٔ زندهٔ D1 و فایل‌های محلیِ حساس عمداً داخل آن نیستند.
+- این بسته نسخهٔ سورس است، نه ادعای تأیید سلامت زنده یا سودآوری.
+
 ## کجا اجرا می‌شود / Where it runs
 | بخش | آدرس / منبع |
 |---|---|
