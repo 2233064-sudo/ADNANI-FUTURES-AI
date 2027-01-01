@@ -403,7 +403,7 @@ async function doAdmin(env, cmd, args, actor) {
         const shadow = await versions.mtfShadowVersion(db);
         if (!shadow || !Object.hasOwn(shadow.snap, "mtf_filters")) return { html: "هنوز نسخه Shadow دارای تنظیمات MTF انتخاب نشده است. برای انتخاب: <code>/mtf shadow set شناسه_نسخه</code>" };
         const r = await versions.mtfShadowReport(db, shadow.id);
-        return { html: "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nارزیابی: " + r.evaluations + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی." };
+        return { html: "🧪 <b>گزارش Shadow مستقل MTF</b>\nنسخه: #" + shadow.id + "\nنامزدهای ثبت‌شده: " + r.candidate_records + " | تصمیم جهت‌دار: " + r.decisions + "\nمعاملات بسته: " + r.closed_trades + " | باز: " + r.open_trades + " | حل‌نشده: " + r.unresolved + "\nPF: " + (r.profit_factor == null ? "ناموجود" : r.profit_factor.toFixed(2)) + " | امیدریاضی: " + (r.expectancy_r == null ? "ناموجود" : r.expectancy_r.toFixed(3) + "R") + "\nارتقا: ممنوع تا تأیید OOS و نمونه کافی." };
       }
       const mode = await mtfMode(db);
       const buttons = mode.active
