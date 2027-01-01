@@ -2,40 +2,34 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adminKeyboard, BUTTONS } from "../src/keyboards.js";
 
-test("admin keyboard exposes safe signal archive entry", () => {
+test("admin home keyboard stays compact while preserving the main operational controls", () => {
   const keyboard = adminKeyboard();
   const labels = keyboard.keyboard.flat().map((button) => button.text);
-  assert.ok(labels.includes("🧹 پاک‌سازی سیگنال‌ها"));
-  assert.deepEqual(BUTTONS["🧹 پاک‌سازی سیگنال‌ها"], ["cleanup"]);
+  assert.ok(keyboard.keyboard.length <= 12, "admin home must not grow into a long scrolling menu");
+  for (const label of [
+    "📡 وضعیت رصد", "🔎 اسکن اکنون", "📊 بررسی سیگنال‌ها", "📌 سیگنال‌های فعال",
+    "🧹 پاک‌سازی سیگنال‌ها", "🎛 فیلترها", "⚙️ تنظیمات",
+    "🎯 استراتژی الگو", "🧭 موتور چندتایم‌فریمی",
+    "🧠 شورای پژوهشی هوش مصنوعی", "🖥 داشبورد",
+    "👥 کاربران", "🛂 درخواست‌ها", "💎 تعرفه‌ها", "📣 ارسال پیام",
+  ]) assert.ok(labels.includes(label), label);
   assert.equal(keyboard.is_persistent, true);
+  assert.equal(keyboard.resize_keyboard, true);
   assert.equal(keyboard.input_field_placeholder, "یک گزینه از منوی ADNANI انتخاب کنید");
 });
 
-test("admin keyboard exposes MTF strategy controls without replacing existing tools", () => {
-  const keyboard = adminKeyboard();
-  const labels = keyboard.keyboard.flat().map((button) => button.text);
-  assert.ok(labels.includes("🧭 موتور چندتایم‌فریمی"));
-  assert.deepEqual(BUTTONS["🧭 موتور چندتایم‌فریمی"], ["mtf"]);
-  assert.deepEqual(BUTTONS["↩️ بازگشت به حالت قبل"], ["pattern_restore"]);
-  assert.ok(labels.includes("🎯 استراتژی الگو"));
-});
-
-
-test("admin keyboard exposes the AI Council entry without removing the existing research button", () => {
-  const keyboard = adminKeyboard();
-  const labels = keyboard.keyboard.flat().map((button) => button.text);
-  assert.ok(labels.includes("🧠 شورای پژوهشی هوش مصنوعی"));
-  assert.ok(labels.includes("🤖 تمام ربات تلگرام در اختیار AI"));
-  assert.deepEqual(BUTTONS["🤖 تمام ربات تلگرام در اختیار AI"], ["ai"]);
-});
-
-test("admin keyboard routes MTF Shadow controls to the safe MTF research commands", () => {
-  const keyboard = adminKeyboard();
-  const labels = keyboard.keyboard.flat().map((button) => button.text);
-  assert.ok(labels.includes("🧪 شروع Shadow MTF"));
-  assert.ok(labels.includes("📊 گزارش Shadow MTF"));
-  assert.ok(labels.includes("⏹ توقف Shadow MTF"));
+test("advanced research controls remain routable even though they are not on the home keyboard", () => {
+  assert.deepEqual(BUTTONS["🎚 تنظیمات MTF"], ["mtf", ["filters"]]);
   assert.deepEqual(BUTTONS["🧪 شروع Shadow MTF"], ["mtf", ["shadow", "start"]]);
   assert.deepEqual(BUTTONS["📊 گزارش Shadow MTF"], ["mtf", ["shadow"]]);
   assert.deepEqual(BUTTONS["⏹ توقف Shadow MTF"], ["mtf", ["shadow", "off"]]);
+  assert.deepEqual(BUTTONS["🧪 شروع بک‌تست ۵m"], ["pattern", ["backtest", "start", "5m"]]);
+  assert.deepEqual(BUTTONS["📊 وضعیت بک‌تست الگو"], ["pattern", ["backtest", "status"]]);
+  assert.deepEqual(BUTTONS["↩️ بازگشت به حالت قبل"], ["pattern_restore"]);
+});
+
+test("admin keyboard exposes safe signal archive entry", () => {
+  assert.deepEqual(BUTTONS["🧹 پاک‌سازی سیگنال‌ها"], ["cleanup"]);
+  assert.equal(BUTTONS["📊 بررسی سیگنال‌ها"], undefined, "signal dashboard button must reach the legacy graphical UI");
+  assert.deepEqual(BUTTONS["📊 سیگنال‌ها"], ["signals"], "older keyboard labels remain compatible");
 });

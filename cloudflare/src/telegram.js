@@ -78,10 +78,25 @@ export async function tg(env, method, payload) {
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} failed: ${j.description || r.status}`);
   return j.result;
 }
+export function telegramPlainText(value) {
+  return String(value ?? "")
+    .replace(/<[^>\n]{1,300}>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+}
 export async function send(env, chat, text, markup, opts = {}) {
   const chunks = [];
   for (let t = String(text); t.length; ) { let cut = t.length > 4000 ? t.lastIndexOf("\n", 4000) : t.length; if (cut <= 0) cut = 4000; chunks.push(t.slice(0, cut)); t = t.slice(cut).replace(/^\n/, ""); }
-  for (let i = 0; i < chunks.length; i++) await tg(env, "sendMessage", { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...opts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) });
+  for (let i = 0; i < chunks.length; i++) {
+    const payload = { chat_id: chat, text: chunks[i], disable_web_page_preview: true, ...opts, ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}) };
+    try {
+      await tg(env, "sendMessage", payload);
+    } catch (error) {
+      if (opts.parse_mode !== "HTML" || !/can't parse entities|unsupported start tag|can't find end of the entity/i.test(String(error?.message || error))) throw error;
+      const { parse_mode: _ignoredParseMode, ...plainPayload } = payload;
+      await tg(env, "sendMessage", { ...plainPayload, text: telegramPlainText(chunks[i]) });
+    }
+  }
 }
 
 export const adminEnv = (env) => new Set(String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -747,6 +762,7 @@ export async function handleUpdate(update, env, ctx) {
   if (cmd === "patternstatus") { cmd = "pattern"; args = ["backtest", "status"]; }
   if (!OWN_CMDS.has(cmd)) return false;
   if (!(await db.prepare("SELECT 1 AS x FROM bot_users WHERE telegram_user_id=?").bind(uid).first())) return false; // let the existing UI register new users
+  if (cmd === "signals") return false; // preserve the legacy graphical signal-status dashboard and its reset controls
   const admin = await isAdmin(env, uid);
   if (cmd === "panel") {
     // web panel for every role (group managers, analysts, viewers); permissions are enforced server-side per request
@@ -998,7 +1014,7 @@ export async function syncBotCommands(env) {
   return { users: USER_BOT_COMMANDS.length, adminCommands: ADMIN_BOT_COMMANDS.length, adminsUpdated };
 }
 
-export const KB_VERSION = "13";
+export const KB_VERSION = "15";
 /** One-time push after a UI upgrade: sends admins the new persistent keyboard + a preview of the signal card. */
 export async function announceUiUpgrade(env) {
   const db = env.DB;
@@ -1013,7 +1029,7 @@ export async function announceUiUpgrade(env) {
     const cur = await db.prepare("SELECT value FROM af_kv WHERE key=?").bind(key).first();
     if (cur && cur.value === KB_VERSION) continue;
     try {
-      await send(env, chat, "🚀 <b>منوی مدیر به‌روزرسانی شد</b>\n\n🧭 <b>موتور چندتایم‌فریمی</b>: اسکالپ 4H→15m، اسکالپ سریع 4H→5m، روزانه 1D→1H و سوئینگ 1W→1D\n🎚 <b>تنظیمات MTF</b>: مشاهده، تغییر اعتبارسنجی‌شده و نسخه بازگشت خودکار؛ Shadow مستقل\n🎯 <b>استراتژی الگو</b>: فعال‌سازی و وضعیت موتور الگو\n↩️ <b>بازگشت به حالت قبل</b>: بازیابی دقیق فیلترها و پارامترهای ذخیره‌شده\n🤖 <b>شورای هوش مصنوعی</b>: دکمه ورود به مدیریت AI و روشن/خاموش کردن شورای پژوهشی؛ دامنه فعلی فقط پژوهش، پایش و داوری است\n🧪 <b>بک‌تست پژوهشی</b>: دسترسی به ابزارهای آزمون و گزارش\n\nاین پیام منوی تازه را به تلگرام ارسال می‌کند. سامانه سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
+      await send(env, chat, "🚀 <b>منوی مدیر بازآرایی شد</b>\n\nکیبورد اصلی جمع‌وجورتر شده و داشبورد گرافیکی بررسی سیگنال‌ها، وضعیت‌ها و بازنشانی سیگنال‌ها حفظ شده است. ابزارهای تخصصی MTF، Shadow و بک‌تست نیز از مسیرهای مدیریتی قبلی در دسترس‌اند.\n\nسامانه فقط سیگنال پژوهشی ارائه می‌کند و سفارش واقعی ارسال نمی‌کند.", adminKeyboard(), { parse_mode: "HTML" });
       await db.prepare("INSERT INTO af_kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").bind(key, KB_VERSION, new Date().toISOString()).run();
       delivered++;
     } catch (e) {

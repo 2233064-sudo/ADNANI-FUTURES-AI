@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { signalCard, signalUpdateCard, esc, tsTehran } from "../src/format.js";
-import { parse } from "../src/telegram.js";
+import { parse, telegramPlainText } from "../src/telegram.js";
 import { adminKeyboard, userKeyboard, BUTTONS } from "../src/keyboards.js";
 import { announceUiUpgrade, KB_VERSION, USER_BOT_COMMANDS, ADMIN_BOT_COMMANDS } from "../src/telegram.js";
 import { makeD1, sqliteAvailable } from "./helpers/d1.js";
@@ -9,6 +9,12 @@ import { makeD1, sqliteAvailable } from "./helpers/d1.js";
 const sig = { id: "ADN-T-1", symbol: "XBTUSDTM", timeframe: "1h", direction: "LONG", entry: 100, stop_loss: 98, tp1: 103, tp2: 106, rr: 1.5, setup_score: 55.55, quality: "B",
   confidence: { validated: false, n: 3 }, risk: { lots: 5, risk_pct: 1, equity: 10000, net_rr_blended: 1.3 }, bar_time: Date.UTC(2026, 11, 14, 12),
   filters: [{ name: "EMA", name_fa: "روند <EMA>", status: "OK", directional: true, vote: 1, contribution: 3, reason: "a<b & c" }, { name: "RSI", name_fa: "RSI", status: "OK", directional: true, vote: -1, contribution: -1, reason: "x" }] };
+
+
+test("malformed Telegram HTML has a safe readable plain-text fallback", () => {
+  assert.equal(telegramPlainText("<b>گزارش</b>\n<code>x=1</code> &amp; <unknown>tag</unknown>"), "گزارش\nx=1 & tag");
+  assert.equal(telegramPlainText("متن عادی = بدون تغییر"), "متن عادی = بدون تغییر");
+});
 
 test("Telegram visual status meter stays bounded and handles empty totals", async () => {
   const { visualMeter } = await import("../src/telegram.js");
@@ -32,7 +38,8 @@ test("signal card: required header, levels, Tehran time, HTML-escaped", () => {
 
 test("keyboards: every engine button routes to a command; feature gating", () => {
   for (const row of adminKeyboard().keyboard) for (const b of row) if (BUTTONS[b.text]) assert.equal(parse(b.text)[0], BUTTONS[b.text][0]);
-  assert.equal(parse("📊 بررسی سیگنال‌ها")[0], "signals"); // old button still works
+  assert.equal(parse("📊 بررسی سیگنال‌ها")[0], ""); // preserve the legacy graphical dashboard handler
+  assert.equal(parse("📊 سیگنال‌ها")[0], "signals"); // older keyboard label is routed back to the legacy UI by handleUpdate
   assert.deepEqual(parse("🧹 پاک‌سازی سیگنال‌ها"), ["cleanup", []]); // opens safe archive preview directly
   assert.equal(parse("⚙ تنظیمات")[0], "settings"); // without emoji variation selector
   assert.equal(parse("🎯 استراتژی الگو")[0], "pattern");
