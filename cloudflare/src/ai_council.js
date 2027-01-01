@@ -452,7 +452,7 @@ export async function runExternalPanel(env, report) {
     delta_expectancy_vs_baseline: engine?.delta_expectancy_vs_baseline ?? null,
   }]));
   const allOosRows = Array.isArray(report.oos_evidence) ? report.oos_evidence : [];
-  const oosEvidence = allOosRows.slice(0, 12).map((row) => ({
+  const oosEvidence = allOosRows.slice(0, 64).map((row) => ({
     id: row?.id ?? null,
     engine: row?.engine ?? null,
     symbol: row?.symbol ?? null,
@@ -490,8 +490,16 @@ export async function runExternalPanel(env, report) {
     oos_evidence: oosEvidence,
     policy: "Research only. Never propose entries, orders, setting changes, or engine activation.",
   };
-  const evidenceText = JSON.stringify(evidence);
-  // Hard input-size ceiling bounds inference work; oversized evidence fails closed without calls.
+  let evidenceText = JSON.stringify(evidence);
+  // Keep as many recent compact OOS rows as fit; trim only the model prompt sample.
+  // Full OOS evidence remains in D1 and is adjudicated locally without truncation.
+  while (evidenceText.length > 12000 && oosEvidence.length > 1) {
+    oosEvidence.pop();
+    evidence.oos_reports_included = oosEvidence.length;
+    evidence.oos_reports_omitted = Math.max(0, allOosRows.length - oosEvidence.length);
+    evidenceText = JSON.stringify(evidence);
+  }
+  // Hard input-size ceiling bounds inference work; malformed oversized evidence still fails closed.
   if (evidenceText.length > 12000) {
     return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
       models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
