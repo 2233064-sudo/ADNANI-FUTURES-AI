@@ -40,6 +40,28 @@ jobs:
           console.log("Active Worker, D1 and Cron: OK");
           NODE
 
+      - name: Check isolated research Worker, D1 and Cron
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://adnani-kucoin-research-isolated.tir140412.workers.dev"
+          curl --retry 2 --retry-delay 3 --retry-all-errors -fsS "$base/health" -o research-health.json
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const health = JSON.parse(fs.readFileSync("research-health.json", "utf8"));
+          console.log(JSON.stringify({
+            checkedAt: new Date().toISOString(),
+            ok: health.ok,
+            database: health.database,
+            cronHealthy: health.cron?.healthy,
+            cronAgeSeconds: health.cron?.age_s
+          }, null, 2));
+          if (!health.ok || health.database !== "connected" || health.cron?.healthy !== true) {
+            process.exit(1);
+          }
+          console.log("Research Worker, D1 and Cron: OK");
+          NODE
+
       - name: Check Telegram Bot API and webhook
         if: always()
         shell: bash
@@ -71,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Read migration history and required indexes only
+      - name: Read migration history and required indexes in both D1 databases
         shell: bash
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -83,31 +105,43 @@ jobs:
           cat > d1-query.json <<'JSON'
           {"sql":"SELECT 'migration' AS kind, name AS object_name FROM d1_migrations WHERE name LIKE '0009%' OR name LIKE '0010%' UNION ALL SELECT 'index' AS kind, name AS object_name FROM sqlite_master WHERE type='index' AND name IN ('idx_af_logs_level_created_at','idx_af_scan_log_timeframe_symbol_id')"}
           JSON
-          curl -fsS -X POST \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/9dfd90d1-2872-483d-97dd-f841d9362c6a/query" \
-            -H "Authorization: Bearer $CF_API_TOKEN" \
-            -H "Content-Type: application/json" \
-            --data-binary @d1-query.json \
-            -o d1-migration-state.json
+          for database in active research; do
+            if [ "$database" = "active" ]; then
+              database_id="9dfd90d1-2872-483d-97dd-f841d9362c6a"
+            else
+              database_id="86944a48-b6e0-47c8-a671-e84a32c35251"
+            fi
+            curl --retry 2 --retry-delay 3 --retry-all-errors -fsS -X POST \
+              "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$database_id/query" \
+              -H "Authorization: Bearer $CF_API_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data-binary @d1-query.json \
+              -o "d1-$database.json"
+          done
           node - <<'NODE'
           const fs = require("node:fs");
-          const response = JSON.parse(fs.readFileSync("d1-migration-state.json", "utf8"));
-          if (!response.success) {
-            console.error("D1 read-only migration query failed", response.errors || response);
-            process.exit(1);
-          }
-          const rows = (response.result || []).flatMap((item) => item.results || []);
-          const migrations = rows.filter((row) => row.kind === "migration").map((row) => String(row.object_name));
-          const indexes = rows.filter((row) => row.kind === "index").map((row) => String(row.object_name));
           const requiredMigrations = ["0009_af_logs_level_created_at_index", "0010_af_scan_log_freshness_index"];
           const requiredIndexes = ["idx_af_logs_level_created_at", "idx_af_scan_log_timeframe_symbol_id"];
-          const foundMigrations = requiredMigrations.filter((name) => migrations.some((value) => value.startsWith(name)));
-          const missingMigrations = requiredMigrations.filter((name) => !foundMigrations.includes(name));
-          const missingIndexes = requiredIndexes.filter((name) => !indexes.includes(name));
-          console.log(JSON.stringify({ checkedAt: new Date().toISOString(), migrations, indexes, missingMigrations, missingIndexes }, null, 2));
-          if (missingMigrations.length || missingIndexes.length) {
-            console.error("D1 schema is not ready. Keep PR #137 unmerged and do not deploy.");
+          let failed = false;
+          for (const database of ["active", "research"]) {
+            const response = JSON.parse(fs.readFileSync(`d1-${database}.json`, "utf8"));
+            if (!response.success) {
+              console.error(database, "D1 read-only migration query failed", response.errors || response);
+              failed = true;
+              continue;
+            }
+            const rows = (response.result || []).flatMap((item) => item.results || []);
+            const migrations = rows.filter((row) => row.kind === "migration").map((row) => String(row.object_name));
+            const indexes = rows.filter((row) => row.kind === "index").map((row) => String(row.object_name));
+            const foundMigrations = requiredMigrations.filter((name) => migrations.some((value) => value.startsWith(name)));
+            const missingMigrations = requiredMigrations.filter((name) => !foundMigrations.includes(name));
+            const missingIndexes = requiredIndexes.filter((name) => !indexes.includes(name));
+            console.log(JSON.stringify({ database, checkedAt: new Date().toISOString(), migrations, indexes, missingMigrations, missingIndexes }, null, 2));
+            if (missingMigrations.length || missingIndexes.length) failed = true;
+          }
+          if (failed) {
+            console.error("One or both D1 schemas are not ready. Keep PR #137 unmerged and do not deploy.");
             process.exit(1);
           }
-          console.log("D1 migrations and required indexes: OK");
+          console.log("Active and research D1 migrations and required indexes: OK");
           NODE
