@@ -525,3 +525,28 @@ test("council does not warn when the model review is at least as recent as the a
   const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_report: report });
   assert.doesNotMatch(html, /گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است/);
 });
+
+test("Workers AI panel samples bounded recent OOS evidence instead of exceeding the model payload limit", async () => {
+  const calls = [];
+  const rows = Array.from({ length: 60 }, (_, i) => ({
+    id: 60 - i, engine: i % 3 === 0 ? "baseline" : "C_quant", symbol: "SYMBOL" + i + "USDTM",
+    timeframe: "1h", status: "REJECTED",
+    oos: { trades: 40, pf: 0.9, expectancy_r: -0.1, folds: [-0.1, 0.02, -0.2],
+      expectancy_ci95: { lower: -0.3, upper: 0.1, n: 40 } },
+    verdict: { bootstrap_p: 0.8, bootstrap_p_adjusted: 1 },
+  }));
+  const report = { ...evaluateCouncilEvidence(base), oos_evidence: rows };
+  const panel = await runExternalPanel({
+    AI_COUNCIL_EXTERNAL_ENABLED: "true",
+    AI: { async run(model, options) {
+      calls.push(options.messages[1].content);
+      return { response: JSON.stringify({ stance: "CONCERN", strongest_evidence: "نمونه محدود", main_concern: "شواهد کامل نیست", validation_step: "گزارش کامل محلی بررسی شود" }) };
+    } },
+  }, report);
+  assert.equal(calls.length, 3);
+  assert.equal(panel.status, "healthy");
+  assert.ok(calls.every((prompt) => prompt.length < 12000));
+  assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_included":12')));
+  assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_omitted":48')));
+  assert.ok(calls.every((prompt) => prompt.includes("bounded_recent_sample")));
+});
