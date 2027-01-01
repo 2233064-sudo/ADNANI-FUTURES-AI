@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot, summarizeMarketDataFreshness, refreshCouncilDataSnapshot } from "../src/ai_council.js";
+import { evaluateCouncilEvidence, formatCouncilReport, councilNoticeDue, runExternalPanel, adjudicateResearch, backfillDeliberation, refreshCouncilSafetySnapshot, summarizeMarketDataFreshness, refreshCouncilDataSnapshot, councilPanelNeedsRetry } from "../src/ai_council.js";
 
 const base = {
   trades: 29, wins: 18, gross_win_r: 20, gross_loss_r: 8, expectancy_r: 0.4,
@@ -549,4 +549,13 @@ test("Workers AI panel samples bounded recent OOS evidence instead of exceeding 
   assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_included":12')));
   assert.ok(calls.every((prompt) => prompt.includes('"oos_reports_omitted":48')));
   assert.ok(calls.every((prompt) => prompt.includes("bounded_recent_sample")));
+});
+
+test("payload-blocked council panel retries promptly but no more than every ten minutes", () => {
+  const state = { last_report: { ai_panel: { status: "blocked_payload_too_large", models: [] } } };
+  assert.equal(councilPanelNeedsRetry(state, 1000000), true);
+  const retried = { ...state, last_payload_retry_at: new Date(1000000).toISOString() };
+  assert.equal(councilPanelNeedsRetry(retried, 1000000 + 9 * 60 * 1000), false);
+  assert.equal(councilPanelNeedsRetry(retried, 1000000 + 10 * 60 * 1000), true);
+  assert.equal(councilPanelNeedsRetry({ last_report: { ai_panel: { status: "healthy" } } }, 2000000), false);
 });
