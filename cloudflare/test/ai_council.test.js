@@ -554,6 +554,16 @@ test("council warns when aggregate evidence is newer than the last model review"
   assert.match(html, /پاسخ مدل‌ها لزوماً این نسخهٔ جدید را پوشش نمی‌دهند/);
 });
 
+test("council separately warns when only the live data-health snapshot is newer than model review", () => {
+  const report = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T12:00:00.000Z",
+    data_status_refreshed_at: "2026-12-31T12:45:00.000Z",
+    ai_panel: { checked_at: "2026-12-31T12:30:00.000Z", evidence_snapshot_at: "2026-12-31T12:00:00.000Z", models: [] } };
+  const html = formatCouncilReport({ enabled: true, mode: "cloudflare-workers-ai", last_report: report });
+  assert.doesNotMatch(html, /گزارش تجمیعی پس از آخرین تحلیل مدل‌ها تازه‌سازی شده است/);
+  assert.match(html, /وضعیت سلامت داده پس از آخرین تحلیل مدل‌ها به‌روزرسانی شده است/);
+  assert.match(html, /پاسخ مدل‌ها لزوماً این وضعیت جدید را پوشش نمی‌دهند/);
+});
+
 test("council does not warn when the model review is at least as recent as the aggregate report", () => {
   const report = { ...evaluateCouncilEvidence(base), generated_at: "2026-12-31T12:38:19.242Z", ai_panel: {
     checked_at: "2026-12-31T12:38:19.242Z", evidence_snapshot_at: "2026-12-31T12:38:19.242Z", models: []
