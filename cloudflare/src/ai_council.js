@@ -452,6 +452,12 @@ export async function runExternalPanel(env, report) {
     delta_expectancy_vs_baseline: engine?.delta_expectancy_vs_baseline ?? null,
   }]));
   const allOosRows = Array.isArray(report.oos_evidence) ? report.oos_evidence : [];
+  const malformedOosIdentity = allOosRows.some((row) =>
+    [row?.engine, row?.symbol, row?.timeframe, row?.status].some((value) => value != null && String(value).length > 128));
+  if (malformedOosIdentity) {
+    return { status: "blocked_payload_too_large", success_count: 0, valid_review_count: 0,
+      models: AI_MODELS.map((m) => ({ ...m, status: "BLOCKED_PAYLOAD_LIMIT" })) };
+  }
   const oosEvidence = allOosRows.slice(0, 64).map((row) => ({
     id: row?.id ?? null,
     engine: row?.engine ?? null,
@@ -493,7 +499,7 @@ export async function runExternalPanel(env, report) {
   let evidenceText = JSON.stringify(evidence);
   // Keep as many recent compact OOS rows as fit; trim only the model prompt sample.
   // Full OOS evidence remains in D1 and is adjudicated locally without truncation.
-  while (evidenceText.length > 12000 && oosEvidence.length > 1) {
+  while (evidenceText.length > 10500 && oosEvidence.length > 1) {
     oosEvidence.pop();
     evidence.oos_reports_included = oosEvidence.length;
     evidence.oos_reports_omitted = Math.max(0, allOosRows.length - oosEvidence.length);
