@@ -80,7 +80,7 @@ export async function tg(env, method, payload) {
 }
 export function telegramPlainText(value) {
   return String(value ?? "")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/<[^>\n]{1,300}>/g, "")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 }
