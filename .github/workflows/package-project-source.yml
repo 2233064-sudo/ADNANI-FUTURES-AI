@@ -1,0 +1,92 @@
+name: package-project-source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/package-project-source.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Build one-file project archive (tracked source only)
+        id: package
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          root = Path.cwd()
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          excluded_dirs = {".git", ".wrangler", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv"}
+          excluded_names = {".env", ".dev.vars", "credentials.json", "service-account.json", "id_rsa", "id_ed25519"}
+          excluded_suffixes = {".pem", ".key", ".p12", ".pfx", ".jks", ".sqlite", ".sqlite3", ".db", ".dump", ".bak"}
+          files = []
+          for raw in tracked:
+              if not raw:
+                  continue
+              p = Path(raw)
+              parts = set(p.parts)
+              name = p.name.lower()
+              if parts & excluded_dirs or name in excluded_names:
+                  continue
+              if name.startswith(".env.") and name != ".env.example":
+                  continue
+              if name.startswith(".dev.vars"):
+                  continue
+              if p.suffix.lower() in excluded_suffixes or p.is_symlink() or not p.is_file():
+                  continue
+              files.append(p)
+
+          out = Path("ADNANI-FUTURES-AI.zip")
+          manifest = []
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=8) as z:
+              for p in sorted(files):
+                  data = p.read_bytes()
+                  arc = f"ADNANI-FUTURES-AI/{p.as_posix()}"
+                  z.writestr(arc, data)
+                  manifest.append((arc, hashlib.sha256(data).hexdigest()))
+              info = (
+                  "ADNANI FUTURES AI - SOURCE ARCHIVE\n"
+                  f"Source commit: {commit}\n"
+                  f"Created UTC: {datetime.now(timezone.utc).isoformat()}\n"
+                  f"Tracked source files included: {len(files)}\n\n"
+                  "This archive contains tracked project source/configuration files.\n"
+                  "Environment secrets, private keys, local runtime databases, and build caches are excluded.\n"
+                  "Production Cloudflare D1 data and secret bindings are not exported.\n"
+                  "This is a source backup, not a claim that live production health is verified.\n"
+              )
+              z.writestr("ADNANI-FUTURES-AI/PACKAGE-INFO.txt", info)
+              sums = "".join(f"{digest}  {path}\n" for path, digest in manifest)
+              z.writestr("ADNANI-FUTURES-AI/SHA256SUMS.txt", sums)
+          print(f"Packaged {len(files)} tracked files from {commit} into {out} ({out.stat().st_size} bytes)")
+          with zipfile.ZipFile(out) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"Archive integrity check failed: {bad}")
+          print("Archive integrity: OK")
+          PY
+
+      - name: Upload single project archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ADNANI-FUTURES-AI-complete-project
+          path: ADNANI-FUTURES-AI.zip
+          if-no-files-found: error
+          retention-days: 90
