@@ -40,7 +40,7 @@ jobs:
 
             root = Path.cwd()
             commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-            tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\\0")
+            tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split(chr(0))
             excluded_dirs = {".git", ".wrangler", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv", "delivery"}
             excluded_names = {".env", ".dev.vars", "credentials.json", "service-account.json", "id_rsa", "id_ed25519"}
             excluded_suffixes = {".pem", ".key", ".p12", ".pfx", ".jks", ".sqlite", ".sqlite3", ".db", ".dump", ".bak"}
@@ -71,18 +71,18 @@ jobs:
                     z.writestr(arc, data)
                     manifest.append((arc, hashlib.sha256(data).hexdigest()))
                 info = (
-                    "ADNANI FUTURES AI - COMPLETE SOURCE ARCHIVE\\n"
-                    f"Source commit: {commit}\\n"
-                    f"Created UTC: {datetime.now(timezone.utc).isoformat()}\\n"
-                    f"Tracked source files included: {len(files)}\\n\\n"
-                    "Research signals only. No real orders or automatic trading.\\n"
-                    "Secrets, private keys, local databases, runtime data and build caches are excluded.\\n"
-                    "Cloudflare production D1 data and secret bindings are not exported.\\n"
-                    "This archive reflects the main branch source at the source commit above.\\n"
+                    "ADNANI FUTURES AI - COMPLETE SOURCE ARCHIVE\n"
+                    f"Source commit: {commit}\n"
+                    f"Created UTC: {datetime.now(timezone.utc).isoformat()}\n"
+                    f"Tracked source files included: {len(files)}\n\n"
+                    "Research signals only. No real orders or automatic trading.\n"
+                    "Secrets, private keys, local databases, runtime data and build caches are excluded.\n"
+                    "Cloudflare production D1 data and secret bindings are not exported.\n"
+                    "This archive reflects the main branch source at the source commit above.\n"
                 )
                 z.writestr("ADNANI-FUTURES-AI/PACKAGE-INFO.txt", info)
                 z.writestr("ADNANI-FUTURES-AI/SHA256SUMS.txt",
-                           "".join(f"{digest}  {path}\\n" for path, digest in manifest))
+                           "".join(f"{digest}  {path}\n" for path, digest in manifest))
             with zipfile.ZipFile(out) as z:
                 bad = z.testzip()
                 if bad:
