@@ -68,7 +68,17 @@ jobs:
         run: |
           set -e
           base="https://adnani-kucoin-staging.tir140412.workers.dev"
-          health="$(curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$base/health")"
-          echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.database!=="connected"||!x.cron?.healthy){console.error("Worker health check failed; database:",x.database,"; cron healthy:",x.cron?.healthy,"; cron age (s):",x.cron?.age_s);process.exit(1);}console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron.healthy);});'
+          health=""
+          for attempt in $(seq 1 24); do
+            health="$(curl --retry 2 --retry-delay 2 --retry-all-errors -fsS "$base/health")"
+            if echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);process.exit(x.ok&&x.database==="connected"&&x.cron?.healthy?0:1);});'; then
+              echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log("Worker health: OK; database:",x.database,"; cron healthy:",x.cron.healthy,"; cron age (s):",x.cron.age_s);});'
+              break
+            fi
+            if [ "$attempt" -eq 24 ]; then
+              echo "$health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.error("Worker health check failed after 120s; database:",x.database,"; cron healthy:",x.cron?.healthy,"; cron age (s):",x.cron?.age_s);process.exit(1);});'
+            fi
+            sleep 5
+          done
           telegram="$(curl --retry 3 --retry-delay 3 --retry-all-errors -fsS "$base/telegram-health")"
           echo "$telegram" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.ok||x.botUsername!=="CryptoSignalPersianBot"||!x.webhookConfigured){console.error("Telegram health check failed; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured);process.exit(1);}console.log("Telegram Bot API: OK; bot:",x.botUsername,"; webhook configured:",x.webhookConfigured,"; pending updates:",x.pendingUpdates);});'
